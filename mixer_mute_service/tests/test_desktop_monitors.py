@@ -88,6 +88,12 @@ class ServiceMonitorTests(unittest.TestCase):
 
 @unittest.skipIf(tkinter is None, "this Python has no tkinter; the desktop agent needs it")
 class AgentMonitorTests(unittest.TestCase):
+    def test_valid_monitors_for_any_non_audio_output(self):
+        base = {"monitor": 1, "monitors": [1, 3]}
+        for kind in ("image", "file", "program"):
+            with self.subTest(kind=kind):
+                self.assertTrue(agent._valid_monitors({**base, "kind": kind, "path": r"C:\output"}))
+
     def test_valid_monitors(self):
         body = {"kind": "image", "monitor": 1, "monitors": [1, 3]}
         self.assertTrue(agent._valid_monitors(body))

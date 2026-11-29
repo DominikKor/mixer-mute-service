@@ -148,6 +148,7 @@ class DesktopProfileConfig(BaseModel):
     # Images only: the same image on several monitors. Empty means just ``monitor``;
     # otherwise the full sorted list, and ``monitor`` is its first entry.
     monitors: List[int] = Field(default_factory=list)
+    obs_output: bool = False
     position: Literal["top-left", "top-right", "bottom-left", "bottom-right", "center"] = "top-left"
     # Audio only: fade in from silence to full volume (mpv 100 %) when playing
     # and back out on stop, over fade_seconds. Only the player's volume on the
@@ -158,6 +159,8 @@ class DesktopProfileConfig(BaseModel):
     # Mission Spotlight: ``path`` is a folder; in its "<year>_<Q>.Quartal"
     # subfolder the file of the current quarter week is picked when the profile runs (app/mission_spotlight.py).
     mission_spotlight: bool = False
+    obs_lower_third_scene: str = Field(default="", max_length=100)
+    obs_lower_third_source: str = Field(default="", max_length=100)
 
     @field_validator("target_ip")
     @classmethod

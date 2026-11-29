@@ -55,6 +55,7 @@ FIELDS = ("playback", "translation", "lyrics")
 STEP_FREEZE, STEP_UNFREEZE, STEP_SONG = "@freeze", "@unfreeze", "@song"
 PSEUDO_STEPS = (STEP_FREEZE, STEP_UNFREEZE, STEP_SONG)
 KEY_PREFIX = "key:"
+LOWER_THIRD_PREFIX = "lower-third:"
 DESKTOP_PREFIX = "desktop:"
 MAX_STEPS = 16
 
@@ -121,11 +122,17 @@ def step_error(step) -> Optional[str]:
         return None
     if step.startswith(KEY_PREFIX) and 0 < len(step) - len(KEY_PREFIX) <= 80:
         return None
+    if step.startswith(LOWER_THIRD_PREFIX):
+        profile_id = step.removeprefix(LOWER_THIRD_PREFIX)
+        return None if _PROFILE_ID_RE.fullmatch(profile_id) else "unknown Lower Third desktop key"
     return "unknown step"
 
 
 def step_profile(step: str) -> Optional[str]:
-    """The Desktop key a step runs through ("<id>" or "via:<id>|..."), else None."""
+    """The Desktop key a step runs through ("<id>", Lower Third or "via:<id>|..."), else None."""
+    if step.startswith(LOWER_THIRD_PREFIX):
+        profile_id = step.removeprefix(LOWER_THIRD_PREFIX)
+        return profile_id if _PROFILE_ID_RE.fullmatch(profile_id) else None
     if _PROFILE_ID_RE.match(step) and step not in PSEUDO_STEPS:
         return step
     if is_via(step):

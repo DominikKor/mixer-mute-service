@@ -28,7 +28,7 @@ const ICON_EYE = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" st
 const ICON_EYE_OFF = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7c2 0 3.8.7 5.2 1.6M22 12s-3.6 7-10 7c-2 0-3.8-.7-5.2-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2M3 3l18 18"/></svg>`;
 const PROGRAM_FIELDS = [
   "time", "title", "person", "group", "playback", "translation", "lyrics", "song", "light",
-  "cam1_preset", "cam2_preset", "camera_wait_seconds", "cam1_scene", "cam2_scene", "desktop", "beamer",
+  "cam1_preset", "cam2_preset", "camera_wait_seconds", "cam1_scene", "cam2_scene", "desktop", "beamer", "bible",
 ];
 const NO_PROGRAM_BEAMER = "Beamer bleibt";
 // Hide runs before the row shows anything new, unhide after it (app/api/program.py).
@@ -64,6 +64,17 @@ function programCell(row, label, content, className = "") {
   if (className) cell.className = className;
   cell.appendChild(content);
   row.appendChild(cell);
+}
+
+function programTextarea(field, label, value, maxLength) {
+  const input = document.createElement("textarea");
+  input.dataset.programField = field;
+  input.setAttribute("aria-label", label);
+  input.maxLength = maxLength;
+  input.value = value || "";
+  input.placeholder = "Johannes 1,1\nJohannes 3,16";
+  input.rows = 3;
+  return input;
 }
 
 function programInput(field, label, value, type, maxLength) {
@@ -330,9 +341,14 @@ const ICON_EARLIER = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none
 // may contain commas).
 
 const STEP_FREEZE = "@freeze", STEP_UNFREEZE = "@unfreeze", STEP_SONG = "@song";
+const LOWER_THIRD_PREFIX = "lower-third:";
 // "Pfad zurücksetzen" (an arrow back), unlike the ✕ that removes the step.
 const ICON_PATH_RESET = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4h4"/></svg>`;
-const STEP_PSEUDO = { [STEP_FREEZE]: "Beamer einfrieren", [STEP_UNFREEZE]: "Beamer auftauen", [STEP_SONG]: "Liedtext" };
+const STEP_PSEUDO = {
+  [STEP_FREEZE]: "Beamer einfrieren",
+  [STEP_UNFREEZE]: "Beamer auftauen",
+  [STEP_SONG]: "Liedtext",
+};
 
 function readSteps(control) {
   const text = control.value || "";
@@ -349,13 +365,14 @@ function writeSteps(control, steps) { control.value = JSON.stringify(steps); }
 
 // The Desktop key a step runs through, else "".
 function stepProfileId(step) {
+  if (step.startsWith(LOWER_THIRD_PREFIX)) return "";
   if (isViaAction(step)) return parseViaAction(step).profile;
   if (STEP_PSEUDO[step] || isFileAction(step) || step.startsWith("key:")) return "";
   return step;
 }
 
 function stepProfile(step) {
-  const id = stepProfileId(step);
+  const id = step.startsWith(LOWER_THIRD_PREFIX) ? step.slice(LOWER_THIRD_PREFIX.length) : stepProfileId(step);
   return id ? PROGRAM_DESKTOP_PROFILES.find(p => p.id === id) || null : null;
 }
 
@@ -365,6 +382,10 @@ function programStepLabel(step, song) {
     const known = song && SONG_INDEX.get(song);
     return song ? { text: `Liedtext · ${known ? songLabel(known) : song.replace(/\.(foil|pptx)$/i, "")}`, kind: "pseudo" }
       : { text: "Liedtext · kein Lied gewählt", kind: "missing" };
+  }
+  if (step.startsWith(LOWER_THIRD_PREFIX)) {
+    const profile = stepProfile(step);
+    return { text: `Lower Third live · ${profile ? profile.title : "Desktop-Taste fehlt"}`, kind: profile ? "pseudo" : "missing" };
   }
   if (STEP_PSEUDO[step]) return { text: STEP_PSEUDO[step], kind: "pseudo" };
   if (isFileAction(step)) return { text: `${fileBaseName(parseFileAction(step).path)} · Desktop-Taste wählen`, kind: "warn" };
@@ -489,6 +510,9 @@ function syncProgramDesktop(box) {
       ...profiles.map(profile => ({ step: profile.id, text: profile.title, kind: "" })),
       { step: STEP_FREEZE, text: STEP_PSEUDO[STEP_FREEZE], kind: "pseudo" },
       { step: STEP_UNFREEZE, text: STEP_PSEUDO[STEP_UNFREEZE], kind: "pseudo" },
+      ...profiles.filter(profile => profile.obs_output && profile.obs_lower_third_source).map(profile => ({
+        step: `${LOWER_THIRD_PREFIX}${profile.id}`, text: `Lower Third live · ${profile.title}`, kind: "pseudo",
+      })),
       ...(steps.includes(STEP_SONG) ? [] : [{ step: STEP_SONG, text: song ? "Liedtext" : "Liedtext (Lied oben wählen)", kind: "pseudo" }]),
     ];
     pick.replaceChildren(...choices.map(choice => {
@@ -764,6 +788,15 @@ function buildProgramRow(item, draft = false, kind = draft ? "draft" : "program"
 
   // Liedtext: the song from the library (where it runs: its step in Desktop).
   if (!shortcut) edit("Liedtext", buildProgramAction("lyrics", "Liedtext", item), "lyrics");
+  if (!shortcut) {
+    const bibleBox = document.createElement("div");
+    bibleBox.className = "program-bible-box";
+    bibleBox.appendChild(programTextarea("bible", "Bibelverse, eine Referenz pro Zeile", item.bible, 1000));
+    const bibleChips = document.createElement("div");
+    bibleChips.className = "program-bible-chips";
+    bibleBox.appendChild(bibleChips);
+    edit("Bibelverse", bibleBox, "bible");
+  }
   edit("Beamer · vor den Desktop-Schritten", programSelect("beamer", "Beamer", item.beamer, PROGRAM_BEAMER_OPTIONS, NO_PROGRAM_BEAMER), "beamer");
   edit("Desktop · Schritte in dieser Reihenfolge", buildProgramDesktop(item), "desktop");
   edit("Kamera-Presets · nur auf der Kamera, die nicht live ist", buildProgramCamera(item), "camera");
@@ -847,7 +880,7 @@ function buildProgramSummary(draft) {
   button.disabled = draft;
   button.setAttribute("aria-expanded", String(draft));
   button.innerHTML = `<span class="program-sum-when"><span class="program-sum-state"></span><span class="program-sum-time"></span><span class="program-delay">—</span></span>`
-    + `<span class="program-sum-main"><span class="program-sum-head"><span class="program-sum-title"></span><span class="program-sum-person"></span></span><span class="program-sum-chips"></span></span>`
+    + `<span class="program-sum-main"><span class="program-sum-head"><span class="program-sum-title"></span><span class="program-sum-person"></span><span class="program-live"></span></span><span class="program-sum-chips"></span></span>`
     + `<span class="program-sum-chevron">${ICON_CHEVRON}</span>`;
   return button;
 }
@@ -865,6 +898,11 @@ function programChips(item, running = null) {
   };
   if (item.group) add("group", "Gruppe", item.group);
   if (item.light) add("light", "Licht", (PROGRAM_LIGHT_SCENES.find(scene => scene.id === item.light) || {}).name || "Gelöschtes Preset");
+  if (item.bible) {
+    item.bible.replace(/\r/g, "").split("\n").flatMap(line => line.split(";")).map(reference => reference.trim()).filter(Boolean).forEach(reference => {
+      chips.push({ kind: "bible", label: "Bibelvers", text: reference, bibleReference: reference });
+    });
+  }
   for (const [field, label] of [["playback", "Playback"], ["translation", "Übersetzung"], ["lyrics", "Liedtext"]]) {
     const value = item[field];
     if (!value) continue;
@@ -927,6 +965,14 @@ function renderProgramChips(box, chips, noGroup = false) {
     label.textContent = chip.label;
     element.append(label, ` ${chip.text}`);
     element.title = `${chip.label}: ${chip.text}`;
+    if (chip.bibleReference) {
+      element.classList.add("bible-verse-chip");
+      element.setAttribute("role", "button");
+      element.tabIndex = 0;
+      element.dataset.bibleReference = chip.bibleReference;
+      element.title = `Bibelvers aufrufen: ${chip.text}`;
+      element.setAttribute("aria-label", element.title);
+    }
     if (chip.stop) {
       // The chips sit in the row's summary key, so the stop key is a
       // role="button" (a button may not hold another one).
@@ -1005,12 +1051,29 @@ function fillProgramFields(row, item, force = false) {
   const picker = row.querySelector(".song-picker");
   if (picker) syncSongPicker(picker);
   row.querySelectorAll(".program-action-link").forEach(syncProgramAction);
+  row.querySelectorAll(".program-bible-box").forEach(syncProgramBibleChips);
   row.querySelectorAll(".program-desktop").forEach(syncProgramDesktop);
   row.querySelectorAll("select[data-program-field]").forEach(syncSingleChoice);
 }
 
 // Delay, running/next/done and hidden of an existing row.
+function formatLiveSeconds(seconds) {
+  if (!Number.isFinite(seconds) || seconds < 0) return "";
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const secs = seconds % 60;
+  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
 function updateProgramRowState(row, item) {
+  const live = row.querySelector(".program-live");
+  if (item.id === PROGRAM_STATUS.current_id) {
+    live.textContent = formatLiveSeconds(PROGRAM_STATUS.live_seconds);
+    live.title = "Dieser Programmpunkt ist live";
+  } else {
+    live.textContent = "";
+    live.title = "";
+  }
   const delay = row.querySelector(".program-delay");
   const seconds = item.last_delay_seconds;
   delay.textContent = formatProgramDelay(seconds);
@@ -1367,6 +1430,21 @@ function updateProgramCue() {
   count.classList.toggle("late", diff < 0);
 }
 
+function syncProgramBibleChips(box) {
+  const textarea = box.querySelector('[data-program-field="bible"]');
+  const target = box.querySelector(".program-bible-chips");
+  if (!textarea || !target) return;
+  target.replaceChildren(...(textarea.value || "").replace(/\r/g, "").split("\n").flatMap(line => line.split(";")).map(reference => reference.trim()).filter(Boolean).map(reference => {
+    const chip = document.createElement("button");
+    chip.type = "button";
+    chip.className = "program-bible-input-chip";
+    chip.dataset.bibleReference = reference;
+    chip.textContent = reference;
+    chip.title = `Bibelvers aufrufen: ${reference}`;
+    return chip;
+  }));
+}
+
 function readProgramRow(row) {
   const result = {};
   for (const field of PROGRAM_FIELDS) {
@@ -1676,6 +1754,14 @@ $("program-items").addEventListener("change", event => {
     renderProgramSummary(row, { ...draft, title: draft.title || "Neuer Programmpunkt" });
   }
 });
+async function showBibleReference(itemId, reference, element) {
+  element.setAttribute("aria-busy", "true");
+  const result = await api("POST", `/program/items/${encodeURIComponent(itemId)}/bible/show`, { reference });
+  element.removeAttribute("aria-busy");
+  if (!result.ok || result.data.ok === false) toast(result.data.reason || "Bibelvers konnte nicht angezeigt werden", false);
+  else toast(`${reference} angezeigt`, true);
+}
+
 $("program-items").addEventListener("click", event => {
   // A step's stop key in the running row's summary: stops that step only,
   // and does not open or close the row.
@@ -1737,6 +1823,11 @@ onProgramEditors("click", event => {
   const single = event.target.closest(".program-single");
   if (single) toggleSingleChoice(single);
 });
+onProgramEditors("input", event => {
+  const bible = event.target.closest('[data-program-field="bible"]');
+  if (bible) syncProgramBibleChips(bible.closest(".program-bible-box"));
+});
+
 onProgramEditors("change", event => {
   const stepProfile = event.target.closest("[data-step-profile]");
   if (stepProfile) return chooseStepProfile(stepProfile);
@@ -1751,6 +1842,14 @@ onProgramEditors("focusin", event => {
 });
 // Esc closes the open row (not while a song search or menu is open on top of it).
 $("program-items").addEventListener("keydown", event => {
+  const bible = event.target.closest("[data-bible-reference]");
+  if (bible && (event.key === "Enter" || event.key === " ")) {
+    event.preventDefault();
+    event.stopPropagation();
+    const row = bible.closest("tr[data-program-id]");
+    if (row) showBibleReference(row.dataset.programId, bible.dataset.bibleReference, bible);
+    return;
+  }
   const stepStop = event.target.closest("[data-step-stop]");
   if (stepStop && (event.key === "Enter" || event.key === " ")) {
     event.preventDefault();

@@ -35,11 +35,11 @@ PROFILE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 # Order in which a new profile's keys are written.
 FIELD_ORDER = (
     "title", "kind", "path", "args", "target_ip", "fullscreen", "monitor", "monitors", "position",
-    "fade", "fade_seconds", "mission_spotlight",
+    "fade", "fade_seconds", "mission_spotlight", "obs_output", "obs_lower_third_source",
 )
 # Written for a new profile only when they differ from the default, so image,
 # program and file profiles stay as short as before.
-_OPTIONAL_FIELDS = {"monitors", "fade", "fade_seconds", "mission_spotlight"}
+_OPTIONAL_FIELDS = {"monitors", "fade", "fade_seconds", "mission_spotlight", "obs_output", "obs_lower_third_source"}
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 _PRINTABLE_ASCII_RE = re.compile(r"^[\x20-\x7e]*$")
 _EMPTY_VALUE_RE = re.compile(r"^[ \t]*(\{[ \t]*\}|null|Null|NULL|~)?[ \t]*(#.*)?$")
@@ -60,15 +60,13 @@ def validate_profile(profile: DesktopProfileConfig) -> None:
     loading."""
     if not profile.title.strip():
         raise ProfileEditError("title must not be empty")
-    for value in (profile.title, profile.path, *profile.args):
+    for value in (profile.title, profile.path, *profile.args, profile.obs_lower_third_source):
         if _CONTROL_RE.search(value):
             raise ProfileEditError("text must not contain line breaks or control characters")
     if len(profile.title) > 80:
         raise ProfileEditError("title is too long (max 80 characters)")
     if profile.monitor > MAX_DESKTOP_MONITORS:
         raise ProfileEditError(f"monitor must be 1 to {MAX_DESKTOP_MONITORS}")
-    if profile.monitors and profile.kind != "image" and not (profile.kind == "file" and is_document(profile.path)):
-        raise ProfileEditError("several monitors are only possible for images and documents")
     if is_youtube_url(profile.path):
         # The agent plays a YouTube link's sound (mpv + yt-dlp); nothing else
         # can use a link.

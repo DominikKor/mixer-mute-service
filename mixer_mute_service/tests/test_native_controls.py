@@ -127,6 +127,29 @@ class NativeControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(("SetCurrentProgramScene", {"sceneName": "Cam 1"}), requests)
         self.assertNotIn("SetSceneItemEnabled", [r for r, _ in requests])
 
+    async def test_lower_third_text_toggle_uses_the_current_live_scene(self):
+        enabled = {"value": False}
+        requests = []
+
+        def obs(host, port, request_type, data=None):
+            requests.append((request_type, data))
+            if request_type == "GetCurrentProgramScene":
+                return {"currentProgramSceneName": "Cam 2"}
+            if request_type == "GetSceneItemList":
+                return {"sceneItems": [{"sourceName": "Bibeltext", "sceneItemId": 11,
+                                        "sceneItemEnabled": enabled["value"]}]}
+            if request_type == "SetSceneItemEnabled":
+                enabled["value"] = data["sceneItemEnabled"]
+            return {}
+
+        with patch("app.native_controls._obs_request", side_effect=obs):
+            shown = await self.controls.press({"type": "obs-text-toggle", "source": "Bibeltext"})
+            hidden = await self.controls.press({"type": "obs-text-toggle", "source": "Bibeltext"})
+
+        self.assertTrue(shown["shown"])
+        self.assertFalse(hidden["shown"])
+        self.assertFalse(any(request[0] == "SetCurrentProgramScene" for request in requests))
+
     async def test_overlay_toggle_still_goes_live_when_the_beamer_state_is_unknown(self):
         def obs(host, port, request_type, data=None):
             if request_type == "GetSceneItemList":

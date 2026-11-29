@@ -152,8 +152,10 @@ class RunViaTests(unittest.TestCase):
                 self.assertIn(r.status_code, (400, 422), bad)
             r = f.client.post("/program/items", json=row("x", desktop=[row_files.via_value("weg", TRANSLATION)]))
             self.assertEqual((r.status_code, r.json()["reason"]), (400, "unknown desktop profile weg"))
-            item = f.create(desktop=["@freeze", "@unfreeze", "@freeze", "@song", "@song"], song="lied.foil")
+            item = f.create(desktop=["@freeze", "@unfreeze", "@freeze", "@song", "@song"],
+                            song="lied.foil", bible="Johannes 1,1\nJohannes 3,16")
             self.assertEqual(item["desktop"], ["@freeze", "@unfreeze", "@freeze", "@song"])  # the song once
+            self.assertEqual(item["bible"], "Johannes 1,1\nJohannes 3,16")
 
     def test_kind_from_the_path(self):
         self.assertEqual([row_files.path_kind(p) for p in ("C:\\a.PNG", "C:\\a.mp3", "C:\\a.exe", "C:\\a.pptx",

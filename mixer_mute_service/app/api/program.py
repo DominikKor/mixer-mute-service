@@ -20,6 +20,8 @@ from fastapi.responses import Response
 from pydantic import ValidationError
 
 from ..camera_program import CAMERAS, DEFAULT_WAIT_SECONDS, obs_scene_names
+from ..bible import BibleError, fetch_verses
+from .. import display_agent
 from ..actions import (
     program_area_problems,
     program_conflict_error,
@@ -32,7 +34,7 @@ from ..actions import (
     switches_mutes,
 )
 from ..file_actions import is_file_action, run_file_action
-from ..row_files import (KEY_PREFIX, STEP_FREEZE, STEP_SONG, STEP_UNFREEZE, fold_legacy, is_via, path_kind,
+from ..row_files import (KEY_PREFIX, LOWER_THIRD_PREFIX, STEP_FREEZE, STEP_SONG, STEP_UNFREEZE, fold_legacy, is_via, path_kind,
                          step_profile, streaming_pc_ips)
 from ..models import ProgramItemRequest, ShortcutRequest
 from ..program_file import Names, annotate, resolve
@@ -52,7 +54,7 @@ _MAX_PROGRAM_FILE_ITEMS = 100
 _PROGRAM_FILE_FIELDS = (
     "time", "title", "person", "group", "playback", "translation", "lyrics",
     "playback_description", "translation_description", "lyrics_description", "song", "light",
-    "cam1_preset", "cam2_preset", "camera_wait_seconds", "desktop", "cam1_scene", "cam2_scene", "beamer",
+    "cam1_preset", "cam2_preset", "camera_wait_seconds", "desktop", "cam1_scene", "cam2_scene", "beamer", "bible",
 )
 
 # One program start at a time: two quick "Weiter" presses must not both start
@@ -307,6 +309,17 @@ async def play_shortcut(shortcut_id: str, request: Request):
         return await _run_steps(request, shortcut, {"shortcut_id": shortcut_id, "title": shortcut["title"]})
 
 
+@router.get("/bible/verse")
+async def bible_verse(reference: str):
+    """Resolve one or more line-/semicolon-separated Bible references."""
+    try:
+        verses = fetch_verses(reference)
+        return {"ok": True, "verses": verses, "reference": "; ".join(v["reference"] for v in verses),
+                "text": "\n".join(v["text"] for v in verses)}
+    except BibleError as exc:
+        return fail(str(exc), 400)
+
+
 @router.get("/program/obs-scenes")
 async def program_obs_scenes():
     """The scenes OBS has, in the order of its scene list."""
@@ -315,6 +328,64 @@ async def program_obs_scenes():
     except NativeControlError as exc:
         return fail(f"OBS not reachable: {exc}", 503)
     return {"ok": True, "scenes": scenes}
+
+
+@router.post("/program/items/{item_id}/bible/show")
+async def show_program_bible(item_id: str, request: Request, body: dict = Body(...)):
+    """Show one Bible reference through the desktop profiles selected by this row."""
+    reference = body.get("reference") if isinstance(body, dict) else None
+    if not isinstance(reference, str) or not reference.strip():
+        return fail("reference is required", 400)
+    item = await request.app.state.program_items.get(item_id)
+    if item is None:
+        return fail("unknown program item", 404)
+    try:
+        verses = await asyncio.to_thread(fetch_verses, reference.strip())
+    except BibleError as exc:
+        return fail(str(exc), 400)
+
+    title = "; ".join(verse["reference"] for verse in verses)
+    text = "\n".join(verse["text"] for verse in verses)
+    profile_ids = []
+    for step in item.get("desktop") or []:
+        profile_id = step_profile(step)
+        if profile_id and profile_id not in profile_ids:
+            profile_ids.append(profile_id)
+    if not profile_ids:
+        return fail("In diesem Programmpunkt ist kein Desktop-Button ausgewählt", 400)
+
+    style = {
+        "font": "Segoe UI", "font_size": 72,
+        "text_color": "#FFFFFF", "background_color": "#000000CC", "align": "center",
+    }
+    failures = []
+    destinations = []
+    for profile_id in profile_ids:
+        profile = request.app.state.cfg.desktop_display.profiles.get(profile_id)
+        if profile is None:
+            failures.append(f"Desktop-Button fehlt: {profile_id}")
+            continue
+        payload = {
+            "action": "show", "monitor": profile.monitor, "fullscreen": profile.fullscreen,
+            "style": style, "text": text, "title": title,
+            "copyright": "", "next": "",
+        }
+        try:
+            await display_agent.call(
+                request.app.state.cfg.desktop_display, profile.target_ip, "/song", payload,
+                timeout=display_agent.AUDIO_TIMEOUT_SECONDS,
+            )
+            destinations.append(profile_id)
+            if profile.obs_output and profile.obs_lower_third_source:
+                await request.app.state.native_controls.press({
+                    "type": "obs-text-set", "source": profile.obs_lower_third_source,
+                    "text": f"{title}\n{text}",
+                })
+        except Exception as exc:
+            failures.append(f"{profile.title}: {exc}")
+    if failures:
+        return fail("; ".join(failures), 503, reference=title, destinations=destinations)
+    return {"ok": True, "reference": title, "text": text, "destinations": destinations}
 
 
 @router.get("/program/status")
@@ -516,6 +587,9 @@ _PSEUDO_TITLES = {STEP_FREEZE: "Beamer einfrieren", STEP_UNFREEZE: "Beamer aufta
 def _step_title(request: Request, step: str) -> str:
     """The step as the operator knows it (for the toast and the log)."""
     profiles = request.app.state.cfg.desktop_display.profiles
+    if step.startswith(LOWER_THIRD_PREFIX):
+        profile = profiles.get(step.removeprefix(LOWER_THIRD_PREFIX))
+        return f"Lower Third live · {profile.title}" if profile is not None else "Lower Third live"
     if step in _PSEUDO_TITLES:
         return _PSEUDO_TITLES[step]
     if is_file_action(step) or is_via(step):
@@ -531,6 +605,9 @@ def _step_title(request: Request, step: str) -> str:
 def _step_pcs(request: Request, item: dict, step: str) -> set:
     """The PCs a step shows something on."""
     profiles = request.app.state.cfg.desktop_display.profiles
+    if step.startswith(LOWER_THIRD_PREFIX):
+        profile = profiles.get(step.removeprefix(LOWER_THIRD_PREFIX))
+        return {profile.target_ip} if profile is not None else set()
     if step == STEP_SONG:
         settings = getattr(getattr(request.app.state, "songs", None), "settings", None)
         return {target.ip for target in settings.targets} if settings is not None else set()
@@ -543,6 +620,8 @@ def _step_pcs(request: Request, item: dict, step: str) -> set:
 def _step_shows(request: Request, step: str) -> bool:
     """Whether a step puts a picture on a screen (not audio, not a key)."""
     profiles = request.app.state.cfg.desktop_display.profiles
+    if step.startswith(LOWER_THIRD_PREFIX):
+        return False
     if step == STEP_SONG:
         return True
     if is_via(step) or is_file_action(step):
@@ -578,7 +657,54 @@ async def _run_content(request, item, problems, guarded, done, linked_actions, r
         ok = status_code == 200 and result.get("ok") is not False
         done("song", ok, None if ok else str(result.get("reason") or f"HTTP {status_code}"))
 
+    async def run_bible_profile(profile_id: str):
+        profile = state.cfg.desktop_display.profiles.get(profile_id)
+        if profile is None:
+            return {"ok": False, "reason": "unknown desktop profile"}, 404
+        if not item.get("bible"):
+            return await run_profile(request, profile_id)
+        verses = await asyncio.to_thread(fetch_verses, item["bible"])
+        reference = "; ".join(verse["reference"] for verse in verses)
+        text = "\n".join(verse["text"] for verse in verses)
+        style = {
+            "font": "Segoe UI", "font_size": 72,
+            "text_color": "#FFFFFF", "background_color": "#000000CC", "align": "center",
+        }
+        payload = {
+            "action": "show", "monitor": profile.monitor, "fullscreen": profile.fullscreen,
+            "style": style, "text": text, "title": reference,
+            "copyright": "", "next": "",
+        }
+        try:
+            answer = await display_agent.call(
+                state.cfg.desktop_display, profile.target_ip, "/song", payload,
+                timeout=display_agent.AUDIO_TIMEOUT_SECONDS,
+            )
+            if profile.obs_output and profile.obs_lower_third_source:
+                await state.native_controls.press({
+                    "type": "obs-text-set", "source": profile.obs_lower_third_source,
+                    "text": f"{reference}\n{text}",
+                })
+            return answer, 200
+        except Exception as exc:
+            return {"ok": False, "reason": f"Bibelanzeige: {exc}"}, 503
+
     async def run_step(step: str):
+        if step.startswith(LOWER_THIRD_PREFIX):
+            profile_id = step.removeprefix(LOWER_THIRD_PREFIX)
+            profile = state.cfg.desktop_display.profiles.get(profile_id)
+            if profile is None:
+                return {"ok": False, "reason": "unknown desktop profile"}, 404
+            if not profile.obs_output or not profile.obs_lower_third_source:
+                return {"ok": False, "reason": "Lower Third: OBS-Ausgabe am Desktop-Button nicht gewählt"}, 400
+            if item.get("bible"):
+                verses = await asyncio.to_thread(fetch_verses, item["bible"])
+                reference = "; ".join(verse["reference"] for verse in verses)
+                text = "\n".join(verse["text"] for verse in verses)
+                return await _press_native_text(request, profile.obs_lower_third_source, f"{reference}\n{text}")
+            return await press_native(request, "lower-third-live", {
+                "type": "obs-text-toggle", "source": profile.obs_lower_third_source,
+            })
         if is_via(step):
             return await run_via(request, step)
         if is_file_action(step):
@@ -590,7 +716,7 @@ async def _run_content(request, item, problems, guarded, done, linked_actions, r
             if item.get("group") and switches_mutes(button):
                 return {"ok": False, "reason": "this key switches mutes; the row's mute group sets them itself"}, 409
             return await press_button(request, step.removeprefix(KEY_PREFIX))
-        return await run_profile(request, step)
+        return await run_bible_profile(step)
 
     if item.get("beamer") in ("hide", "unhide"):
         await guarded("beamer", lambda: beamer(item["beamer"] == "hide"))  # before anything new is shown
@@ -695,6 +821,16 @@ async def _run_content(request, item, problems, guarded, done, linked_actions, r
     if failures or ran[0]:
         done("desktop", not failures, "; ".join(failures) or None,
              **({"partial": True} if failures and ran[0] else {}))
+
+
+async def _press_native_text(request: Request, source: str, text: str):
+    try:
+        result = await request.app.state.native_controls.press({
+            "type": "obs-text-set", "source": source, "text": text,
+        })
+        return result, 200
+    except NativeControlError as exc:
+        return {"ok": False, "reason": str(exc)}, 503
 
 
 async def _after(before: list, step) -> None:

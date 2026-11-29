@@ -3168,14 +3168,10 @@ def _draw_slide_items(canvas: tk.Canvas, width: int, height: int, body: dict) ->
 
 
 def _valid_monitors(body: dict) -> bool:
-    """The same image on several monitors: 2 to 5 different ones, the first
-    being "monitor"."""
+    """The same non-audio output on several monitors: 2 to 5 different ones."""
     monitors = body["monitors"]
-    # Images, and documents the agent shows itself (documents page by page).
-    document = (body.get("kind") == "file" and documents is not None and isinstance(body.get("path"), str)
-                and documents.document_type(body["path"]) is not None)
     return (
-        (body.get("kind") == "image" or document)
+        body.get("kind") in {"image", "file", "program"}
         and isinstance(monitors, list)
         and 2 <= len(monitors) <= MAX_MONITORS
         and all(type(m) is int and 1 <= m <= MAX_MONITORS for m in monitors)

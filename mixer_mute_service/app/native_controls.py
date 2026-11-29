@@ -903,6 +903,31 @@ class NativeControlService:
 
     async def _press(self, action: dict) -> dict:
         action_type = action.get("type")
+        if action_type in {"obs-text-set", "obs-text-toggle"}:
+            source = action.get("source")
+            text = action.get("text")
+            if not isinstance(source, str) or not source:
+                raise NativeControlError("invalid OBS text action")
+            if action_type == "obs-text-set" and (not isinstance(text, str) or not text):
+                raise NativeControlError("invalid OBS text action")
+            scene_answer = await asyncio.to_thread(_obs_request, OBS_HOST, OBS_PORT, "GetCurrentProgramScene")
+            scene = scene_answer.get("currentProgramSceneName")
+            if not isinstance(scene, str) or not scene:
+                raise NativeControlError("OBS did not name its live scene")
+            if action_type == "obs-text-set":
+                await asyncio.to_thread(_obs_request, OBS_HOST, OBS_PORT, "SetInputSettings", {
+                    "inputName": source, "inputSettings": {"text": text}, "overlay": True,
+                })
+            data = await asyncio.to_thread(_obs_request, OBS_HOST, OBS_PORT, "GetSceneItemList", {"sceneName": scene})
+            item = next((entry for entry in data.get("sceneItems", []) if entry.get("sourceName") == source), None)
+            if item is None:
+                raise NativeControlError(f"OBS source not found: {source}")
+            enabled = action_type == "obs-text-set" or not bool(item.get("sceneItemEnabled"))
+            await asyncio.to_thread(_obs_request, OBS_HOST, OBS_PORT, "SetSceneItemEnabled", {
+                "sceneName": scene, "sceneItemId": item["sceneItemId"], "sceneItemEnabled": enabled,
+            })
+            return {"ok": True, "shown": enabled}
+
         if action_type in {"shelly-toggle", "shelly-set"}:
             host = SHELLY_HOSTS.get(action.get("target"))
             if host is None:

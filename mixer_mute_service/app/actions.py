@@ -39,7 +39,7 @@ DESKTOP_PREFIX = "desktop:"
 PROGRAM_ACTION_FIELDS = ("playback", "translation", "lyrics")
 # Profile fields the agent's /display endpoint does not take (it refuses
 # unknown keys).
-_AGENT_EXCLUDED_FIELDS = {"target_ip", "fade", "fade_seconds", "monitors", "mission_spotlight"}
+_AGENT_EXCLUDED_FIELDS = {"target_ip", "fade", "fade_seconds", "monitors", "mission_spotlight", "obs_output", "obs_lower_third_source"}
 AUDIO_FADE_FULL_DB = 0.0  # audio fades always go up to full player volume
 # Catalog actions that change what OBS has on air.
 _OBS_PROGRAM_ACTIONS = {"obs-scene", "obs-live", "obs-overlay-toggle"}
@@ -169,8 +169,6 @@ async def show_profile(request: Request, profile_id: str) -> Result:
     document = profile.kind == "file" and documents.is_document(profile.path)
     # Only sent when used, so a single-monitor profile still works with an older agent.
     if profile.monitors:
-        if profile.kind != "image" and not document:
-            return {"ok": False, "reason": "several monitors are only possible for images and documents"}, 400
         payload["monitors"] = profile.monitors
     # A video plays in mpv on the right monitor if the agent finds mpv.exe
     # there (desktop_agent: its own choice, for every video).
@@ -327,7 +325,7 @@ async def run_via(request: Request, value: str) -> Result:
         # A document the agent shows page by page (app/documents.py): like an
         # image, also on several monitors; answered once its first page shows.
         document = kind == "file" and documents.is_document(path)
-        if (kind == "image" or document) and profile.monitors:
+        if kind != "audio" and profile.monitors:
             payload["monitors"] = profile.monitors
         route = "/display"
         timeout = documents.DISPLAY_TIMEOUT_SECONDS if document else display_agent.AUDIO_TIMEOUT_SECONDS

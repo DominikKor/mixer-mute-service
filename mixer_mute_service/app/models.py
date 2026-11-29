@@ -118,6 +118,7 @@ class ProgramActionFields(BaseModel):
     translation_description: str = Field(default="", max_length=160)
     lyrics_description: str = Field(default="", max_length=160)
     song: Optional[str] = None  # FoilPresenter song (file name), shown when the row starts
+    bible: Optional[str] = Field(default=None, max_length=1000)  # line-separated references fetched at row start
     # Camera presets, moved only while that camera is off air (app/camera_program.py)
     cam1_preset: Optional[int] = None
     cam2_preset: Optional[int] = None

@@ -109,6 +109,16 @@ def validated_actions(data: dict) -> dict:
     if light is not None and (not isinstance(light, str) or len(light) > 64):
         raise ProgramItemError("light must be a light scene id or empty")
     result["light"] = light or None
+    bible = data.get("bible")
+    if bible is not None:
+        if not isinstance(bible, str):
+            raise ProgramItemError("bible must be a reference or empty")
+        bible = bible.strip()
+        if len(bible) > 1000:
+            raise ProgramItemError("bible must be at most 1000 characters")
+        if bible.count("\n") + bible.count(";") + 1 > 20:
+            raise ProgramItemError("at most 20 Bible references")
+    result["bible"] = bible or None
     # The Desktop steps, run in this order (app/row_files.py): keys, keys
     # with another file, freeze / unfreeze, the song.
     desktop = data.get("desktop") or []
@@ -349,9 +359,19 @@ class ProgramItemStore:
             following = 0 if current is None else current + 1
             upcoming = (item for item in ordered[following:] if not item.get("hidden"))
             next_item = next(upcoming, None)
+            current_item = ordered[current] if current is not None else None
+            live_seconds = None
+            if current_item is not None:
+                try:
+                    current_time = now or datetime.now().astimezone()
+                    played_at = datetime.fromisoformat(current_item["last_played_at"])
+                    live_seconds = max(0, int((current_time - played_at).total_seconds()))
+                except (KeyError, TypeError, ValueError):
+                    live_seconds = None
             return {
                 "current_id": None if current is None else ordered[current]["id"],
                 "next_id": None if next_item is None else next_item["id"],
+                "live_seconds": live_seconds,
             }
 
     async def get(self, item_id: str) -> Optional[dict]:

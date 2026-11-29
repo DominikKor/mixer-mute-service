@@ -867,6 +867,14 @@ dialog.shortcut-dialog { width: min(1000px, calc(100vw - 32px)); }
 .program-sum-head { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
 .program-sum-title { font-size: 15px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .program-sum-person { font-size: 13px; color: #9aa3b0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.program-live { margin-left: auto; color: #7ff0a8; font: 700 13px/1 var(--mono); white-space: nowrap; }
+.program-chip.bible-verse-chip { cursor: pointer; border-color: #3f7088; background: #102f41; }
+.program-bible-box { display: grid; gap: 8px; }
+.program-bible-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.program-bible-input-chip { min-height: 44px; border: 1px solid #3f7088; border-radius: 6px; background: #102f41; color: #d8eff7; cursor: pointer; }
+.program-bible-input-chip:hover, .program-bible-input-chip:focus { outline: 2px solid #58bde8; outline-offset: 1px; }
+.program-chip.bible-verse-chip:hover, .program-chip.bible-verse-chip:focus { outline: 2px solid #58bde8; outline-offset: 1px; }
+.program-edit-cell textarea[data-program-field="bible"] { width: 100%; min-height: 72px; resize: vertical; }
 .program-sum-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
 .program-chip {
   display: inline-flex; align-items: baseline; gap: 5px; max-width: 260px; padding: 3px 8px; border-radius: 10px;
