@@ -23,6 +23,7 @@ The display agents and OBS are faked; nothing leaves the process.
 """
 
 import json
+import time
 import unittest
 from copy import deepcopy
 from pathlib import Path
@@ -196,6 +197,9 @@ class OverlayReloadTests(unittest.TestCase):
             f.obs.down = False
             f.state.obs_status.invalidate()
             self.assertTrue(f.client.get("/obs/status").json()["ok"])
+            deadline = time.monotonic() + 5   # the reload runs in the background
+            while len(self.reloads(f)) < 2 and time.monotonic() < deadline:
+                time.sleep(0.02)
             self.assertEqual(len(self.reloads(f)), 2)
 
     def test_bibleshow_mode_and_no_source_reload_nothing(self):
