@@ -219,7 +219,7 @@ async function pressCameraObsKey(key) {
   try {
     const result = await api("POST", `/companion/buttons/${encodeURIComponent(id)}/press`);
     if (!result.ok || result.data.ok === false) {
-      toast(`${key.textContent.trim()}: ${result.data.reason || "HTTP " + result.status}`, false);
+      toast(`${key.textContent.trim()}: ${result.data.reason ? mixerReasonText(result.data.reason) : "HTTP " + result.status}`, false);
       return;
     }
     if (result.data.warning) toast(`${key.textContent.trim()}: ${result.data.warning}`, false);
@@ -306,7 +306,7 @@ async function pressCameraPreset(key) {
   try {
     const result = await api("POST", `/companion/buttons/${encodeURIComponent(key.dataset.cameraPreset)}/press`);
     if (!result.ok || result.data.ok === false) {
-      toast(`${key.title}: ${result.data.reason || "HTTP " + result.status}`, false);
+      toast(`${key.title}: ${result.data.reason ? mixerReasonText(result.data.reason) : "HTTP " + result.status}`, false);
       return;
     }
     markCameraPreset(key.dataset.camera, key.dataset.cameraPreset);
@@ -341,7 +341,7 @@ async function recallCameraPresetNumber(form) {
   try {
     const result = await api("POST", `/cameras/${encodeURIComponent(cam)}/preset/recall`, { preset });
     if (!result.ok || result.data.ok === false) {
-      toast(`${cam.toUpperCase()} Preset ${preset}: ${result.data.reason || "HTTP " + result.status}`, false);
+      toast(`${cam.toUpperCase()} Preset ${preset}: ${result.data.reason ? mixerReasonText(result.data.reason) : "HTTP " + result.status}`, false);
       return;
     }
     const known = (cameraPresetLists()[cam] || []).find(p => p.preset === preset);
@@ -477,7 +477,7 @@ function sendCameraMove(state, direction) {
   state.chain = state.chain
     .then(() => api("POST", `/cameras/${encodeURIComponent(state.camera)}/${kind.path}`, { direction }))
     .then(result => {
-      if (!result.ok || result.data.ok === false) toast(`${kind.name} ${state.camera}: ${result.data.reason || "HTTP " + result.status}`, false);
+      if (!result.ok || result.data.ok === false) toast(`${kind.name} ${state.camera}: ${result.data.reason ? mixerReasonText(result.data.reason) : "HTTP " + result.status}`, false);
     })
     .catch(() => toast(`${kind.name} ${state.camera}: Dienst nicht erreichbar`, false));
 }

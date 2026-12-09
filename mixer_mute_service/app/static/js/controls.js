@@ -82,7 +82,7 @@ $("header-beamer").addEventListener("click", async event => {
   try {
     const result = await api("POST", `/companion/buttons/${id}/press`);
     if (!result.ok || result.data.ok === false) {
-      toast(`${label}: ${result.data.reason || "HTTP " + result.status}`, false);
+      toast(`${label}: ${result.data.reason ? mixerReasonText(result.data.reason) : "HTTP " + result.status}`, false);
       return;
     }
     toast(result.data.changed === false ? `${label}: bereits gesetzt, kein Toggle` : `${label}: ausgeführt`, true);
@@ -575,7 +575,7 @@ $("companion-categories").addEventListener("click", async (event) => {
   button.disabled = true;
   try {
     const result = await api("POST", `/companion/buttons/${encodeURIComponent(pressId)}/press`);
-    if (!result.ok || result.data.ok === false) toast(`${button.textContent}: ${result.data.reason || "HTTP " + result.status}`, false);
+    if (!result.ok || result.data.ok === false) toast(`${button.textContent}: ${result.data.reason ? mixerReasonText(result.data.reason) : "HTTP " + result.status}`, false);
     else {
       const isBeamerMode = button.dataset.companionPress === "beamer-hide" || button.dataset.companionPress === "beamer-unhide";
       // Beamer on/off also set the remembered state (a started beamer is un-hidden).
