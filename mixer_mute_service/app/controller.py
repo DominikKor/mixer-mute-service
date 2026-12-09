@@ -229,13 +229,17 @@ class Controller:
             "sent_hex": sent_hex,
         }
 
-    async def channel_set_fader(self, channel: int, value: float) -> dict:
+    async def channel_set_fader(self, channel: int, value: float, *, only_muted: bool = False) -> dict:
         """Move a channel's fader to ``value`` (0..1000, 0 = -inf).
 
         The mixer has no fader-only command: every command also writes the mute
         flag. So the channel's mute state must be known from an observed frame,
         and it is sent back unchanged -- an unknown mute state blocks the move
         instead of guessing (guessing "unmuted" could open a muted channel).
+
+        ``only_muted`` (a program row's stored faders): moved only if the
+        channel is observed muted at sending, under the command lock; an open
+        channel (e.g. unmuted by hand a moment ago) is left as it is.
         """
         if channel not in self._cfg.valid_channels():
             return self._blocked(channel, "fader", "invalid channel")
@@ -252,6 +256,9 @@ class Controller:
                 return blocked
             assert cs is not None and cs.muted is not None
             muted = cs.muted
+            if only_muted and muted is not True:
+                log.info("channel=%s action=fader not moved: open (only muted channels are set)", channel)
+                return {"ok": True, "channel": channel, "skipped": "open"}
             solo = bool(cs.solo)
             sent_hex, error = await self._send(channel, muted, fader_hex, "fader", solo=solo)
             if error:
@@ -271,7 +278,7 @@ class Controller:
             "sent_hex": sent_hex,
         }
 
-    async def channel_recall_fader(self, channel: int, fader_hex: str) -> dict:
+    async def channel_recall_fader(self, channel: int, fader_hex: str, *, only_muted: bool = False) -> dict:
         """Recall a stored fader_hex (e.g. a saved preset). Same safety as
         channel_set_fader: the value must be a real fader position and the
         current mute state is preserved, never guessed."""
@@ -280,7 +287,7 @@ class Controller:
             log.warning("BLOCKED channel=%s action=recall-fader reason='invalid fader_hex' hex=%r",
                         channel, fader_hex)
             return {"ok": False, "channel": channel, "reason": "invalid fader_hex"}
-        return await self.channel_set_fader(channel, value)
+        return await self.channel_set_fader(channel, value, only_muted=only_muted)
 
     async def channel_toggle(self, channel: int) -> dict:
         if channel not in self._cfg.valid_channels():
@@ -464,19 +471,24 @@ class Controller:
             return await self._group_set_locked(group, channels, not all_muted)
 
     async def group_recall_faders(self, group: str, stored: dict) -> dict:
-        """Move a group's channels to their stored fader values ("Use" for
-        each channel with a value in app/group_presets.py; a program row with
-        that group does this before it unmutes the group).
+        """Move the channels a program row is about to open to the group's
+        stored fader values ("Use" for each channel with a value in
+        app/group_presets.py; the row does this before it unmutes the group).
 
-        All or nothing, before the first byte: every channel must be in the
-        group, its stored value a real fader position (0..1000), and its
-        fader, mute and solo observed on the current connection (a fader
-        write also writes mute and solo, sent back as observed); no panic, a
-        live link. One unknown or unsafe channel blocks them all. Then each
-        goes through channel_recall_fader, the path of the "Use" key, with
-        its own check again at sending; if one is refused then (the link
-        dropped meanwhile), the rest is not sent and the answer says how far
-        it came. Channels with no stored value are left as they are.
+        Only channels observed MUTED now are moved: a channel that is
+        already open keeps its level (one the technician raised must not
+        jump back). Always-on channels and the main L/R output are never
+        moved. All or nothing, before the first byte: every stored channel
+        must be in the group, its stored value a real fader position
+        (0..1000), and its fader, mute and solo observed on the current
+        connection (a fader write also writes mute and solo, sent back as
+        observed); no panic, a live link. One unknown or unsafe channel
+        blocks them all. Then each muted one goes through
+        channel_recall_fader, the path of the "Use" key, with its own check
+        at sending (still muted, under the command lock: opened by hand in
+        between, it is left alone); if one is refused then (the link dropped
+        meanwhile), the rest is not sent and the answer says how far it came.
+        Channels with no stored value are left as they are.
         ``stored``: {channel: fader_hex}."""
         async with self._group_lock:
             channels = await self._group_channels(group)
@@ -498,27 +510,40 @@ class Controller:
             reason = self._global_block_reason()
             if reason:
                 return self._group_blocked(group, "faders", reason)
-            order = sorted(wanted)
-            unsafe, _ = await self._evaluate_group(order, require_mute_state=True)
+            if self._channel_preferences is not None and not self._channel_preferences.readable:
+                return self._group_blocked(group, "faders",
+                                           "always-on channels unknown (preferences file unreadable)")
+            keep = await self.always_on_channels() | main_output_channels(self._cfg)
+            protected = sorted(set(wanted) & keep)
+            candidates = sorted(set(wanted) - keep)
+            unsafe, states = await self._evaluate_group(candidates, require_mute_state=True)
             if unsafe:
                 # Never partial, whatever allow_partial_groups says.
                 log.warning("BLOCKED group=%s action=faders reason=unsafe details=%s", group, unsafe)
                 return {"ok": False, "group": group, "reason": "unsafe group operation", "details": unsafe}
+            order = [ch for ch in candidates if states[ch].muted is True]
+            left_open = [ch for ch in candidates if states[ch].muted is not True]
+            extra = {"protected": protected, "left_open": left_open}
             delay = self._cfg.safety.group_send_delay_ms / 1000.0
             results: List[dict] = []
             for channel in order:
                 if results:
                     await asyncio.sleep(delay)
-                result = await self.channel_recall_fader(channel, wanted[channel])
+                result = await self.channel_recall_fader(channel, wanted[channel], only_muted=True)
                 results.append(result)
                 if not result.get("ok"):
                     log.warning("group=%s action=faders stopped at channel=%s (%s of %s sent): %s",
                                 group, channel, len(results) - 1, len(order), result.get("reason"))
                     return {"ok": False, "group": group, "channels": order, "results": results,
-                            "sent": len(results) - 1,
+                            "sent": len(results) - 1, **extra,
                             "reason": f"stopped at channel {channel}: {result.get('reason', 'refused')}"}
-            log.info("group=%s action=faders channels=%s set to their stored values", group, order)
-            return {"ok": True, "group": group, "channels": order, "results": results, "sent": len(results)}
+                if result.get("skipped") == "open":
+                    left_open.append(channel)
+            sent = [r["channel"] for r in results if r.get("ok") and not r.get("skipped")]
+            log.info("group=%s action=faders channels=%s set to their stored values (left open: %s, "
+                     "protected: %s)", group, sent, sorted(left_open) or "-", protected or "-")
+            return {"ok": True, "group": group, "channels": sent, "results": results, "sent": len(sent),
+                    "protected": protected, "left_open": sorted(left_open)}
 
     async def create_group_from_current_status(self, name: str) -> dict:
         if not self._client.connected:

@@ -556,11 +556,14 @@ async def _run_steps(request: Request, item: dict, summary: dict, started=None):
 
     # -- the mixer ------------------------------------------------------------
     # First the group's stored fader values ("Use" in Mute Gruppen, unless the
-    # row says "Fader übernehmen" off), while its channels are still muted:
-    # nothing is heard at an old level (e.g. a video's channel opened with its
-    # fader still at -inf, or loud). All or nothing (controller
-    # group_recall_faders); a blocked fader part is reported and the group
-    # still unmutes as before. A group without stored values: mutes only.
+    # row says "Fader übernehmen" off) for the channels this row opens, i.e.
+    # those observed muted now, while they are still muted: nothing is heard
+    # at an old level (e.g. a video's channel opened with its fader still at
+    # -inf, or loud). A channel already open keeps its level (one raised by
+    # hand never jumps back); always-on channels and main L/R are never
+    # moved. All or nothing (controller group_recall_faders); a blocked fader
+    # part is reported and the group still unmutes as before. A group
+    # without stored values: mutes only.
     group_result = None
     fader_result = None
     if item.get("group") and item.get("group_faders") is not False and "mixer" not in problems:

@@ -121,8 +121,10 @@ function setSelectOptions(select, options, placeholder, value) {
 }
 
 // "Fader übernehmen" (on unless switched off): when the row starts, the
-// group's stored fader values ("Use" in Mute Gruppen) are set before the
-// group unmutes (app/api/program.py). A hidden field keeps "true"/"false".
+// group's stored fader values ("Use" in Mute Gruppen) are set for the
+// channels it opens (muted ones; open, always-on and main L/R never move)
+// before the group unmutes (app/api/program.py). A hidden field keeps
+// "true"/"false".
 function buildProgramGroup(item) {
   const box = document.createElement("div");
   box.className = "program-group-box";
@@ -136,6 +138,7 @@ function buildProgramGroup(item) {
   key.className = "program-group-faders";
   key.innerHTML = `<span class="pgf-box" aria-hidden="true"></span><span>Fader übernehmen</span>`;
   key.setAttribute("aria-label", "Fader übernehmen");
+  key.title = "Gespeicherte Fader (Use) für die Kanäle setzen, die diese Zeile öffnet; offene Kanäle bleiben, wie sie sind";
   box.append(flag, key);
   syncGroupFaders(box);
   return box;

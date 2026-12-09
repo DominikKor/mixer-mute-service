@@ -7,6 +7,8 @@ which checks every channel first (fader, mute and solo observed on this
 connection, no panic, a live link) and then sends each through
 channel_recall_fader, the "Use" key's own path. One unsafe channel blocks
 the whole fader part, nothing partial; the rest of the row still runs.
+Only channels observed muted (the ones the row opens) are moved: an open
+channel keeps its level, always-on channels and main L/R never move.
 
 No real mixer: the controller gets the FakeLink of tests/helpers.py."""
 
@@ -45,7 +47,17 @@ def run(coro):
     return asyncio.run(coro)
 
 
-def controller(groups=None, max_channels=4, **safety):
+class Preferences:
+    """ChannelPreferences stand-in: the always-on channels."""
+
+    def __init__(self, always_on=(), readable=True):
+        self.always_on, self.readable = set(always_on), readable
+
+    async def list_always_on(self):
+        return set(self.always_on)
+
+
+def controller(groups=None, max_channels=4, preferences=None, **safety):
     cfg = Config(
         mixer={"max_channels": max_channels},
         safety={"freshness_mode": "latest", "group_send_delay_ms": 0, **safety},
@@ -55,7 +67,7 @@ def controller(groups=None, max_channels=4, **safety):
     gs = GroupStore(Path(tempfile.mkdtemp()) / "groups.json", cfg.valid_channels(),
                     groups or {"g": [1, 2]})
     link = FakeLink()
-    return Controller(cfg, store, link, gs), store, link
+    return Controller(cfg, store, link, gs, preferences), store, link
 
 
 class ControllerTests(unittest.TestCase):
@@ -65,7 +77,7 @@ class ControllerTests(unittest.TestCase):
             use, use_store, use_link = controller()
             for s in (store, use_store):
                 await observe(s, 1, True, ZERO, solo=False)
-                await observe(s, 2, False, LOW, solo=True)
+                await observe(s, 2, True, LOW, solo=True)
             result = await ctrl.group_recall_faders("g", {1: UNITY, 2: HIGH})
             await use.channel_recall_fader(1, UNITY)
             await use.channel_recall_fader(2, HIGH)
@@ -77,8 +89,76 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual(sent, use_sent, "the same bytes as the Use key, in channel order")
         # Mute and solo go back as observed: the fader moves, nothing else.
         self.assertEqual(sent, [build_mute_command(1, True, UNITY, 4, solo=False),
-                                build_mute_command(2, False, HIGH, 4, solo=True)])
+                                build_mute_command(2, True, HIGH, 4, solo=True)])
         self.assertEqual(run(store.get_channel(1)).fader_hex, UNITY)
+
+    def test_an_open_channel_keeps_its_level(self):
+        """The technician raised channel 2 during the sermon: the next row
+        with the same group must not pull it back to the stored value."""
+        async def go():
+            ctrl, store, link = controller()
+            await observe(store, 1, True, ZERO)
+            await observe(store, 2, False, HIGH)
+            return await ctrl.group_recall_faders("g", {1: UNITY, 2: LOW}), link.sent, store
+        result, sent, store = run(go())
+        self.assertTrue(result["ok"], result)
+        self.assertEqual((result["channels"], result["left_open"]), ([1], [2]))
+        self.assertEqual(sent, [build_mute_command(1, True, UNITY, 4, solo=False)], "nothing for channel 2")
+        self.assertEqual(run(store.get_channel(2)).fader_hex, HIGH)
+
+    def test_opened_by_hand_meanwhile_is_left_alone(self):
+        """Muted at the check, unmuted by hand before its turn: checked again
+        under the command lock at sending, not moved."""
+        async def go():
+            ctrl, store, link = controller()
+            await observe(store, 1, True, ZERO)
+            await observe(store, 2, True, ZERO)
+            real = ctrl.channel_recall_fader
+
+            async def recall(channel, fader_hex, **kw):
+                if channel == 1:
+                    await ctrl.channel_set(2, False)  # by hand, between the two
+                return await real(channel, fader_hex, **kw)
+            ctrl.channel_recall_fader = recall
+            return await ctrl.group_recall_faders("g", {1: UNITY, 2: HIGH}), link.sent
+        result, sent = run(go())
+        self.assertTrue(result["ok"], result)
+        self.assertEqual((result["channels"], result["left_open"]), ([1], [2]))
+        self.assertEqual(sent, [build_mute_command(2, False, ZERO, 4, solo=False),
+                                build_mute_command(1, True, UNITY, 4, solo=False)])
+
+    def test_always_on_channel_is_not_moved(self):
+        async def go():
+            ctrl, store, link = controller(preferences=Preferences(always_on={2}))
+            await observe(store, 1, True, ZERO)
+            await observe(store, 2, True, ZERO)  # even muted
+            return await ctrl.group_recall_faders("g", {1: UNITY, 2: HIGH}), link.sent
+        result, sent = run(go())
+        self.assertTrue(result["ok"], result)
+        self.assertEqual((result["channels"], result["protected"]), ([1], [2]))
+        self.assertEqual(sent, [build_mute_command(1, True, UNITY, 4, solo=False)])
+
+    def test_main_lr_is_not_moved(self):
+        async def go():
+            ctrl, store, link = controller()
+            await observe(store, 1, True, ZERO)
+            await observe(store, 2, True, ZERO)
+            with patch("app.controller.main_output_channels", return_value={2}):
+                return await ctrl.group_recall_faders("g", {1: UNITY, 2: HIGH}), link.sent
+        result, sent = run(go())
+        self.assertTrue(result["ok"], result)
+        self.assertEqual((result["channels"], result["protected"]), ([1], [2]))
+        self.assertEqual(sent, [build_mute_command(1, True, UNITY, 4, solo=False)])
+
+    def test_unknown_always_on_channels_block(self):
+        async def go():
+            ctrl, store, link = controller(preferences=Preferences(readable=False))
+            await observe(store, 1, True, ZERO)
+            return await ctrl.group_recall_faders("g", {1: UNITY}), link.sent
+        result, sent = run(go())
+        self.assertFalse(result["ok"])
+        self.assertIn("always-on channels unknown", result["reason"])
+        self.assertEqual(sent, [])
 
     def test_one_unknown_channel_blocks_all(self):
         for name, state in (("mute unknown", (None, ZERO, False)),
@@ -256,6 +336,19 @@ class RowTests(unittest.TestCase):
                 self.assertEqual(link.sent[2:4], [build_mute_command(1, False, UNITY, 8, solo=False),
                                                   build_mute_command(2, False, HIGH, 8, solo=False)])
                 self.assertEqual(answer["fader_result"]["sent"], 2)
+
+    def test_row_leaves_an_open_channel_s_level(self):
+        link = FakeLink()
+        with app_client(CONFIG) as (client, _f):
+            p1, p2, p3 = self.patches(client, link)
+            with p1, p2, p3:
+                _item, answer = self.play(client, link, self.all_muted(override={2: (False, LOW)}),
+                                          {1: UNITY, 2: HIGH})
+                self.assertEqual(answer["areas"]["faders"], {"ok": True})
+                self.assertEqual(answer["fader_result"]["left_open"], [2])
+                self.assertFalse(any(HIGH in p.hex() for p in link.sent), "channel 2 stays at its level")
+                self.assertEqual(link.sent[:2], [build_mute_command(1, True, UNITY, 8, solo=False),
+                                                 build_mute_command(1, False, UNITY, 8, solo=False)])
 
     def test_unsafe_channel_blocks_the_faders_and_the_rest_runs(self):
         link = FakeLink()

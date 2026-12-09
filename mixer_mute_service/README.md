@@ -150,10 +150,14 @@ miniatures, and **Standard** restores the original one.
   Play activates the group first, then runs
   the rest **best effort per area**. **Fader übernehmen** (key under the
   row's mute group, on unless switched off; the summary chip then says
-  "· ohne Fader"): before the group unmutes, its channels with a stored
-  fader value (Mute Gruppen, **Use**) are set to it, the same commands as
-  the Use key, while they are still muted (so a video's channel never opens
-  at −∞ or at an old level); then the group unmutes at the new values.
+  "· ohne Fader"): before the group unmutes, the channels it opens (those
+  observed **muted** now) with a stored fader value (Mute Gruppen, **Use**)
+  are set to it, the same commands as the Use key, while they are still
+  muted (so a video's channel never opens at −∞ or at an old level); then
+  the group unmutes at the new values. A channel that is already open keeps
+  its fader (a level raised by hand during the sermon never jumps back), as
+  does one that is opened by hand in between (checked again at sending);
+  always-on channels and main L/R are never moved.
   The fader part is all or nothing on its own (area `faders`): every
   channel with a stored value must have its fader, mute and solo observed
   on the current connection (no panic, a live link), the value must be a
