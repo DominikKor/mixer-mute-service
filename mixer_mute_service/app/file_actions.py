@@ -123,10 +123,8 @@ async def run_file_action(request: Request, value: str) -> Tuple[dict, int]:
         if exc.agent_status == 503:
             # The agent says why the player did not start (no audio device, ...);
             # anything else at 503 means the file is missing there.
-            agent_reason = (exc.body or {}).get("reason")
-            if isinstance(agent_reason, str) and agent_reason.startswith(PLAYER_FAILURE_PREFIX):
-                return {"ok": False, "reason": agent_reason, "file": name}, 502
-            return {"ok": False, "reason": await no_file_reason(request, target, path), "file": name}, 502
+            return {"ok": False, "reason": await refusal_reason(request, target, path, (exc.body or {}).get("reason")),
+                    "file": name}, 502
         return {**exc.answer(), "file": name}, exc.status
     log.info("FILE %s %s on %s", "play" if kind == "audio" else "open", path, target)
     if kind != "program":
@@ -165,7 +163,8 @@ async def _run_document(request: Request, value: str, target: str, path: str) ->
                                                                        timeout=documents.DISPLAY_TIMEOUT_SECONDS))
     except AgentError as exc:
         if exc.agent_status == 503:
-            return {"ok": False, "reason": await no_file_reason(request, target, path), "file": name}, 502
+            return {"ok": False, "reason": await refusal_reason(request, target, path, (exc.body or {}).get("reason")),
+                    "file": name}, 502
         return {**exc.answer(), "file": name}, exc.status
     ok = result.get("ok", True) is not False
     if ok:
@@ -212,15 +211,51 @@ def not_found_reason(path: str, pc: str = "Ziel-PC", spotlight: Optional[dict] =
     return reason
 
 
+# The agent's answer when it misses its player (desktop_agent missing_tool_message).
+_TOOL_MISSING_RE = re.compile(r"^(mpv|yt-dlp) was not found on this PC")
+
+
+async def pc_name(request: Request, target: str) -> str:
+    """The PC's configured name ("Ziel-PC" when it is not known)."""
+    try:
+        return next((item["name"] for item in await agent_update.agent_pcs(request) if item["pc"] == target), "Ziel-PC")
+    except Exception:  # the name is nice to have, the reason must still come out
+        log.debug("Name of %s not available", target, exc_info=True)
+        return "Ziel-PC"
+
+
+async def refusal_reason(request: Request, target: str, path: str, agent_reason=None,
+                         spotlight: Optional[dict] = None) -> str:
+    """Why the agent did not start ``path`` (it answered 503), German for the
+    page: the player's own failure as the agent says it; a missing mpv or
+    yt-dlp with how to install it; a link's refusal (a link is never a missing
+    file: no file is looked for); else not_found_reason. Before v1.2.1-458 a
+    YouTube link on a PC without yt-dlp said "Datei … nicht gefunden"."""
+    from .profile_kind import is_web_url
+    from .youtube import is_youtube_url
+
+    reason = agent_reason.strip() if isinstance(agent_reason, str) else ""
+    if reason.startswith(PLAYER_FAILURE_PREFIX):
+        return reason
+    tool = _TOOL_MISSING_RE.match(reason)
+    if tool:
+        pc = await pc_name(request, target)
+        if tool.group(1) == "yt-dlp":
+            return (f"yt-dlp fehlt auf dem {pc}: ohne yt-dlp spielt der Display Service keine YouTube-Links. "
+                    "Bitte dort installieren (winget install yt-dlp.yt-dlp) oder yt-dlp.exe neben mpv.exe legen.")
+        return f"mpv fehlt auf dem {pc}: ohne mpv spielt der Display Service keine Musik. Bitte dort installieren (winget install mpv)."
+    if is_youtube_url(path) or is_web_url(path):
+        what = "YouTube-Link" if is_youtube_url(path) else "Webseite"
+        pc = await pc_name(request, target)
+        return f"{what} konnte auf dem {pc} nicht gestartet werden" + (f" ({reason[:200]})." if reason else ".")
+    return await no_file_reason(request, target, path, spotlight)
+
+
 async def no_file_reason(request: Request, target: str, path: str, spotlight: Optional[dict] = None) -> str:
     """not_found_reason for a PC: its configured name, and the old-agent hint
     only when that PC's Display Service really is older than "*" support (one
     /info call, only made for a path with "*")."""
-    pc = "Ziel-PC"
-    try:
-        pc = next((item["name"] for item in await agent_update.agent_pcs(request) if item["pc"] == target), pc)
-    except Exception:  # the name is nice to have, the reason must still come out
-        log.debug("Name of %s not available", target, exc_info=True)
+    pc = await pc_name(request, target)
     old_agent = False
     if "*" in path:
         try:

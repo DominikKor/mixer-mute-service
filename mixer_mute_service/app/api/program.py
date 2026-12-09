@@ -12,7 +12,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from pathlib import PureWindowsPath
 from typing import Optional
 
 from fastapi import APIRouter, Body, Request
@@ -34,7 +33,7 @@ from ..actions import (
 )
 from ..file_actions import is_file_action, run_file_action
 from ..row_files import (KEY_PREFIX, STEP_BIBLE, STEP_FREEZE, STEP_SONG, STEP_UNFREEZE, fold_legacy, is_via, path_kind,
-                         step_profile, streaming_pc_ips)
+                         path_name, step_profile, streaming_pc_ips)
 from ..models import ProgramItemRequest, ShortcutRequest
 from ..program_file import Names, annotate, resolve
 from ..native_controls import NativeControlError
@@ -653,7 +652,7 @@ def _step_title(request: Request, step: str) -> str:
     if step in _PSEUDO_TITLES:
         return _PSEUDO_TITLES[step]
     if is_file_action(step) or is_via(step):
-        name = PureWindowsPath(step.split("|", 1)[-1]).name
+        name = path_name(step.split("|", 1)[-1])  # a link: its host or "YouTube"
         profile = profiles.get(step_profile(step) or "")
         return f"{name} über {profile.title}" if profile is not None else name
     if step.startswith(KEY_PREFIX):

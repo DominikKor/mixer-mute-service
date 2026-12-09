@@ -26,7 +26,7 @@ from . import agent_features, display_agent, documents, fade_mutes, media
 from . import monitors as multi_monitor
 from .companion_buttons import CATALOG_ONLY_IDS, COMPANION_BUTTONS_BY_ID, resolve_alias
 from .display_agent import AgentError
-from .file_actions import (PLAYER_FAILURE_PREFIX, is_file_action, no_file_reason, run_file_action,
+from .file_actions import (PLAYER_FAILURE_PREFIX, is_file_action, refusal_reason, run_file_action,
                            runs_from_network_share, spotlight_search)
 from .mission_spotlight import NO_FOLDER_REASON, profile_path, state_folder
 from .profile_kind import is_bible
@@ -154,10 +154,11 @@ def network_program(kind: str, path: str) -> bool:
     return runs_from_network_share(path, may_be_program=kind == "program")
 
 
-async def _no_file_reason(request: Request, profile, path: str) -> str:
-    """Why a profile's file was not found; Mission Spotlight names its week."""
+async def _no_file_reason(request: Request, profile, path: str, agent_reason=None) -> str:
+    """Why the agent did not start a profile's file or link (file_actions.
+    refusal_reason); Mission Spotlight names its week."""
     spotlight = spotlight_search() if profile.mission_spotlight else None
-    return await no_file_reason(request, profile.target_ip, path, spotlight)
+    return await refusal_reason(request, profile.target_ip, path, agent_reason, spotlight)
 
 
 async def show_profile(request: Request, profile_id: str) -> Result:
@@ -214,7 +215,8 @@ async def show_profile(request: Request, profile_id: str) -> Result:
         answer = await _tracked_start(request, profile_id, profile, send)
     except AgentError as exc:
         if exc.agent_status == 503:
-            return {"ok": False, "reason": await _no_file_reason(request, profile, payload["path"])}, 502
+            return {"ok": False, "reason": await _no_file_reason(request, profile, payload["path"],
+                                                                 (exc.body or {}).get("reason"))}, 502
         refused = _refused_shortcut(exc)
         if refused:
             return {"ok": False, "reason": refused}, 422
@@ -359,7 +361,7 @@ async def control_audio(request: Request, profile_id: str, action: str) -> Resul
             # means the file is missing there.
             agent_reason = (exc.body or {}).get("reason")
             if not (isinstance(agent_reason, str) and agent_reason.startswith(PLAYER_FAILURE_PREFIX)):
-                return {"ok": False, "reason": await _no_file_reason(request, profile, payload["path"])}, 502
+                return {"ok": False, "reason": await _no_file_reason(request, profile, payload["path"], agent_reason)}, 502
         if exc.body is not None:
             return exc.body, exc.agent_status
         reason = "display agent rejected the audio request"
@@ -446,11 +448,8 @@ async def run_via(request: Request, value: str) -> Result:
         answer = await _tracked_start(request, start, output, send)
     except AgentError as exc:
         if exc.agent_status == 503:
-            agent_reason = (exc.body or {}).get("reason")
-            if kind == "audio" and isinstance(agent_reason, str) and agent_reason.startswith(PLAYER_FAILURE_PREFIX):
-                return {"ok": False, "reason": agent_reason, "file": name, "profile": profile_id}, 502
-            return {"ok": False, "reason": await no_file_reason(request, profile.target_ip, path),
-                    "file": name, "profile": profile_id}, 502
+            reason = await refusal_reason(request, profile.target_ip, path, (exc.body or {}).get("reason"))
+            return {"ok": False, "reason": reason, "file": name, "profile": profile_id}, 502
         refused = _refused_shortcut(exc)
         if refused:
             return {"ok": False, "reason": refused, "file": name, "profile": profile_id}, 422
