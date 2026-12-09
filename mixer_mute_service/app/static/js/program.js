@@ -1206,7 +1206,8 @@ async function saveShortcut(event) {
   const row = $("shortcut-editor").querySelector("tr");
   const { time, person, ...body } = readProgramRow(row);
   const error = message => { $("shortcut-error").hidden = false; $("shortcut-error").textContent = message; };
-  if (!body.title) return error("Bitte einen Namen eingeben.");
+  $("shortcut-error").hidden = true;
+  if (!body.title) return setFieldError(row.querySelector('[data-program-field="title"]'), "Bitte einen Namen eingeben.");
   $("shortcut-save").disabled = true;
   const result = SHORTCUT_EDIT_ID
     ? await api("PUT", `/shortcuts/${encodeURIComponent(SHORTCUT_EDIT_ID)}`, body)
@@ -1991,7 +1992,14 @@ $("program-stop-btn").addEventListener("click", async () => {
 });
 $("program-go-btn").addEventListener("click", programWeiterGo);
 $("program-back-btn").addEventListener("click", programZurueckGo);
+// Export and the microphone sheet of an empty program would be an empty file.
+function programEmptyForExport() {
+  if (PROGRAM_ITEMS.length) return false;
+  toast("Das Programm ist leer – erst Programmpunkte anlegen (oder unter „Vorlagen…“ eine Vorlage anwenden).", false);
+  return true;
+}
 $("program-export-btn").addEventListener("click", () => {
+  if (programEmptyForExport()) return;
   const link = document.createElement("a");
   link.href = "/program/export";
   link.download = "programm.json";
@@ -2002,6 +2010,7 @@ $("program-import-btn").addEventListener("click", () => $("program-import-file")
 // opened in a new tab: Safari on the iPad and desktop browsers show it there
 // to print or share. The file name gives the date, so "?t=" only stops caching.
 $("program-mic-sheet-btn").addEventListener("click", () => {
+  if (programEmptyForExport()) return;
   const link = document.createElement("a");
   link.href = `/program/mic-sheet.pdf?t=${Date.now()}`;
   link.target = "_blank";

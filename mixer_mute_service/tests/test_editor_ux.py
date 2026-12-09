@@ -241,6 +241,16 @@ class WiringTest(unittest.TestCase):
         self.assertIn("prefillTitle", create)
         self.assertIn("NEW_SONG.onCreated", songs)
 
+    def test_empty_program_has_nothing_to_export(self):
+        program = SRC["program"]
+        self.assertIn("PROGRAM_ITEMS.length", function_body(program, "programEmptyForExport"))
+        for button in ("program-export-btn", "program-mic-sheet-btn"):
+            at = program.index(f'$("{button}").addEventListener("click", () => {{')
+            self.assertIn("if (programEmptyForExport()) return;", program[at:at + 120], button)
+
+    def test_shortcut_dialog_marks_the_name_field(self):
+        self.assertIn("setFieldError(row.querySelector('[data-program-field=\"title\"]')", function_body(SRC["program"], "saveShortcut"))
+
     def test_new_row_keys(self):
         program = SRC["program"]
         self.assertIn("return cancelProgramDraft(button);", program)
