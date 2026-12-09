@@ -311,7 +311,7 @@ class CameraPresetRouteTests(unittest.TestCase):
 
         used = self.client.get("/cameras/cam1/presets/usage").json()["used"]
         self.assertEqual(used["10"], ["Programm: 10:00 Predigt", "Vorlage „Sonntag“: 10:00 Predigt"])
-        self.assertEqual(used["11"], ["Shortcut: Taufe"])
+        self.assertEqual(used["11"], ["Programmpunkt-Vorlage: Taufe"])
         self.assertEqual(used["12"], ["Programm: 10:30 Chor", "Vorlage „Sonntag“: 10:30 Chor"])
         self.assertEqual(used["1"], ["Taste: Kanzel nah"])
         self.assertNotIn("13", used)

@@ -294,7 +294,7 @@ function programStepLabel(step, song) {
       : { text: "Liedtext · Lied wählen…", kind: "pseudo song-empty" };
   }
   if (STEP_PSEUDO[step]) return { text: STEP_PSEUDO[step], kind: "pseudo" };
-  if (isFileAction(step)) return { text: `${fileBaseName(parseFileAction(step).path)} · Desktop-Taste wählen`, kind: "warn" };
+  if (isFileAction(step)) return { text: `${fileBaseName(parseFileAction(step).path)} · Action-Taste wählen`, kind: "warn" };
   if (step.startsWith("key:")) return { text: `Taste · ${programLegacyLabel(step.slice(4))}`, kind: "" };
   const profile = stepProfile(step);
   return profile ? { text: profile.title, kind: "" } : { text: `Gelöscht (${stepProfileId(step)})`, kind: "missing" };
@@ -334,7 +334,7 @@ function buildProgramDesktop(item, shortcut = false) {
   pathEditor.className = "file-action step-path-editor";
   pathEditor.hidden = true;
   pathEditor.innerHTML = `<input type="text" class="file-path" autocomplete="off" spellcheck="false" maxlength="400"
-      placeholder="Pfad, z. B. I:\\Uebersetzung\\Predigt.pdf" aria-label="Datei für diese Desktop-Taste">
+      placeholder="Pfad, z. B. I:\\Uebersetzung\\Predigt.pdf" aria-label="Datei für diese Action-Taste">
     <div class="file-action-row"><button type="button" class="file-browse">Durchsuchen…</button>
       <button type="button" class="step-path-done" data-step-path-done="1">Fertig</button></div>
     <div class="file-kind"></div>`;
@@ -422,8 +422,8 @@ function syncProgramDesktop(box) {
         const select = document.createElement("select");
         select.className = "step-profile";
         select.dataset.stepProfile = String(index);
-        select.setAttribute("aria-label", "Desktop-Taste für diese Datei");
-        setSelectOptions(select, fileProfileOptions(), "Desktop-Taste wählen", "");
+        select.setAttribute("aria-label", "Action-Taste für diese Datei");
+        setSelectOptions(select, fileProfileOptions(), "Action-Taste wählen", "");
         chip.appendChild(select);
       }
       const remove = document.createElement("button");
@@ -455,10 +455,10 @@ function syncProgramDesktop(box) {
       return key;
     }));
   }
-  add.innerHTML = `${ICON_PLUS}<span>${steps.length ? "Schritt hinzufügen" : "Desktop-Taste, Freeze oder Liedtext hinzufügen"}</span>`;
-  add.title = "Desktop-Taste, Beamer einfrieren / auftauen oder Liedtext hinzufügen";
+  add.innerHTML = `${ICON_PLUS}<span>${steps.length ? "Schritt hinzufügen" : "Action-Taste, Freeze oder Liedtext hinzufügen"}</span>`;
+  add.title = "Action-Taste, Beamer einfrieren / auftauen oder Liedtext hinzufügen";
   add.setAttribute("aria-label", add.title);
-  box.querySelector(".program-desktop-note").textContent = !profiles.length ? "Keine Desktop-Tasten – unter Desktop anlegen" : "";
+  box.querySelector(".program-desktop-note").textContent = !profiles.length ? "Keine Action-Tasten – unter Action Buttons anlegen" : "";
   add.setAttribute("aria-expanded", String(!pick.hidden));
 }
 
@@ -598,7 +598,7 @@ function openShortcutLoad(row) {
   if (!row || !row.isConnected) return;
   SHORTCUT_LOAD_TARGET = row.dataset.programId || "";
   const title = row.querySelector('[data-program-field="title"]').value.trim();
-  $("shortcut-load-title").textContent = title ? `Shortcut laden: ${title}` : "Shortcut laden";
+  $("shortcut-load-title").textContent = title ? `Programmpunkt-Vorlage laden: ${title}` : "Programmpunkt-Vorlage laden";
   const list = $("shortcut-load-list");
   list.replaceChildren(...PROGRAM_SHORTCUTS.map(shortcut => {
     const button = document.createElement("button");
@@ -636,10 +636,10 @@ function loadShortcutIntoRow(row, shortcut) {
   if (row.dataset.programId) {
     // Saved like any edit of the row; the toast once it is saved (a failed
     // save has its own toast and shows what the service has).
-    updateProgramItem(row).then(saved => { if (saved) toast(`Shortcut „${shortcut.title}“ geladen`, true); });
+    updateProgramItem(row).then(saved => { if (saved) toast(`Programmpunkt-Vorlage „${shortcut.title}“ geladen`, true); });
   } else {
     renderProgramSummary(row, { ...loaded, title: loaded.title || "Neuer Programmpunkt" });
-    toast(`Shortcut „${shortcut.title}“ geladen – mit ✓ speichern`, true);
+    toast(`Programmpunkt-Vorlage „${shortcut.title}“ geladen – mit ✓ speichern`, true);
   }
 }
 
@@ -751,8 +751,8 @@ function buildProgramRow(item, draft = false, kind = draft ? "draft" : "program"
     load.type = "button";
     load.className = "program-load-shortcut";
     load.dataset.programAction = "load-shortcut";
-    load.innerHTML = `${ICON_SHORTCUT_LOAD}<span>Shortcut laden</span>`;
-    load.title = "Einstellungen eines Shortcuts übernehmen (Uhrzeit, Titel, Person und Lied bleiben)";
+    load.innerHTML = `${ICON_SHORTCUT_LOAD}<span>Programmpunkt-Vorlage laden</span>`;
+    load.title = "Einstellungen einer Programmpunkt-Vorlage übernehmen (Uhrzeit, Titel, Person und Lied bleiben)";
     actions.appendChild(load);
   }
   const primary = document.createElement("button");
@@ -788,7 +788,7 @@ function buildProgramRow(item, draft = false, kind = draft ? "draft" : "program"
     menu.dataset.programAction = "menu";
     menu.dataset.programId = item.id;
     menu.dataset.menuKey = `program:${item.id}`;
-    menu.title = "Duplizieren, Shortcut laden oder speichern, löschen";
+    menu.title = "Duplizieren, Programmpunkt-Vorlage laden oder speichern, löschen";
     menu.setAttribute("aria-haspopup", "menu");
     menu.setAttribute("aria-expanded", "false");
     menu.innerHTML = ICON_DOTS;
@@ -1027,7 +1027,7 @@ function updateProgramRowState(row, item) {
     hide.setAttribute("aria-label", `${label} ${hidden ? "wieder einblenden" : "ausblenden und überspringen"}`);
   }
   const menu = row.querySelector('[data-program-action="menu"]');
-  if (menu) menu.setAttribute("aria-label", `${label}: duplizieren, als Shortcut speichern, Shortcut laden oder löschen`);
+  if (menu) menu.setAttribute("aria-label", `${label}: duplizieren, als Programmpunkt-Vorlage speichern, Programmpunkt-Vorlage laden oder löschen`);
 }
 
 // Rows are kept and updated in place (focus, cursor and the draft row
@@ -1085,8 +1085,26 @@ function renderProgramItems() {
 let PROGRAM_SHORTCUTS_SIG = "";
 let SHORTCUT_EDIT_ID = null;  // null: a new shortcut
 
+// The Programmpunkt-Vorlagen block under Action Buttons folds; it starts
+// folded on every device and is kept open per device once opened
+// (ui prefs: shortcutsOpen).
+function applyShortcutsOpen(open = loadUiPrefs().shortcutsOpen === true) {
+  const toggle = $("shortcuts-toggle");
+  $("desktop-shortcuts").classList.toggle("folded", !open);
+  $("desktop-shortcut-keys").hidden = !open;
+  toggle.setAttribute("aria-expanded", String(open));
+  toggle.title = `Programmpunkt-Vorlagen ${open ? "zuklappen" : "aufklappen"}`;
+}
+
+function setShortcutsOpen(open) {
+  const prefs = loadUiPrefs();
+  prefs.shortcutsOpen = open;
+  saveUiPrefs(prefs);
+  applyShortcutsOpen(open);
+}
+
 function renderShortcuts() {
-  const wrap = $("desktop-shortcuts");
+  const wrap = $("desktop-shortcuts"), keys = $("desktop-shortcut-keys");
   const sig = JSON.stringify(PROGRAM_SHORTCUTS.map(s => [s.id, s.title, programChips(s).map(c => c.text)]));
   if (sig !== PROGRAM_SHORTCUTS_SIG) {
     PROGRAM_SHORTCUTS_SIG = sig;
@@ -1095,7 +1113,7 @@ function renderShortcuts() {
       button.type = "button";
       button.className = "display-key program-shortcut-key";
       button.dataset.shortcutPlay = shortcut.id;
-      button.title = `Shortcut „${shortcut.title}“ ausführen`;
+      button.title = `Programmpunkt-Vorlage „${shortcut.title}“ ausführen`;
       const led = document.createElement("span");
       led.className = "led safe";
       const title = document.createElement("span");
@@ -1119,14 +1137,20 @@ function renderShortcuts() {
       tile.append(button, menu);
       return tile;
     });
-    const add = ghostAddButton("shortcut", "Shortcut hinzufügen", { size: "tile" });
-    const label = document.createElement("span");
-    label.className = "desktop-launch-status";
-    label.textContent = PROGRAM_SHORTCUTS.length ? "Shortcuts" : "Shortcuts – oder im Programm über „⋮“ speichern";
-    wrap.replaceChildren(...tiles, add, label);
+    const add = ghostAddButton("shortcut", "Programmpunkt-Vorlage hinzufügen", { size: "tile" });
+    const extra = [add];
+    if (!PROGRAM_SHORTCUTS.length) {
+      const label = document.createElement("span");
+      label.className = "desktop-launch-status";
+      label.textContent = "oder im Programm über „⋮“ speichern";
+      extra.push(label);
+    }
+    keys.replaceChildren(...tiles, ...extra);
+    $("shortcuts-summary").textContent = PROGRAM_SHORTCUTS.length ? String(PROGRAM_SHORTCUTS.length) : "keine";
   }
+  if (wrap.hidden) applyShortcutsOpen();
   wrap.hidden = false;
-  for (const button of wrap.querySelectorAll("[data-shortcut-play]")) {
+  for (const button of keys.querySelectorAll("[data-shortcut-play]")) {
     button.disabled = PROGRAM_BUSY.has(`shortcut:${button.dataset.shortcutPlay}`);
   }
 }
@@ -1135,15 +1159,15 @@ async function saveRowAsShortcut(itemId) {
   const item = PROGRAM_ITEMS.find(entry => entry.id === itemId);
   const result = await api("POST", `/program/items/${encodeURIComponent(itemId)}/shortcut`);
   if (!result.ok || result.data.ok === false) { toast(result.data.reason || `HTTP ${result.status}`, false); return; }
-  toast(`„${item ? item.title : "Programmpunkt"}“ als Shortcut unter Desktop gespeichert`, true);
+  toast(`„${item ? item.title : "Programmpunkt"}“ als Programmpunkt-Vorlage unter Action Buttons gespeichert`, true);
   await loadProgramItems();
 }
 
 function openShortcutDialog(shortcutId) {
   const shortcut = shortcutId ? PROGRAM_SHORTCUTS.find(s => s.id === shortcutId) : null;
-  if (shortcutId && !shortcut) return toast("Shortcut nicht gefunden", false);
+  if (shortcutId && !shortcut) return toast("Programmpunkt-Vorlage nicht gefunden", false);
   SHORTCUT_EDIT_ID = shortcut ? shortcut.id : null;
-  $("shortcut-dialog-title").textContent = shortcut ? "Shortcut bearbeiten" : "Neuer Shortcut";
+  $("shortcut-dialog-title").textContent = shortcut ? "Programmpunkt-Vorlage bearbeiten" : "Neue Programmpunkt-Vorlage";
   $("shortcut-error").hidden = true;
   $("shortcut-save").disabled = false;
   $("shortcut-editor").replaceChildren(buildProgramRow(shortcut || { title: "" }, false, "shortcut"));
@@ -1164,7 +1188,7 @@ async function saveShortcut(event) {
   $("shortcut-save").disabled = false;
   if (!result.ok || result.data.ok === false) return error("Nicht gespeichert: " + (result.data.reason || `HTTP ${result.status}`));
   $("shortcut-dialog").close();
-  toast(`Shortcut „${body.title}“ gespeichert`, true);
+  toast(`Programmpunkt-Vorlage „${body.title}“ gespeichert`, true);
   await loadProgramItems();
 }
 
@@ -1178,10 +1202,10 @@ async function duplicateShortcut(shortcutId) {
 async function deleteShortcut(shortcutId, anchor) {
   const shortcut = PROGRAM_SHORTCUTS.find(s => s.id === shortcutId);
   if (!shortcut || !anchor || !anchor.isConnected) return;
-  if (!(await confirmDelete(anchor, `Shortcut „${shortcut.title}“ löschen?`))) return;
+  if (!(await confirmDelete(anchor, `Programmpunkt-Vorlage „${shortcut.title}“ löschen?`))) return;
   const result = await api("DELETE", `/shortcuts/${encodeURIComponent(shortcutId)}`);
   if (!result.ok || result.data.ok === false) { toast(result.data.reason || `HTTP ${result.status}`, false); return; }
-  toast(`Shortcut „${shortcut.title}“ gelöscht`, true);
+  toast(`Programmpunkt-Vorlage „${shortcut.title}“ gelöscht`, true);
   await loadProgramItems();
 }
 
@@ -1874,8 +1898,8 @@ function programMenuItems(itemId) {
   const row = () => $("program-items").querySelector(`tr[data-program-id="${CSS.escape(itemId)}"]`);
   return [
     { label: "Duplizieren", icon: ICON_COPY, run: trigger => cloneProgramItem(itemId, trigger) },
-    { label: "Als Shortcut speichern", icon: ICON_SHORTCUT_SAVE, title: "Was der Programmpunkt tut, als Shortcut unter Desktop speichern", run: () => saveRowAsShortcut(itemId) },
-    { label: "Shortcut laden", icon: ICON_SHORTCUT_LOAD, title: "Die Einstellungen eines Shortcuts übernehmen (Uhrzeit, Titel, Person und Lied bleiben)", run: () => openShortcutLoad(row()) },
+    { label: "Als Programmpunkt-Vorlage speichern", icon: ICON_SHORTCUT_SAVE, title: "Was der Programmpunkt tut, als Programmpunkt-Vorlage unter Action Buttons speichern", run: () => saveRowAsShortcut(itemId) },
+    { label: "Programmpunkt-Vorlage laden", icon: ICON_SHORTCUT_LOAD, title: "Die Einstellungen einer Programmpunkt-Vorlage übernehmen (Uhrzeit, Titel, Person und Lied bleiben)", run: () => openShortcutLoad(row()) },
     "-",
     { label: "Löschen", icon: ICON_TRASH, danger: true, run: trigger => deleteProgramItem(itemId, trigger) },
   ];
@@ -1935,6 +1959,10 @@ $("program-items").addEventListener("keydown", event => {
   if (row) { event.preventDefault(); setProgramOpen(row, false); }
 });
 $("desktop-shortcuts").addEventListener("click", event => {
+  if (event.target.closest("#shortcuts-toggle")) {
+    setShortcutsOpen($("shortcuts-toggle").getAttribute("aria-expanded") !== "true");
+    return;
+  }
   const menu = event.target.closest("[data-shortcut-menu]");
   if (menu) {
     if (menu.getAttribute("aria-expanded") === "true") closeTileMenu();

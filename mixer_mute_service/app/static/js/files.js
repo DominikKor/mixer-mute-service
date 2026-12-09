@@ -45,9 +45,9 @@ function fileActionLabel(value) { return `Datei · ${fileBaseName(rowFilePath(va
 // The chip text of a row file: the file and its Desktop key (or that one is missing).
 function rowFileChipText(value) {
   const name = fileBaseName(rowFilePath(value));
-  if (isFileAction(value)) return `${name} · Desktop-Taste fehlt`;
+  if (isFileAction(value)) return `${name} · Action-Taste fehlt`;
   const profile = PROGRAM_DESKTOP_PROFILES.find(p => p.id === parseViaAction(value).profile);
-  return profile ? `${name} · über ${profile.title}` : `${name} · Desktop-Taste gelöscht`;
+  return profile ? `${name} · über ${profile.title}` : `${name} · Action-Taste gelöscht`;
 }
 
 // The Desktop editor's detection (desktop.js profileKindOf, app/profile_kind.py).
