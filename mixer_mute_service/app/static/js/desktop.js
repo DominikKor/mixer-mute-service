@@ -448,6 +448,11 @@ async function saveProfile(event) {
 // is being dragged is never replaced by the once-per-second refresh.
 const CARDS = {};
 let CARD_KEYS = "";
+let CARD_REBUILD_PENDING = false;
+
+function channelCardsAfterDrag() {
+  if (CARD_REBUILD_PENDING) renderChannels(LAST_STATE);
+}
 
 function buildChannelCard(ch) {
   const card = document.createElement("div");
@@ -519,17 +524,35 @@ function updateChannelCard(ch, c) {
   syncFader(ch, c);
 }
 
+// The selected view (channel-views.js) only picks which strips are drawn and
+// their order; channels it hides keep everything on the mixer, nothing is sent.
 function renderChannels(state) {
   const wrap = $("channels");
   const chans = state.channels || {};
-  const keys = Object.keys(chans).map(Number).sort((a, b) => a - b);
+  const view = currentChannelView();
+  const keys = channelViewKeys(Object.keys(chans), view);
   wrap.classList.toggle("stale", STATE_STALE);
-  if (keys.join(",") !== CARD_KEYS) {
-    CARD_KEYS = keys.join(",");
+  const empty = !keys.length && view && view.id !== CHANNEL_VIEW_ALL && Object.keys(chans).length > 0;
+  const signature = empty ? `empty:${view.id}:${view.name}` : keys.join(",");
+  // A fader being dragged keeps its strip: the cards are rebuilt (another
+  // view, other channels) only when it is let go (channelCardsAfterDrag).
+  CARD_REBUILD_PENDING = signature !== CARD_KEYS && Object.values(FADERS).some(f => f.dragging);
+  if (CARD_REBUILD_PENDING) {
+    for (const ch of Object.keys(CARDS)) if (chans[ch]) updateChannelCard(Number(ch), chans[ch]);
+    return;
+  }
+  if (signature !== CARD_KEYS) {
+    CARD_KEYS = signature;
     wrap.innerHTML = "";
     for (const k of Object.keys(CARDS)) delete CARDS[k];
     for (const k of Object.keys(FADERS)) { clearTimeout(FADERS[k].timer); delete FADERS[k]; }
     for (const ch of keys) wrap.appendChild(buildChannelCard(ch));
+    if (empty) {
+      const note = document.createElement("p");
+      note.className = "channels-empty";
+      note.textContent = `In der Ansicht „${view.name}“ sind keine Kanäle. Über ⋮ › Bearbeiten Kanäle auswählen.`;
+      wrap.appendChild(note);
+    }
   }
   for (const ch of keys) updateChannelCard(ch, chans[ch]);
 }

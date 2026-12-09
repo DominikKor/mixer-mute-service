@@ -49,7 +49,8 @@ document.addEventListener("click", event => {
 // Show a text field in `slot` (its other contents are hidden meanwhile).
 // save(name) gets the trimmed new name; an empty name is passed on too when
 // `allowEmpty` (meaning: back to the built-in name, shown as placeholder).
-function startInlineRename(slot, current, { save, placeholder = "", maxLength = 40, allowEmpty = false }) {
+// done() (optional) runs when the field is gone, saved or not.
+function startInlineRename(slot, current, { save, placeholder = "", maxLength = 40, allowEmpty = false, done: onDone = null }) {
   if (slot.querySelector(":scope > input.inline-rename")) return;
   const hidden = [...slot.children].filter(child => !child.hidden);
   hidden.forEach(child => { child.hidden = true; });
@@ -70,6 +71,7 @@ function startInlineRename(slot, current, { save, placeholder = "", maxLength = 
     hidden.forEach(child => { child.hidden = false; });
     if (keep && value !== current && (value || allowEmpty)) await save(value);
     touchRenameMode();  // a rename mode keeps running while names are changed
+    if (onDone) onDone();
   };
   input.addEventListener("keydown", event => {
     if (event.key === "Enter") { event.preventDefault(); finish(true); }
