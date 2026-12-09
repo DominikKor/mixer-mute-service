@@ -27,7 +27,7 @@ except ImportError:  # pragma: no cover - only where quickjs is not installed
         raise
     quickjs = None
 
-from app.songs import song_weiter_state
+from app.songs import SONG_DOWN_REASON, song_screens_down, song_weiter_state
 
 ROOT = Path(__file__).resolve().parent.parent
 STATIC = ROOT / "app" / "static"
@@ -71,15 +71,18 @@ class WiringTest(unittest.TestCase):
         self.assertIn("SONG_LIVE_STEPS++;", function_body(SONGS_JS, "songAction"))
 
 
-def service_state(row_song, live, count, next_id):
+def service_state(row_song, live, count, next_id, screens):
     """The service's answer for the same state (app/songs.py, app/api/program.py)."""
     songs = {"lied.foil": {}, "anderes.foil": {}}
-    service = SimpleNamespace(live=live or {"song_id": None, "slide": 0, "blank": False}, songs=songs,
-                              slides=lambda song_id: [{}] * count)
+    live = live or {"song_id": None, "slide": 0, "blank": False}
+    service = SimpleNamespace(live=live, songs=songs, slides=lambda song_id: [{}] * count, screens=lambda: screens)
     state = song_weiter_state(service, row_song)
     if state is not None:
         return state
-    return {"step": "row", "key": f"row:{next_id}", "next_id": next_id} if next_id else {"step": "end", "key": "end"}
+    down = ({"song_down": SONG_DOWN_REASON}
+            if row_song and live["song_id"] == row_song and song_screens_down(service) else {})
+    return ({"step": "row", "key": f"row:{next_id}", "next_id": next_id, **down} if next_id
+            else {"step": "end", "key": "end", **down})
 
 
 @unittest.skipIf(quickjs is None, "quickjs not installed")
@@ -90,6 +93,7 @@ class WeiterStateTest(unittest.TestCase):
         cls.js.eval(
             "function programRowTitle(item) { return item.title; }\n"
             "function songDockFirstLine(slide) { return slide ? slide.text.split('\\n')[0] : ''; }\n"
+            + re.search(r"const PROGRAM_SONG_DOWN = .*?;\n", PROGRAM_JS).group(0)
             + function_body(PROGRAM_JS, "programWeiterState") + function_body(PROGRAM_JS, "programWeiterText"))
 
     def state(self, row_song, live, count, next_id):
@@ -101,6 +105,9 @@ class WeiterStateTest(unittest.TestCase):
             f"JSON.stringify(programWeiterText({json.dumps(weiter)}, {json.dumps(slides)}, {json.dumps(next_item)}))"))
 
     def test_same_step_and_key_as_the_service(self):
+        up = [{"ip": "a", "ok": True}, {"ip": "b", "ok": None}]
+        half = [{"ip": "a", "ok": False}, {"ip": "b", "ok": True}]
+        down = [{"ip": "a", "ok": False}, {"ip": "b", "ok": False}]
         cases = [
             ("lied.foil", {"song_id": "lied.foil", "slide": 0, "blank": False}, 3, "b"),
             ("lied.foil", {"song_id": "lied.foil", "slide": 1, "blank": True}, 3, "b"),
@@ -112,11 +119,12 @@ class WeiterStateTest(unittest.TestCase):
             (None, {"song_id": "lied.foil", "slide": 0, "blank": False}, 3, "b"),
             (None, None, 0, None),
         ]
-        for row_song, live, count, next_id in cases:
-            page_live = live if live and live["song_id"] == row_song else None
-            with self.subTest(row_song=row_song, live=live, next_id=next_id):
+        for (row_song, live, count, next_id), screens in [(case, screens) for case in cases for screens in (up, half, down, [])]:
+            page_live = {**live, "screens": screens} if live and live["song_id"] == row_song else None
+            with self.subTest(row_song=row_song, live=live, next_id=next_id, screens=screens):
                 self.assertEqual(self.state(row_song, page_live, count if page_live else 0, next_id),
-                                 service_state(row_song, live, count, next_id))
+                                 service_state(row_song, live, count, next_id, screens))
+        self.assertEqual(self.js.eval("PROGRAM_SONG_DOWN"), SONG_DOWN_REASON)
 
     def test_what_the_key_says(self):
         slides = [{"text": "Titel"}, {"text": "Großer Gott\nwir loben dich"}, {"text": "Alles was dich preisen kann"}]
@@ -129,6 +137,9 @@ class WeiterStateTest(unittest.TestCase):
         self.assertEqual(said["text"], "Ende des Lieds – danach: 10:15 · Predigt")
         said = self.text(self.state("lied.foil", {**live, "slide": 2, "blank": True}, 3, "b"), slides, nxt)
         self.assertEqual((said["label"], said["text"], said["sub"]), ("Als Nächstes", "10:15 · Predigt", ""))
+        said = self.text(self.state("lied.foil", {**live, "screens": [{"ok": False}]}, 3, "b"), slides, nxt)
+        self.assertEqual((said["label"], said["text"], said["sub"]),
+                         ("Liedfenster nicht erreichbar – weiter zum nächsten Punkt", "10:15 · Predigt", "Nächster Punkt"))
         said = self.text(self.state(None, None, 0, None), slides, None)
         self.assertEqual((said["text"], said["sub"]), ("Ende – alle Punkte gestartet", ""))
 

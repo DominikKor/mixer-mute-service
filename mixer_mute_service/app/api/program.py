@@ -46,7 +46,7 @@ from ..profile_stops import program_starts, running_steps, stop_previous, stop_s
 from ..program_items import ProgramItemError, unlink_shortcut
 from ..responses import fail, respond, unwrap
 from ..lights import apply_scene
-from ..songs import show_slide, song_weiter, song_weiter_state
+from ..songs import SONG_DOWN_REASON, show_slide, song_screens_down, song_weiter, song_weiter_state
 
 router = APIRouter()
 log = logging.getLogger("mixer.program")
@@ -476,9 +476,14 @@ def _weiter_view(request: Request, status: dict, current: Optional[dict]) -> dic
     state = song_weiter_state(request.app.state.songs, (current or {}).get("song"))
     if state is not None:
         return state
+    songs = request.app.state.songs
+    song = (current or {}).get("song")
+    # The row's song is on screen but no song window answers: Weiter goes on (and says why).
+    down = ({"song_down": SONG_DOWN_REASON}
+            if song and songs.live["song_id"] == song and song_screens_down(songs) else {})
     if status["next_id"] is None:
-        return {"step": "end", "key": "end"}
-    return {"step": "row", "key": _row_key(status["next_id"]), "next_id": status["next_id"]}
+        return {"step": "end", "key": "end", **down}
+    return {"step": "row", "key": _row_key(status["next_id"]), "next_id": status["next_id"], **down}
 
 
 @router.post("/program/items/{item_id}/play")

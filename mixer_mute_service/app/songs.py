@@ -1150,6 +1150,17 @@ async def song_next(request: Request):
 # through the song first: every slide, then black, and only the press after
 # black starts the next row (app/api/program.py). PLAY on a row still jumps.
 
+SONG_DOWN_REASON = "Liedfenster nicht erreichbar – Weiter startet den nächsten Programmpunkt"
+
+
+def song_screens_down(service: SongService) -> bool:
+    """Every song screen failed its last request (no song window answers).
+    Then Weiter leaves the song alone and starts the next row: a dead
+    display PC must never trap the program in a song."""
+    screens = service.screens()
+    return bool(screens) and all(screen["ok"] is False for screen in screens)
+
+
 def song_weiter_state(service: SongService, song_id: Optional[str]) -> Optional[dict]:
     """What Weiter does now in the running row's song (``song_id``):
     {"step": "slide", "slide": the one it shows} or {"step": "blank"}, with
@@ -1157,10 +1168,13 @@ def song_weiter_state(service: SongService, song_id: Optional[str]) -> Optional[
     "expected_step", so a second device's or a double press is refused
     instead of stepping twice). None when that song is not on screen
     (another song, none, the window closed) or already black after its
-    last slide: Weiter then starts the next row."""
+    last slide, or when every song screen is down (song_screens_down):
+    Weiter then starts the next row."""
     live = service.live
     if not song_id or live["song_id"] != song_id or song_id not in service.songs:
         return None
+    if song_screens_down(service):
+        return None   # no song window answers: the song cannot hold the program up
     last = len(service.slides(song_id)) - 1
     slide, blank = live["slide"], bool(live["blank"])
     if blank and slide >= last:
@@ -1194,6 +1208,11 @@ async def song_weiter(request: Request, song_id: Optional[str], expected: Option
     answer = await _step(request, plan)
     if isinstance(answer, dict) and taken:
         return {**answer, "weiter_step": taken["step"]}
+    if taken and getattr(answer, "status_code", 200) != 200 and song_screens_down(service):
+        # No screen took it and they are down now: said so, the next press starts the next row.
+        body = json.loads(answer.body)
+        return JSONResponse({**body, "ok": False, "reason": SONG_DOWN_REASON, "agent_reason": body.get("reason"),
+                             "weiter_step": taken["step"], **_live_view(service)}, answer.status_code)
     return answer
 
 

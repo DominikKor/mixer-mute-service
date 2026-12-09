@@ -1393,6 +1393,7 @@ function updateProgramCue() {
   const weiter = programWeiter();
   const said = programWeiterText(weiter, SONG_LIVE.song ? songDisplaySlides(SONG_LIVE.song, SONG_SETTINGS || {}) : [], next);
   go.dataset.step = weiter.step;
+  $("program-cue-label").classList.toggle("warn", !!weiter.song_down);
   $("program-go-sub").textContent = said.sub;
   $("program-go-sub").hidden = !said.sub;
   go.setAttribute("aria-label", said.sub ? `Weiter: ${said.title}` : "Weiter");
@@ -1413,9 +1414,9 @@ function updateProgramCue() {
     go.title = "Kein weiterer Programmpunkt";
     return;
   }
-  $("program-cue-label").textContent = "Als Nächstes";
+  $("program-cue-label").textContent = weiter.song_down ? said.label : "Als Nächstes";
   $("program-cue-title").textContent = `${next.time} · ${programRowTitle(next)}${next.person ? " · " + next.person : ""}`;
-  go.title = `„${next.title}“ starten`;
+  go.title = weiter.song_down ? said.title : `„${next.title}“ starten`;
   if (!/^\d{2}:\d{2}$/.test(next.time || "")) {  // a row without a time has nothing to count down to
     count.textContent = "";
     count.classList.remove("late");
@@ -1692,7 +1693,12 @@ async function startProgram(key, path, button) {
 // and _weiter_view (app/api/program.py), also the "key" sent back as
 // "expected_step".
 function programWeiterState(rowSong, live, slideCount, nextId) {
-  if (rowSong && live && live.song_id === rowSong && slideCount > 0) {
+  // No song window answers (every screen failed its last request): Weiter
+  // goes on to the next row, as the service does (song_screens_down).
+  const screens = (live && live.screens) || [];
+  const down = !!(rowSong && live && live.song_id === rowSong && screens.length > 0 && screens.every(screen => screen.ok === false));
+  const said = down ? { song_down: PROGRAM_SONG_DOWN } : {};
+  if (rowSong && live && live.song_id === rowSong && slideCount > 0 && !down) {
     const last = slideCount - 1, slide = live.slide, blank = !!live.blank;
     if (!(blank && slide >= last)) {
       const key = `song:${rowSong}:${slide}:${blank ? 1 : 0}`;
@@ -1700,8 +1706,9 @@ function programWeiterState(rowSong, live, slideCount, nextId) {
       return { step: "slide", key, slide: slide + (blank ? 0 : 1), slide_count: slideCount };
     }
   }
-  return nextId ? { step: "row", key: `row:${nextId}`, next_id: nextId } : { step: "end", key: "end" };
+  return nextId ? { step: "row", key: `row:${nextId}`, next_id: nextId, ...said } : { step: "end", key: "end", ...said };
 }
+const PROGRAM_SONG_DOWN = "Liedfenster nicht erreichbar – Weiter startet den nächsten Programmpunkt";
 
 function programWeiter() {
   const current = PROGRAM_STATUS.current_id && PROGRAM_ITEMS.find(item => item.id === PROGRAM_STATUS.current_id);
@@ -1724,6 +1731,10 @@ function programWeiterText(weiter, slides, nextItem) {
     return { label: "Schwarz", text: `Ende des Lieds${row ? " – danach: " + row : ""}`, sub: "Schwarz",
       title: "Bildschirm schwarz (Ende des Lieds); das Liedfenster bleibt" };
   }
+  if (weiter.step === "row" && weiter.song_down) {
+    return { label: "Liedfenster nicht erreichbar – weiter zum nächsten Punkt", text: row, sub: "Nächster Punkt",
+      title: `${weiter.song_down}: „${nextItem ? nextItem.title : ""}“` };
+  }
   if (weiter.step === "row") return { label: "Als Nächstes", text: row, sub: "", title: `„${nextItem ? nextItem.title : ""}“ starten` };
   return { label: "Programm", text: "Ende – alle Punkte gestartet", sub: "", title: "Kein weiterer Programmpunkt" };
 }
@@ -1743,10 +1754,18 @@ function programWeiterSongAnswer(result) {
     renderSongLive();
     return true;
   }
-  if (!result.ok && data.screens && data.song_id !== undefined) {
-    // No screen took the slide: said like the song keys say it.
-    toast(`Lied: ${songScreensFailedText(data.screens) || data.reason || "HTTP " + result.status}`, false);
-    refreshSongLive();
+  if (!result.ok && Array.isArray(data.screens) && !data.program_item_id) {
+    // No screen took the slide: said like the song keys say it. When none
+    // answers, the reason says the next Weiter starts the next row.
+    const screens = songScreensFailedText(data.screens);
+    toast(`Lied: ${data.reason || "HTTP " + result.status}${screens && screens !== data.reason ? " (" + screens + ")" : ""}`, false);
+    if (data.weiter_step && "song_id" in data) {
+      SONG_LIVE = { ...data, song: data.song || SONG_LIVE.song };
+      SONG_LIVE_STEPS++;
+      renderSongLive();
+    } else {
+      refreshSongLive();
+    }
     return true;
   }
   return false;

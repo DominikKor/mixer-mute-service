@@ -9,7 +9,8 @@ row's (shown by hand, or the window closed) does not hold Weiter up; two
 presses at once from two devices (same "expected_step") step once, the
 other gets 409 "program moved on"; two presses without it step twice but
 never skip past black into the next row in one go; old pages
-(expected_next_id only) still work. No request leaves the process
+(expected_next_id only) still work; a song window that does not answer
+never traps Weiter (the failed press says so, the next starts the next row). No request leaves the process
 (display_agent._post is replaced).
 
 Run from mixer_mute_service:  python -m tests.test_song_weiter
@@ -18,6 +19,7 @@ Run from mixer_mute_service:  python -m tests.test_song_weiter
 import os
 import threading
 import unittest
+import urllib.error
 
 from tests.helpers import use_app_config  # noqa: E402
 
@@ -45,11 +47,14 @@ class FakeAgents:
 
     def __init__(self):
         self.calls = []
+        self.down = False   # the display PC is off: every call fails
         self.lock = threading.Lock()
 
     def __call__(self, url, token, payload, timeout):
         with self.lock:
             self.calls.append((url.rsplit("/", 1)[-1], payload))
+        if self.down and url.endswith("/song"):
+            raise urllib.error.URLError("down")
         if url.endswith("/songs/library"):
             return {"ok": True, "files": [{"name": "Testlied.foil", "xml": SONG},
                                           {"name": "Anderes.foil", "xml": OTHER}], "truncated": False}
@@ -77,6 +82,7 @@ class SongWeiterTest(unittest.TestCase):
         display_agent._post = cls._post
 
     def setUp(self):
+        self.agents.down = False
         for item in self.client.get("/program/items").json():
             self.client.delete(f"/program/items/{item['id']}")
         self.client.post("/program/reset")
@@ -210,6 +216,29 @@ class SongWeiterTest(unittest.TestCase):
         self.assertEqual(sorted(r.get("weiter_step") for r in results), ["blank", "slide", "slide"])
         self.assertEqual(self.live(), (SONG_ID, 2, True))
         self.assertEqual(self.client.get("/program/status").json()["current_id"], self.song_row)
+
+    def test_dead_song_window_never_traps_weiter(self):
+        # The display PC goes off mid-song: the press that finds it down says
+        # so, the next one starts the next row (also from Companion, no body).
+        self.start_song_row()
+        self.agents.down = True
+        r = self.press()
+        self.assertEqual(r.status_code, 502, r.text)
+        self.assertEqual(r.json()["reason"], "Liedfenster nicht erreichbar – Weiter startet den nächsten Programmpunkt")
+        self.assertEqual(r.json()["slide"], 0)                  # nothing moved on
+        weiter = self.weiter()
+        self.assertEqual((weiter["step"], weiter["next_id"]), ("row", self.next_row))
+        self.assertIn("Liedfenster nicht erreichbar", weiter["song_down"])
+        r = self.press(expected_step=weiter["key"])
+        self.assertEqual((r.status_code, r.json()["program_item_id"]), (200, self.next_row), r.text)
+
+    def test_song_window_already_down_goes_on_at_once(self):
+        self.start_song_row()
+        self.agents.down = True
+        self.client.post("/songs/next")                        # failed elsewhere (Liedanzeige)
+        self.assertEqual(self.weiter()["step"], "row")
+        r = self.press()
+        self.assertEqual((r.status_code, r.json()["program_item_id"]), (200, self.next_row), r.text)
 
     def test_bad_expected_step(self):
         self.assertEqual(self.press(expected_step=5).status_code, 400)

@@ -428,10 +428,14 @@ function renderSongDock() {
   songDockScrollChip(strip, current);
   // Under the keys: what "Weiter" brings next. After black it is the
   // program's next row: this Weiter is the cue bar's (programWeiterGo).
+  // No song window answers: Weiter goes on to the next row (programWeiterState).
   const nextItem = PROGRAM_ITEMS.find(item => item.id === PROGRAM_STATUS.next_id);
-  cell.querySelector(".sd-next-label").textContent = ended && nextItem ? "Nächster Punkt" : "Nächste Folie";
-  cell.querySelector(".sd-line").textContent = ended
-    ? (nextItem ? `${nextItem.time ? nextItem.time + " · " : ""}${programRowTitle(nextItem)}` : "Ende – der Bildschirm bleibt schwarz")
+  const down = !!programWeiter().song_down;
+  const rowLine = nextItem ? `${nextItem.time ? nextItem.time + " · " : ""}${programRowTitle(nextItem)}` : "";
+  cell.querySelector(".sd-next-label").textContent = (ended || down) && nextItem ? "Nächster Punkt" : "Nächste Folie";
+  cell.querySelector(".sd-line").textContent = down
+    ? `Liedfenster nicht erreichbar${rowLine ? " – " + rowLine : ""}`
+    : ended ? (rowLine || "Ende – der Bildschirm bleibt schwarz")
     : blank ? `wieder Folie ${index + 1}: ${songDockFirstLine(slides[index])}`
     : index >= last ? "schwarz (Ende des Lieds)" : songDockFirstLine(slides[index + 1]);
   renderSongDockPreview(cell);
@@ -446,9 +450,9 @@ function renderSongDock() {
   blankKey.classList.toggle("on", blank);
   blankKey.setAttribute("aria-pressed", String(blank));
   const next = cell.querySelector(".sd-next");
-  const finished = ended && !nextItem;
+  const finished = (ended || down) && !nextItem;
   next.querySelector(".sd-next-text").textContent = finished ? "Ende" : "Weiter";
-  next.setAttribute("aria-label", finished ? "Lied zu Ende" : ended ? "Nächster Programmpunkt" : index >= last && !blank ? "Bildschirm schwarz" : "Nächste Folie");
+  next.setAttribute("aria-label", finished ? "Lied zu Ende" : ended || down ? "Nächster Programmpunkt" : index >= last && !blank ? "Bildschirm schwarz" : "Nächste Folie");
   cell.querySelector(".sd-prev").disabled = SONG_BUSY || (!blank && index === 0);
   next.disabled = SONG_BUSY || PROGRAM_BUSY.has("next") || finished;
   blankKey.disabled = SONG_BUSY;

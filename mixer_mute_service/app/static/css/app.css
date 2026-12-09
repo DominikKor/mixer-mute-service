@@ -1339,7 +1339,9 @@ button.program-play:hover:not(:disabled) { color: #fff; }
 }
 .program-clock { font-size: 22px; font-weight: 700; letter-spacing: .04em; white-space: nowrap; }
 .program-cue-next { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.program-cue-label { font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--lcd-dim); text-shadow: none; }
+.program-cue-label { font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--lcd-dim); text-shadow: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The running row's song window does not answer: Weiter goes on to the next row (program.js) */
+.program-cue-label.warn { color: #ffbf4d; }
 .program-cue-title { font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .program-cue-count { margin-left: auto; font-size: 16px; font-weight: 700; white-space: nowrap; }
 .program-cue-count.late { color: #ff8576; text-shadow: 0 0 6px rgba(231,76,60,.45); }
