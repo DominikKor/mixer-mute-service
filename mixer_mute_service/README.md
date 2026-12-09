@@ -1625,8 +1625,16 @@ nicht zuverlaessig. Langsame Preset-Fahrten brauchen einen groesseren Wert.
 Ein Gottesdienst sieht meist gleich aus: **Programm → Vorlagen… → Speichern**
 legt das aktuelle Programm unter einem Namen ab (`program_templates.json`). Pro
 Zeile gibt es den Schalter **Liedplatz**: dort kommen beim Anwenden die Lieder
-des Tages hinein (vorbelegt für Zeilen mit Lied oder mit „Lied“/„Lobpreis“ im
-Titel). Ein Lied in einer Zeile ohne Liedplatz bleibt fest in der Vorlage.
+des Tages hinein. Die Wahl wird mit der Vorlage gespeichert: wird eine Vorlage
+mit diesem Namen wieder gespeichert (ersetzt), stehen die Schalter so, wie sie
+zuletzt gespeichert wurden (`GET /program/templates/{id}/slots`). Die Zeilen
+werden dazu zugeordnet über die Programmzeile, aus der sie gespeichert wurden
+(auch wenn ihr Titel sich seitdem geändert hat, z. B. „Lied 1“ nach dem
+Anwenden), sonst über den Titel, sonst über die Stelle zwischen zwei
+zugeordneten Zeilen. Nur für Zeilen ohne gespeicherte Wahl (neue Zeilen, eine
+neue Vorlage) wird geraten: Zeilen mit Lied oder mit „Lied“/„Lobpreis“ im
+Titel. Was im Dialog von Hand umgeschaltet wurde, bleibt bis zum Schließen
+so. Ein Lied in einer Zeile ohne Liedplatz bleibt fest in der Vorlage.
 
 **Anwenden**: Vorlage wählen, Lieder eintragen, entweder als Text (ein Lied pro
 Zeile, Titel oder Liederbuch-Nummer wie `GHS 20`, Nummerierung wie `1.` wird
@@ -1674,6 +1682,7 @@ PrivatePlanner-Dienst im importierten Ablauf, wird die Übernahme blockiert.
 |---|---|---|
 | GET | `/program/templates` | Vorlagen |
 | POST | `/program/templates` `{"name", "slots", "replace"}` | aktuelles Programm speichern (`slots`: IDs der Liedplatz-Zeilen) |
+| GET | `/program/templates/{id}/slots` | gespeicherte Liedplatz-Wahl für die aktuellen Programmzeilen (`{"slots": {Zeilen-ID: true/false}}`; fehlende Zeilen: keine gespeicherte Wahl) |
 | DELETE | `/program/templates/{id}` | Vorlage löschen |
 | GET | `/program/templates/{id}/person-mapping` | Programmzeilen und verfügbare Personenquellen |
 | PUT | `/program/templates/{id}/person-mapping` `{"row", "point"}` | Quelle für eine Programmzeile festlegen (`null`: automatisch, `""`: nicht ändern) |
