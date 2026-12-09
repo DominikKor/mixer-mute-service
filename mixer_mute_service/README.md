@@ -50,6 +50,28 @@ makes one miss a share of the calls (a Shelly on poor Wi-Fi), `--fake-cameras` a
 cameras when the data folder has none (10.255.0.x, not in the mixer LAN; no picture, PTZ
 keys and presets work against the fake VISCA).
 
+### Tests
+
+```bash
+pip install -r requirements-dev.txt
+python -m unittest discover -s tests -t . -v   # all modules, each in its own process
+python -m tests.test_url_clock                 # one module
+```
+
+No test reaches the network (guard in `tests/__init__.py`). Tests that open
+real Tk windows (desktop agent: song window, clock, slides) are skipped on
+macOS, where every Tk window makes the Python icon bounce in the Dock. To run
+them there, set `MIXER_TK_TESTS=1`:
+
+```bash
+MIXER_TK_TESTS=1 python -m unittest discover -s tests -t . -v
+```
+
+CI sets `REQUIRE_TK=1`: the Tk tests always run there, and a Python without
+tkinter fails instead of skipping. Make real Tk roots in tests only with
+`tests.helpers.make_tk_root`; it frees each root on the main thread when its
+test ends (a Tcl interpreter freed in another thread aborts Python).
+
 ## Web UI
 
 The service serves a single-page control panel at `/`, built for a 13-inch
@@ -100,8 +122,9 @@ container queries).
   are not restarted when other sections switch; in Chrome/Edge they keep
   playing even when the Kameras section itself moves, in Safari they
   reconnect once when it moves onto or off the stage.
-- **Desktop**: one tile per profile from `desktop_display.profiles` (see
-  below), plus tiles to add or edit profiles.
+- **Action Buttons** (internally "desktop profiles"): one tile per profile from
+  `desktop_display.profiles` (see below), plus tiles to add or edit them
+  ("Neuer Action Button"); below them the folding **Programmpunkt-Vorlagen**.
 - **Channels**: one strip per channel with the observed fader value, mute
   state and a `safe`/`unsafe` badge, mute key and a **vertical fader** with a
   dB scale. Only the fader cap can be dragged (finger or mouse; Shift = fine,
@@ -143,7 +166,7 @@ container queries).
   one earlier, **+** adds another at the end), and the beamer (hide before
   the row shows anything, unhide after its files, desktop profiles and
   song; "Beamer bleibt" leaves it alone). A row always runs its own fields.
-  **Shortcut laden** (row's "⋮"; a new row has the key next to ✓) copies a
+  **Programmpunkt-Vorlage laden** (row's "⋮"; a new row has the key next to ✓) copies a
   shortcut's fields into them: a copy, they stay visible and can be
   changed, and later edits of the shortcut change no row. Time, title,
   person and song stay the row's; with a song the shortcut's Liedtext file
@@ -254,11 +277,11 @@ container queries).
   next one "Nächster", earlier ones are dimmed. **Duplizieren** puts the copy
   right below its original, **Ablauf zurücksetzen** (the section head's "⋮",
   with JSON export and import) forgets all start times.
-  **Als Shortcut speichern** (row's "⋮") copies what the row does into a
-  new shortcut (`shortcuts.json`). Shortcuts are keys in the Desktop
-  section: a tap runs them without touching the program's order or start
+  **Als Programmpunkt-Vorlage speichern** (row's "⋮") copies what the row does into a
+  new shortcut (`shortcuts.json`; on the page "Programmpunkt-Vorlage"). They are keys in the
+  Action Buttons section (block Programmpunkt-Vorlagen, folded at first): a tap runs them without touching the program's order or start
   times; their "⋮" edits all their assignments (same fields as a row),
-  duplicates or deletes them; "+ Shortcut hinzufügen" makes a new one.
+  duplicates or deletes them; "+ Programmpunkt-Vorlage hinzufügen" makes a new one.
   The eye key top right of a row hides it: the row turns grey and stays in
   the list, but **Weiter** skips it (its own Play still works); tap it again
   to show the row. Times can be typed as `930`, `9:30` or `9.30`.
@@ -279,8 +302,8 @@ ones sit in the head's "⋮".
 
 **One pattern for adding:** a list that can grow ends in the next object's
 place, a dashed, see-through placeholder as large as that object with
-"+ … hinzufügen": Desktop-Taste, Shortcut, Programmpunkt, Mute Gruppe (head:
-only "Aus Pult-Status…"), Preset (no head key any more), a Desktop step in a
+"+ … hinzufügen": Action Button, Programmpunkt-Vorlage, Programmpunkt, Mute Gruppe (head:
+only "Aus Pult-Status…"), Preset (no head key any more), an Action Buttons step in a
 row, and with Steuerung *Bearbeiten* Taste and Kategorie (no head keys any
 more). All share one class (`ghost-add`) and one dispatcher (`data-ghost-add`,
 `js/menus.js`); they hide while arranging and while that object is created.
@@ -700,7 +723,7 @@ Programmpunkte rufen die Presets weiter per ID auf.
 
 ## Dateien und Programme auf Netzwerk-PCs oeffnen
 
-Die Webseite zeigt je Profil aus `desktop_display.profiles` einen Button.
+Die Webseite zeigt je Profil aus `desktop_display.profiles` einen Action Button.
 Jedes Profil hat seine eigene `target_ip`; Bild und Programmeinstellungen
 werden auf dem jeweiligen Ziel-PC ausgefuehrt. Der Windows-Agent muss dort als
 angemeldeter Benutzer laufen, weil der Mixer-Webdienst als Windows-Dienst keine
@@ -1028,16 +1051,19 @@ unter `C:\\ProgramData\\MixerMuteService\\config.yaml` muss
 
 ## Desktop-Schritte eines Programmpunkts
 
-Was ein Programmpunkt zeigt und abspielt, steht in seiner Zeile *Desktop* als
+Was ein Programmpunkt zeigt und abspielt, steht in seiner Zeile *Action Buttons* als
 Folge von Schritten, die in dieser Reihenfolge laufen (`app/row_files.py`,
 `app/api/program.py`). Mit **+** (gestrichelt) kommt ein Schritt hinzu, mit **‹**
 rückt er vor, **✕** entfernt ihn:
 
-- **eine Desktop-Taste** – wie sie unter Desktop eingerichtet ist. Mit **Pfad…**
-  zeigt sie stattdessen eine andere Datei: PC, Monitor(e), Vollbild, Position
-  und Ein-/Ausblenden kommen von der Taste, die Datei vom Schritt; die Art
-  (Bild, Musik, Programm, Datei) kommt aus dem Pfad. ✕ daneben nimmt wieder die
-  Datei der Taste. Gespeichert als `via:<profil-id>|<pfad>`.
+- **ein Action Button** – wie er unter Action Buttons eingerichtet ist. Mit **Pfad…**
+  zeigt er stattdessen eine andere Datei oder einen Link: PC, Monitor(e), Vollbild,
+  Position und Ein-/Ausblenden kommen von der Taste, die Datei vom Schritt; die Art
+  (Bild, Musik, Programm, Datei) kommt aus dem Pfad, wie bei einem Action Button
+  (`app/profile_kind.py`): ein YouTube-Link spielt seinen Ton (mpv + yt-dlp), ein
+  http(s)-Link öffnet als Webseite im eigenen Browserfenster (nur http(s), keine
+  Steuerzeichen). Der Schritt zeigt die Datei, bei einem Link den Host bzw. „YouTube“.
+  ✕ daneben nimmt wieder die Datei der Taste. Gespeichert als `via:<profil-id>|<pfad>`.
 - **Beamer einfrieren** / **Beamer auftauen** (`@freeze` / `@unfreeze`) – Freeze
   ist am Beamer ein Umschalter; der Dienst merkt sich den Zustand und sendet nur,
   wenn er anders ist. Nach dem Start des Dienstes gilt er als *live* (nicht
@@ -1097,7 +1123,7 @@ Lied-Lücke bekommt den Liedtext-Schritt) und Shortcuts und steht im Log. In
 der Programmdatei steht eine selbst benannte Steuerung-Taste (Benutzer-Taste,
 gespeichertes Kamera-Preset) als `key:<Name>` (wie Licht und Tasten sonst
 auch; ist der Name nicht eindeutig oder sieht er wie eine ID aus, bleibt die
-ID und der Export warnt), Desktop-Tasten und `via:<profil-id>|<pfad>` bleiben
+ID und der Export warnt), Action Buttons und `via:<profil-id>|<pfad>` bleiben
 wie sie sind; `desktop_names` nennt jeden Schritt nur zum Lesen. Der Import
 sucht eine unbekannte Taste über ihren Namen (benannte Tasten zuerst), dann
 über den Namen daneben.
@@ -1180,8 +1206,11 @@ Was ein Display-Agent gerade abspielt oder zeigt, steht in einer Leiste mit
 einer Zeile je Medium: Musik und Videos mit Restzeit („-2:34“), dünnem
 Fortschrittsbalken und den Tasten ⏮ (von vorn), ⏯ (Pause/weiter; am Ende
 eines Videos: noch einmal), −10 s / +10 s und ■ (Stopp); ein Dokument mit
-„‹ Seite“, „Seite 3/12“, „Seite ›“ und Stopp; ein Bild und eine Datei in
-einem anderen Programm (z. B. ein Video in MPV.NET) nur mit Stopp. Die Leiste
+„‹ Seite“, „Seite 3/12“, „Seite ›“ und Stopp. Was nur einen Stopp hätte
+(ein Bild, die Uhrzeit, eine Webseite, eine Datei in einem anderen Programm
+wie ein Video in MPV.NET, ein Schritt auf einem PC mit altem Agent), bekommt
+keine Zeile: sein Stopp steht schon am Schritt-Chip der Zeile bzw. an der
+Desktop-Taste, deren Kachel trotzdem den dünnen Balken zeigt. Die Leiste
 steht am laufenden Programmpunkt (die Schritte, die er gestartet hat; unter
 der Lied-Leiste) und unter den Desktop-Tasten (was eine Taste gerade zeigt,
 von Hand oder vom Programm gestartet; die Kachel bekommt einen dünnen
@@ -1211,13 +1240,13 @@ der Leiste – Programm-Box, Stage oder Seite – rollt mit).
 - Agent: `POST /media {"action": "list"}` bzw. `{"id", "action", "seconds"?}`.
   Jedes echte mpv, das der Agent startet (Musik und Videos), hat einen
   Steuerkanal (`--input-ipc-server`); MPV.NET bekommt keinen (nur für einen
-  Fade), seine Zeile zeigt „Status unbekannt“ mit Stopp. Ein mpv, das nicht
+  Fade), er bekommt keine Zeile (nur Stopp am Chip). Ein mpv, das nicht
   antwortet, steht nur einmal im Log, und wieder, wenn es antwortet. Restzeit und Zustand kommen aus mpvs
   `time-pos`, `duration`, `pause`, `eof-reached`, über eine eigene Verbindung
   in einem eigenen Thread, höchstens 0,8 s: ein hängendes mpv gibt „Status
   unbekannt“ und hält weder die HTTP- noch die Tk-Seite auf.
-- Ein Agent von vor der Medienleiste antwortet 404: die Zeile eines
-  Programmschritts dort zeigt „Display Service zu alt“ und nur Stopp. Ein
+- Ein Agent von vor der Medienleiste antwortet 404: ein Programmschritt
+  dort bekommt keine Zeile, nur den Stopp an seinem Chip. Ein
   Dokument dort blättert weiter über die alten Wege (`/documents/next|prev`,
   Seite aus `POST /document {"action": "status"}`, alle 2 s). Nach dem
   UPDATE-Knopf gibt es die vollen Tasten.
@@ -1691,11 +1720,24 @@ der Name der Musikbegleitung. Der Import füllt die Vorschau, ändert das Progra
 aber erst beim Anwenden der Vorlage. Der PrivatePlanner muss vom Rechner des
 Mixer-Dienstes erreichbar sein und die Felder in der Tagesübersicht anzeigen.
 
+**Personen zuordnen**: Unter **Vorlagen → Anwenden → Personen zuordnen** lässt
+sich für jede Programmzeile ein Ablaufpunkt oder ein einzelner PrivatePlanner-Dienst
+auswählen. Die Dienste stehen nach dem Import des PrivatePlanner-Ablaufs zur
+Verfügung. **Automatisch** verwendet die bisherige Titelzuordnung, **Nicht ändern**
+lässt die Person der Zeile unverändert. Mehrere Zeilen dürfen dieselbe Quelle
+verwenden. Die Auswahl wird für die gewählte Vorlage gespeichert; die Vorschau
+zeigt das Ergebnis. Nach Änderungen an Zeit oder Titel einer zugeordneten Zeile
+muss die Zuordnung zurückgesetzt und neu gewählt werden. Fehlt ein zugeordneter
+PrivatePlanner-Dienst im importierten Ablauf, wird die Übernahme blockiert.
+
 | Methode | Pfad | |
 |---|---|---|
 | GET | `/program/templates` | Vorlagen |
 | POST | `/program/templates` `{"name", "slots", "replace"}` | aktuelles Programm speichern (`slots`: IDs der Liedplatz-Zeilen) |
 | DELETE | `/program/templates/{id}` | Vorlage löschen |
+| GET | `/program/templates/{id}/person-mapping` | Programmzeilen und verfügbare Personenquellen |
+| PUT | `/program/templates/{id}/person-mapping` `{"row", "point"}` | Quelle für eine Programmzeile festlegen (`null`: automatisch, `""`: nicht ändern) |
+| DELETE | `/program/templates/{id}/person-mapping` | alle Personenzuordnungen der Vorlage zurücksetzen |
 | POST | `/program/templates/{id}/apply` `{"songs": [{"song_id", "text"}], "persons": [{"id", "person"}], "dry_run"}` | anwenden (`dry_run`: nur Vorschau; `persons` aus dem PDF-Import) |
 | POST | `/songs/match` `{"lines"}` | Liedzeilen in der Bibliothek suchen |
 | POST | `/program/pdf?filename=` (Body: PDF, max. 5 MB) | Gottesdienstablauf-PDF einlesen und als letzten Import speichern |

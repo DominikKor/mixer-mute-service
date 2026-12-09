@@ -77,7 +77,7 @@
         </colgroup>
         <thead><tr>
           <th>Uhrzeit</th><th>Verzögerung</th><th>Titel</th><th>Person</th><th>Mutegruppe</th><th>Licht</th>
-          <th>Playback</th><th>Übersetzung</th><th>Liedtext</th><th>Kamera</th><th>Desktop</th><th>Beamer</th><th>Programmpunkt-Vorlage</th><th>Aktion</th>
+          <th>Playback</th><th>Übersetzung</th><th>Liedtext</th><th>Kamera</th><th>Action Buttons</th><th>Beamer</th><th>Programmpunkt-Vorlage</th><th>Aktion</th>
         </tr></thead>
         <tbody id="program-items"></tbody>
       </table>
@@ -105,10 +105,10 @@
   </div>
   <div id="desktop-body" class="panel-body">
     <div id="desktop-profiles" class="desktop-launch-actions">
-      <button id="new-profile-btn" type="button" class="ghost-add ghost-tile" data-ghost-add="profile" title="Neue Action-Taste anlegen"><span class="ghost-add-main"><svg class="plus-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg><span>Action-Taste hinzufügen</span></span></button>
-      <span id="desktop-launch-status" class="desktop-launch-status">Profile werden geladen</span>
+      <button id="new-profile-btn" type="button" class="ghost-add ghost-tile" data-ghost-add="profile" title="Neuen Action Button anlegen"><span class="ghost-add-main"><svg class="plus-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg><span>Action Button hinzufügen</span></span></button>
+      <span id="desktop-launch-status" class="desktop-launch-status">Action Buttons werden geladen</span>
     </div>
-    <div id="desktop-media" class="desktop-media" role="group" aria-label="Was die Action-Tasten abspielen oder zeigen" hidden></div>
+    <div id="desktop-media" class="desktop-media" role="group" aria-label="Was die Action Buttons abspielen oder zeigen" hidden></div>
     <div id="desktop-shortcuts" class="desktop-shortcuts folded" hidden>
       <button type="button" id="shortcuts-toggle" class="light-block-toggle shortcuts-toggle" aria-expanded="false" aria-controls="desktop-shortcut-keys" title="Programmpunkt-Vorlagen aufklappen"><span class="light-block-title">Programmpunkt-Vorlagen</span><span id="shortcuts-summary" class="light-block-summary"></span></button>
       <div id="desktop-shortcut-keys" class="desktop-launch-actions" role="group" aria-label="Programmpunkt-Vorlagen" hidden></div>
@@ -501,6 +501,12 @@
         <div class="pf-field"><span class="pf-label">In der Bibliothek gefunden</span>
           <ol id="tp-matches" class="tp-matches" aria-live="polite"></ol></div>
       </div>
+      <details class="tp-person-mapping" id="tp-person-mapping">
+        <summary>Personen zuordnen</summary>
+        <div id="tp-person-rows" class="tp-person-rows"></div>
+        <span id="tp-person-status" class="pf-hint" aria-live="polite"></span>
+        <button type="button" id="tp-person-reset" hidden>Zuordnungen zurücksetzen</button>
+      </details>
       <div class="pf-field"><span class="pf-label" id="tp-preview-label">Programm danach</span>
         <ol id="tp-preview" class="tp-preview" aria-labelledby="tp-preview-label"></ol>
         <span id="tp-hint" class="pf-hint"></span></div>
@@ -668,7 +674,7 @@
 <dialog id="target-pcs-dialog" class="update-dialog companion-create-dialog" aria-labelledby="target-pcs-title">
   <form id="target-pcs-form" class="update-body" novalidate>
     <h3 id="target-pcs-title">Ziel-PCs</h3>
-    <div class="pf-hint">Action-Tasten, Liedanzeige und Datei-Aktionen wählen einen dieser beiden PCs. Eine geänderte IP gilt sofort für alles, was den PC benutzt.</div>
+    <div class="pf-hint">Action Buttons, Liedanzeige und Datei-Aktionen wählen einen dieser beiden PCs. Eine geänderte IP gilt sofort für alles, was den PC benutzt.</div>
     <div class="pc-config-head">Streaming PC</div>
     <div class="pc-config-row">
       <label class="pf-field"><span>Name</span>
@@ -707,7 +713,7 @@
 
 <dialog id="profile-dialog" class="update-dialog profile-dialog" aria-labelledby="profile-title">
   <form id="profile-form" class="update-body" novalidate>
-    <h3 id="profile-title">Neues Profil</h3>
+    <h3 id="profile-title">Neuer Action Button</h3>
     <div class="pf-field">
       <span class="pf-label" id="pf-type-label">Art</span>
       <div id="pf-type" class="pf-type" role="radiogroup" aria-labelledby="pf-type-label">

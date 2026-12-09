@@ -285,14 +285,14 @@ async def resolve(row: dict, names: Names) -> Tuple[dict, List[dict]]:
             else:
                 # Without its Desktop key the file has no output here: dropped, and said so.
                 row[field] = None
-                drop(field, "Action-Taste", name, problem)
+                drop(field, "Action Button", name, problem)
             continue
         if value.startswith(DESKTOP_PREFIX):  # a desktop profile stays one: only profiles are searched
             if value.removeprefix(DESKTOP_PREFIX) in names.profiles:
                 continue
             found, problem, name = _lookup(value.removeprefix(DESKTOP_PREFIX), name,
                                            lambda n: [f"{DESKTOP_PREFIX}{i}" for i, t in names.profiles.items() if _same(t, n)])
-            kind = "Desktop-Profil"
+            kind = "Action Button"
         else:  # a key stays one: only keys are searched
             if await pressable_button(names.request, value) is not None:
                 continue
@@ -343,7 +343,7 @@ async def resolve(row: dict, names: Names) -> Tuple[dict, List[dict]]:
             if found:
                 kept.append(via_value(found, path) if path is not None else found)
             else:
-                drop("desktop", "Action-Taste", name, problem)
+                drop("desktop", "Action Button", name, problem)
         row["desktop"] = kept
     value = _text(row.get("song"))
     if value and names.songs and value not in names.songs:  # the library may not be loaded: then it stays

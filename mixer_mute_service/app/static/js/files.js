@@ -6,7 +6,9 @@
 // A Desktop step of a program row may show another file through its key:
 // "via:<profile id>|<path>" (app/row_files.py); the key says which PC, which
 // monitor, full screen, position and fade, the step only the file (the editor
-// is in program.js, "Pfad…"). Older rows may still have a step
+// is in program.js, "Pfad…"). Instead of a file the step may take a link, as
+// a key does (desktop.js isYoutubeUrl / isWebUrl, app/profile_kind.py): a
+// YouTube link plays its sound, an http(s) link opens as a web page. Older rows may still have a step
 // "file:<ip>|<path>" (the PC chosen in the row) until a Desktop key is chosen.
 // "Durchsuchen…" only works in a browser on the streaming PC itself (the
 // service refuses everyone else); elsewhere the path is typed. It opens the
@@ -38,16 +40,30 @@ function rowFilePath(value) {
   return isViaAction(value) ? parseViaAction(value).path : isFileAction(value) ? parseFileAction(value).path : "";
 }
 
-function fileBaseName(path) { return path.split(/[\\/]/).filter(Boolean).pop() || path; }
+// A link's short name: "YouTube", or a web page's host (without "www."); "" for a file.
+function rowLinkName(path) {
+  const value = normalizeYoutubeUrl((path || "").trim());
+  if (isYoutubeUrl(value)) return "YouTube";
+  if (!isWebUrl(value)) return "";
+  // The host: after the scheme and any "user@", up to the path, query, fragment or port.
+  const host = value.replace(/^https?:\/\/(?:[^@\/?#]*@)?/i, "").split(/[\/?#:]/)[0].toLowerCase();
+  return host.replace(/^www\./, "") || value;
+}
 
-function fileActionLabel(value) { return `Datei · ${fileBaseName(rowFilePath(value))}`; }
+// A file's name, or a link's short name.
+function fileBaseName(path) { return rowLinkName(path) || path.split(/[\\/]/).filter(Boolean).pop() || path; }
+
+function fileActionLabel(value) {
+  const path = rowFilePath(value);
+  return `${rowLinkName(path) ? "Link" : "Datei"} · ${fileBaseName(path)}`;
+}
 
 // The chip text of a row file: the file and its Desktop key (or that one is missing).
 function rowFileChipText(value) {
   const name = fileBaseName(rowFilePath(value));
-  if (isFileAction(value)) return `${name} · Action-Taste fehlt`;
+  if (isFileAction(value)) return `${name} · Action Button fehlt`;
   const profile = PROGRAM_DESKTOP_PROFILES.find(p => p.id === parseViaAction(value).profile);
-  return profile ? `${name} · über ${profile.title}` : `${name} · Action-Taste gelöscht`;
+  return profile ? `${name} · über ${profile.title}` : `${name} · Action Button gelöscht`;
 }
 
 // The Desktop editor's detection (desktop.js profileKindOf, app/profile_kind.py).
@@ -57,7 +73,11 @@ function filePathKind(path) {
 
 function fileKindText(path) {
   if (!path) return "";
-  if (!/^(?:[A-Za-z]:\\|\\\\[^\\]+\\[^\\]+|\/)/.test(path)) return "Bitte den vollständigen Pfad angeben, z. B. I:\\Musik\\Intro.mp3 (* für einen unbekannten Namensteil)";
+  const link = normalizeYoutubeUrl(path);
+  if (isYoutubeUrl(link)) return "YouTube-Link: spielt den Ton ohne Fenster ab (mpv + yt-dlp), mit der Blende der Taste";
+  if (isWebUrl(link)) return "Webseite: öffnet in einem eigenen Browserfenster auf dem Monitor der Taste";
+  if (/^[a-z][a-z0-9+.-]*:\/\//i.test(path)) return "Bitte einen http(s)-Link ohne Leerzeichen angeben, z. B. https://www.youtube.com/watch?v=…";
+  if (!/^(?:[A-Za-z]:\\|\\\\[^\\]+\\[^\\]+|\/)/.test(path)) return "Bitte den vollständigen Pfad oder einen http(s)-Link angeben, z. B. I:\\Musik\\Intro.mp3 (* für einen unbekannten Namensteil)";
   // "*" stands for an unknown part of a name; the newest matching file is used.
   const wild = path.includes("*") ? " · * = unbekannter Namensteil, neueste passende Datei" : "";
   const kind = filePathKind(path);
@@ -108,7 +128,7 @@ function fileStartFolder(wrap) {
   const typed = wrap.querySelector(".file-path").value.trim();
   try { start = localStorage.getItem("mixer_file_browser_path") || ""; } catch (_) {}
   // Start in the folder of the file already chosen, if any.
-  if (typed && /[\\/]/.test(typed)) start = typed.replace(/[\\/][^\\/]*$/, "") || start;
+  if (typed && /[\\/]/.test(typed) && !rowLinkName(typed) && !/^[a-z]+:\/\//i.test(typed)) start = typed.replace(/[\\/][^\\/]*$/, "") || start;
   return start;
 }
 

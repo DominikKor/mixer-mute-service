@@ -4,9 +4,11 @@ A row's "desktop" list is a sequence of steps, run strictly in this order
 (app/api/program.py _run_content):
 
     "<profile id>"             a Desktop key (desktop profile) as configured
-    "via:<profile id>|<path>"  that key with another file: the key's PC,
-                               monitor(s), full screen, position and fade, the
-                               step's file (its kind comes from the path)
+    "via:<profile id>|<path>"  that key with another file or link: the key's
+                               PC, monitor(s), full screen, position and fade,
+                               the step's file (its kind comes from the path,
+                               as for a key: a YouTube link plays its sound,
+                               an http(s) link opens as a web page)
     "@freeze" / "@unfreeze"    Beamer einfrieren / auftauen (no-op if it
                                already is; never sent while the state is unknown)
     "@song"                    the row's song from the library (Liedtext), at
@@ -41,10 +43,13 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+from pathlib import PureWindowsPath
 from typing import Iterable, Optional, Tuple
+from urllib.parse import urlsplit
 
 from .file_actions import MAX_PATH, THIS_PC, is_file_action, parse_file_action, runs_from_network_share
 from .profile_kind import detect_kind, is_bible, is_web_url
+from .youtube import is_youtube_url, normalize_youtube_url
 
 log = logging.getLogger("mixer.row_files")
 
@@ -68,14 +73,19 @@ def is_via(value) -> bool:
 
 
 def parse_via(value: str) -> Tuple[str, str]:
-    """(profile id, path) of a "via:<profile id>|<path>" value, or ValueError."""
+    """(profile id, path) of a "via:<profile id>|<path>" value, or ValueError.
+    A YouTube link comes back normalised (app/youtube.py), so every start,
+    stop and check of the step sees the same link."""
     profile_id, sep, path = value[len(VIA_PREFIX):].partition("|")
     if not sep or not _PROFILE_ID_RE.match(profile_id):
         raise ValueError("needs a Desktop key and a path")
-    # A web link opens in the agent's own browser window, on the key's monitor.
-    if not path or len(path) > MAX_PATH or any(ord(c) < 32 for c in path) or not (
-            _ABSOLUTE_RE.match(path) or is_web_url(path)):
-        raise ValueError("file path must be a full path on the target PC or a web link")
+    # Links as a key takes them (app/profile_kind.py): a YouTube link plays
+    # its sound (mpv + yt-dlp), an http(s) link opens in the agent's own
+    # browser window on the key's monitor. Both refuse control characters.
+    path = normalize_youtube_url(path)
+    if not path or len(path) > MAX_PATH or any(ord(c) < 32 or ord(c) == 0x7F for c in path) or not (
+            _ABSOLUTE_RE.match(path) or is_web_url(path) or is_youtube_url(path)):
+        raise ValueError("file path must be a full path on the target PC, a web link or a YouTube link")
     if runs_from_network_share(path, may_be_program=True):
         raise ValueError("programs must be on the target PC, not on a network share")
     return profile_id, path
@@ -98,6 +108,22 @@ def path_kind(path: str) -> str:
     the Desktop editor's detection (app/profile_kind.py); a name without an
     extension is a file."""
     return detect_kind(path) or "file"
+
+
+def is_link(path: str) -> bool:
+    """A web page or a YouTube link instead of a file."""
+    return is_web_url(path) or is_youtube_url(path)
+
+
+def path_name(path: str) -> str:
+    """What a step's file is called in titles and answers: the file name, a
+    web page's host, "YouTube" for a YouTube link."""
+    if is_youtube_url(path):
+        return "YouTube"
+    if is_web_url(path):
+        host = (urlsplit(path).hostname or path).lower()
+        return host[4:] if host.startswith("www.") else host
+    return PureWindowsPath(path).name or path
 
 
 def start_id(profile_id: str, path: str) -> str:
@@ -276,7 +302,7 @@ def fold_legacy(row: dict, profiles: dict, this_pc: Iterable[str] = (), song_slo
         fades = (profile is not None and getattr(profile, "fade", False)
                  and path_kind(step.split("|", 1)[-1]) == "audio" and is_via(step))
         notes.append(f"{field} {value!r} -> step {step!r}"
-                     + (" (Action-Taste wählen)" if is_file_action(step) else "")
+                     + (" (Action Button wählen)" if is_file_action(step) else "")
                      + (" (no Desktop key without fade on that PC: it fades in like that key)" if fades else ""))
     if front:
         steps = front + steps

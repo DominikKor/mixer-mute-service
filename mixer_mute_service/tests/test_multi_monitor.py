@@ -16,7 +16,7 @@ from app import monitors
 from app.config import DesktopProfileConfig
 from app.desktop_profiles import ProfileEditError, validate_profile
 from desktop_agent import webpage
-from tests.helpers import app_client, require_tk
+from tests.helpers import app_client, make_tk_root, require_tk
 
 tkinter = require_tk()
 if tkinter is not None:
@@ -358,10 +358,7 @@ class AgentPlayerTests(unittest.TestCase):
 @unittest.skipIf(tkinter is None, "the desktop agent needs tkinter")
 class AgentClockTests(unittest.TestCase):
     def test_one_clock_window_per_monitor_closed_together(self):
-        try:
-            root = tkinter.Tk()
-        except tkinter.TclError:
-            self.skipTest("no display here")
+        root = make_tk_root(self)
         root.withdraw()
         windows = {1: (640, 360, 0, 0), 2: (640, 360, 700, 0), 3: (640, 360, 1400, 0)}
         profile = {"id": "uhr", "monitor": 1, "monitors": [1, 2, 3], "fullscreen": False}
@@ -401,7 +398,6 @@ class AgentClockTests(unittest.TestCase):
             agent._stop_clock(root)
             agent._close_mirrors()
             agent._clock.update(canvas=None, items=[])
-            root.destroy()
 
 
 if __name__ == "__main__":
