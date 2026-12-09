@@ -25,12 +25,12 @@ async function loadSongs() {
     for (const song of SONG_LIST) SONG_INDEX.set(song.id, song);
     SONG_LIVE_FULL = true;
   }
-  document.querySelectorAll(".song-picker").forEach(syncSongPicker);
+  document.querySelectorAll(".program-desktop").forEach(syncProgramDesktop);  // Liedtext steps: the song's label
   renderSongLive();
 }
 
-// Slide drawing. The service lays songs out (app/slide_layout.py: one size
-// per song and screen, line breaks, verses split into more slides) and sends
+// Slide drawing. The service lays songs out (app/slide_layout.py: one slide
+// per verse, one size per song and screen, line breaks) and sends
 // the first screen's layout with the song ("shown", "layout"); here the lines
 // are only drawn, scaled from that screen into the box, like _draw_slide() in
 // desktop_agent/show_image_agent.py draws them on the display PC.
@@ -38,6 +38,14 @@ async function loadSongs() {
 const SLIDE = { padX: 0.06, padY: 0.07, titleH: 0.12, copyH: 0.08, line: 1.25 };
 // Next-slide preview: grey, the text colour mixed into the background.
 const PREVIEW = { mix: 0.45 };
+// The song's number under the title on the title slide ("GHS 440"): half the
+// title's size, a little muted, a gap of 0.4 of the title's size above it.
+const SUBTITLE = { scale: 0.5, gap: 0.4, mix: 0.7 };
+
+// Height of the number under the title for a title of size px (0 without one).
+function subtitleHeight(px, subtitle) {
+  return subtitle ? (SUBTITLE.gap + SUBTITLE.scale * SLIDE.line) * px : 0;
+}
 
 function mixColor(fg, bg, amount) {
   const a = parseInt(fg.slice(1), 16), b = parseInt(bg.slice(1), 16);
@@ -63,7 +71,7 @@ function songSlideFont(px, settings, bold = false) {
   return `${bold ? "700 " : ""}${px}px "${settings.font}", Verdana, sans-serif`;
 }
 
-// slide: {text, title, copyright, align, blank, draw, screen} from songSlide();
+// slide: {text, title, copyright, subtitle, align, blank, draw, screen} from songSlide();
 // draw: {px, lines, overflow, preview} as laid out for a screen [W, H]. Without
 // it (not laid out yet) the text is shown plainly at the set size.
 function renderSlide(box, slide, settings) {
@@ -71,7 +79,7 @@ function renderSlide(box, slide, settings) {
   box.replaceChildren();
   box.style.background = settings.background_color;
   box.style.color = settings.text_color;
-  // Too long even at the smallest size and cut (only a slide that cannot be split).
+  // A verse too long for its slide even at the smallest size: cut ("zu lang").
   box.classList.toggle("slide-overflow", !!(slide.draw && slide.draw.overflow && !slide.blank));
   if (!W || !H || slide.blank) return;
   const align = slide.align || settings.text_align || "center";
@@ -101,10 +109,15 @@ function renderSlide(box, slide, settings) {
   };
   if (slide.draw) {
     const { px, lines, preview } = slide.draw;
-    // Centred in the box; text taller than the box starts at its top and is cut.
-    const top = padY + titleH + Math.max(0, (boxH - lines.length * px * SLIDE.line) / 2);
-    lines.slice(0, visibleSlideLines(lines.length, top, px, padY + titleH + boxH))
-      .forEach((text, i) => place(line(text, "slide-line"), top + i * px * SLIDE.line, px));
+    const under = subtitleHeight(px, !!slide.subtitle);
+    // Centred in the box (with the number under the title); text taller than the box starts at its top and is cut.
+    const top = padY + titleH + Math.max(0, (boxH - lines.length * px * SLIDE.line - under) / 2);
+    const shown = visibleSlideLines(lines.length, top, px, padY + titleH + boxH - under);
+    lines.slice(0, shown).forEach((text, i) => place(line(text, "slide-line"), top + i * px * SLIDE.line, px));
+    if (slide.subtitle) {
+      place(line(slide.subtitle, "slide-line slide-sub"), top + shown * px * SLIDE.line + SUBTITLE.gap * px,
+        SUBTITLE.scale * px, mixColor(settings.text_color, settings.background_color, SUBTITLE.mix));
+    }
     if (preview && preview.lines.length) {
       const grey = mixColor(settings.text_color, settings.background_color, PREVIEW.mix);
       const previewTop = padY + titleH + boxH - preview.lines.length * preview.px * SLIDE.line;
@@ -120,7 +133,7 @@ function renderSlide(box, slide, settings) {
 }
 
 // The slides as shown: from the service ("shown": with "Titelfolie" a title
-// slide first, verses too long for one slide split), else (a song not laid
+// slide first, then one per verse or refrain), else (a song not laid
 // out yet) the song's own. Slide numbers (live, show, thumbnails, the dock)
 // count these. Same as SongService.slides().
 function songDisplaySlides(song, settings) {
@@ -140,7 +153,9 @@ function songSlide(song, index, settings) {
   const drawn = layout && Array.isArray(layout.slides) && layout.slides.length === slides.length
     ? { draw: layout.slides[index], screen: [layout.width, layout.height] } : {};
   if (slide.title_slide) {
-    return { text: slide.text, title: "", copyright: settings.show_copyright ? song.copyright : "", align: "center", ...drawn };
+    // The song's number under the title: as the service sends it, else (not laid out yet) as the program shows it.
+    const subtitle = "subtitle" in slide || Array.isArray(song.shown) ? slide.subtitle || "" : songNumberText(song);
+    return { text: slide.text, title: "", copyright: settings.show_copyright ? song.copyright : "", subtitle, align: "center", ...drawn };
   }
   const first = "title_row" in slide ? null : index === 0;
   return {
@@ -466,8 +481,8 @@ function renderNewSong() {
   hint.textContent = parsed.error || "Strophen-Nummern und R für den Refrain, frei änderbar.";
   hint.classList.toggle("bad", !!parsed.error);
   if (!parsed.order) { NEW_SONG_PREVIEW.seq++; $("ns-preview").replaceChildren(); return; }
-  // The new song as it will be shown (title slide included, long verses
-  // split), laid out by the service with the saved settings.
+  // The new song as it will be shown (title slide included, one slide per
+  // verse), laid out by the service with the saved settings.
   const song = {
     title: $("ns-title").value.trim(), copyright: $("ns-copyright").value.trim(),
     slides: parsed.order.map(index => ({ text: slides[index], key: keys[index] === "R" ? "Ref" : keys[index] })),
@@ -555,31 +570,7 @@ $("new-song-form").addEventListener("submit", async event => {
   }
 });
 
-// ---- song choice: a button in the row, a search popover on <body> ----------
-
-function buildSongPicker(value) {
-  const wrap = document.createElement("div");
-  wrap.className = "song-picker";
-  const hidden = document.createElement("input");
-  hidden.type = "hidden";
-  hidden.dataset.programField = "song";
-  hidden.value = value || "";
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "song-pick-btn";
-  wrap.append(hidden, button);
-  syncSongPicker(wrap);
-  return wrap;
-}
-
-function syncSongPicker(wrap) {
-  const id = wrap.querySelector('[data-program-field="song"]').value;
-  const song = SONG_INDEX.get(id);
-  const button = wrap.querySelector(".song-pick-btn");
-  button.classList.toggle("empty", !id);
-  button.textContent = id ? `♪ ${song ? songLabel(song) : id.replace(/\.(foil|pptx)$/i, "")}` : "♪ Lied wählen";
-  button.title = id ? (song ? `${songLabel(song)} · ${song.slide_count} Strophen/Refrains` : "Lied nicht in der geladenen Bibliothek") : "Lied aus der FoilPresenter-Bibliothek";
-}
+// ---- song choice: a search popover on <body> (a row's Liedtext step) --------
 
 let SONG_SEARCH = null;
 
@@ -688,7 +679,7 @@ function openSongSearch(anchor, onPick, allowNone = true, options = {}) {
   });
   const onOutside = event => { if (!pop.contains(event.target) && event.target !== anchor) closeSongSearch(); };
   document.addEventListener("pointerdown", onOutside, true);
-  SONG_SEARCH = { pop, onOutside };
+  SONG_SEARCH = { pop, onOutside, anchor };   // anchor: js/program-follow.js moves the popover along
   render();
   if (dialog) {
     // Below the key, or above it when there is more room there; the list
@@ -701,18 +692,3 @@ function openSongSearch(anchor, onPick, allowNone = true, options = {}) {
   }
   input.focus();
 }
-
-onProgramEditors("click", event => {
-  const button = event.target.closest(".song-pick-btn");
-  if (!button) return;
-  const wrap = button.closest(".song-picker");
-  const row = button.closest("tr");
-  openSongSearch(button, song => {
-    const hidden = wrap.querySelector('[data-program-field="song"]');
-    hidden.value = song ? song.id : "";
-    syncSongPicker(wrap);
-    const title = row.querySelector('[data-program-field="title"]');
-    if (song && title && !title.value.trim()) title.value = song.title;
-    hidden.dispatchEvent(new Event("change", { bubbles: true }));
-  });
-});

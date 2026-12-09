@@ -129,7 +129,11 @@ function attachFader(ch, el, dbEl) {
     moveFaderTo(f, f.value - (dy / travel) * FADER_MAX * fine);
   });
   for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
-    f.cap.addEventListener(type, () => endFaderDrag(f));
+    f.cap.addEventListener(type, () => {
+      const was = f.dragging;
+      endFaderDrag(f);
+      if (was) channelCardsAfterDrag();  // a view switched meanwhile (desktop.js)
+    });
   }
   el.addEventListener("keydown", (e) => {
     const steps = { ArrowUp: 10, ArrowDown: -10, PageUp: 50, PageDown: -50 };

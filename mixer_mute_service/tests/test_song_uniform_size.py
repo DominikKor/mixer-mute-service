@@ -1,15 +1,16 @@
-"""Song layout (app/slide_layout.py): one text size per song and screen,
-line breaks that keep phrases together, the shrink limit, verses split into
-more slides, the minimum-size fallback, several screens in step; and how the
-service uses it: verse navigation over split slides, the layout sent to each
-screen, the setting taken over from before.
+"""Song layout (app/slide_layout.py): one slide per verse or refrain, never
+split; one text size per song and screen, the largest at which every verse
+fits; the file's lines kept, a line wrapped only where it is too wide; the
+readable minimum as the floor, a verse still too long cut on its own slide;
+several screens in step. And how the service uses it: navigation over the
+verses, the layout sent to each screen, the live slide when the title slide
+is switched, the setting taken over from before.
 
 Measuring is a fixed width per character (0.6 em, like the fake agent), so no
 screen or Tk is needed. No request leaves the process.
 """
 
 import json
-import math
 import tempfile
 import unittest
 from pathlib import Path
@@ -32,19 +33,25 @@ SHORT = "Halleluja,\nHalleluja"
 # One line of the file, 2.5 screen lines at 72 px.
 STANZA = ("Großer Gott, wir loben dich, Herr, wir preisen deine Stärke. "
           "Vor dir neigt die Erde sich und bewundert deine Werke.")
-# 12 short lines: 12 x 1.25 x 72 = 1080 px, more than the 929 px box; fits at
-# 61.9 px (the size step below 72 % ... 66.2), within the shrink limit.
+# 12 short lines: 12 x 1.25 x 72 = 1080 px, more than the 929 px box.
 TWELVE = "\n".join(f"Zeile {i} vom Lied" for i in range(1, 13))
-# 16 lines in two stanzas of 8 (an empty line between): too much even at
-# 59 px (the limit), split at the empty line.
+# 17 lines (two stanzas of 8 and the empty line between): only at about 41 px.
 TWO_STANZAS = "\n".join([f"Erste Strophe {i}." for i in range(1, 9)] + [""] + [f"Zweite Strophe {i}" for i in range(1, 9)])
+# 30 lines: not even at the readable minimum (30 x 1.25 x 40 = 1500 px).
+HUGE = "\n".join(f"Zeile {i}" for i in range(1, 31))
 
 
 def plan(*texts, screens=(HD,), set_px=72, title_slide=None):
+    """The layouts of a song of these verses (and a title slide) on the screens."""
     slides = [L.SlideInput(t) for t in texts]
     if title_slide is not None:
-        slides.insert(0, L.SlideInput(title_slide, splittable=False))
+        slides.insert(0, L.SlideInput(title_slide, title_slide=True))
     return L.plan_song(list(screens), slides, set_px)
+
+
+def largest_fitting(lines, set_px=72, box_h=BOX_H):
+    """The largest size tried at which that many lines fit into the box."""
+    return max(px for px in L._sizes(set_px, L.SLIDE_MIN_PX) if lines * px * L.SLIDE_LINE <= box_h + 1e-6)
 
 
 class LineBreakTests(unittest.TestCase):
@@ -60,6 +67,13 @@ class LineBreakTests(unittest.TestCase):
     def test_own_line_breaks_are_kept_and_never_joined(self):
         lines = L.slide_lines(metrics(), SHORT, 72, BOX_W, BOX_H)
         self.assertEqual(lines, ["Halleluja,", "Halleluja"])
+
+    def test_a_line_that_fits_is_never_broken(self):
+        line = "Großer Gott, wir loben dich, Herr, wir preisen"   # 46 characters: 1987 px... too wide
+        fitting = "Großer Gott, wir loben dich, Herr"               # 33 characters: 1426 px
+        self.assertLess(metrics().width(fitting, 72), BOX_W)
+        self.assertEqual(L.slide_lines(metrics(), fitting, 72, BOX_W, BOX_H), [fitting])
+        self.assertGreater(len(L.slide_lines(metrics(), line, 72, BOX_W, BOX_H)), 1)
 
     def test_fewest_lines_when_there_is_no_room_for_nicer_breaks(self):
         nice = L.slide_lines(metrics(), STANZA, 72, BOX_W)
@@ -82,87 +96,76 @@ class LineBreakTests(unittest.TestCase):
         self.assertTrue(all(metrics().width(line, 40) <= BOX_W for line in lines))
 
 
-class UniformSizeTests(unittest.TestCase):
+class OneSlidePerVerseTests(unittest.TestCase):
+    def test_no_verse_is_ever_split(self):
+        verses = [SHORT, STANZA, TWELVE, TWO_STANZAS, " ".join([STANZA] * 6), HUGE, "\n\nLeer\n\n\n\nZeilen\n\n"]
+        for screens in ((HD,), (HD, L.Screen(metrics(), 1024, 768))):
+            layouts = plan(*verses, screens=screens, title_slide="Lied")
+            for layout in layouts:
+                self.assertEqual(len(layout.slides), len(verses) + 1)
+        self.assertFalse(hasattr(L, "split_slide") or hasattr(L, "MAX_PARTS") or hasattr(L, "SHRINK_LIMIT"))
+
     def test_short_song_keeps_the_set_size_on_every_slide(self):
-        shown, (layout,) = plan(SHORT, "Kurz\nund gut", STANZA)
-        self.assertEqual(len(shown), 3)
+        (layout,) = plan(SHORT, "Kurz\nund gut", STANZA)
         self.assertEqual(layout.px, 72)
         self.assertEqual({s["px"] for s in layout.slides}, {72})
 
-    def test_one_long_verse_shrinks_the_whole_song_within_the_limit(self):
-        shown, (layout,) = plan(SHORT, TWELVE)
-        self.assertEqual(len(shown), 2)                       # no split needed
-        self.assertLess(layout.px, 72)
-        self.assertGreaterEqual(layout.px, 72 * L.SHRINK_LIMIT)
-        self.assertEqual([s["px"] for s in layout.slides], [layout.px, layout.px])
-        self.assertEqual(layout.slides[1]["lines"], TWELVE.split("\n"))
-
-    def test_beyond_the_limit_the_verse_is_split_not_shrunk(self):
-        shown, (layout,) = plan(SHORT, TWO_STANZAS)
-        self.assertEqual([(s.source, s.part, s.parts) for s in shown], [(0, 1, 1), (1, 1, 2), (1, 2, 2)])
-        # Split at the empty line between the stanzas, which is dropped.
-        self.assertEqual(shown[1].text.split("\n")[-1], "Erste Strophe 8.")
-        self.assertEqual(shown[2].text.split("\n")[0], "Zweite Strophe 1")
-        self.assertGreaterEqual(layout.px, 72 * L.SHRINK_LIMIT)
+    def test_the_song_gets_the_largest_size_at_which_every_verse_fits(self):
+        (layout,) = plan(SHORT, TWO_STANZAS, TWELVE)
+        expected = largest_fitting(17)
+        self.assertAlmostEqual(layout.px, expected)
+        self.assertLess(layout.px, 72 * 0.82)                       # no 18 % cap any more
         self.assertEqual({s["px"] for s in layout.slides}, {layout.px})
         self.assertFalse(any(s["overflow"] for s in layout.slides))
+        self.assertEqual(layout.slides[1]["lines"], TWO_STANZAS.split("\n"))   # the file's lines, the empty one too
+        # One size step larger and the long verse would not fit.
+        larger = [px for px in L._sizes(72, L.SLIDE_MIN_PX) if px > expected + 1e-9][-1]
+        self.assertGreater(17 * larger * L.SLIDE_LINE, BOX_H)
 
-    def test_split_prefers_a_sentence_end_and_even_parts(self):
-        # 18 lines without an empty line; only line 9 ends a sentence.
-        lines = [f"Wort {i} geht weiter" for i in range(1, 19)]
-        lines[8] += "."
-        shown, (layout,) = plan("\n".join(lines))
-        self.assertEqual(len(shown), 2)
-        self.assertTrue(shown[0].text.endswith("Wort 9 geht weiter."), shown[0].text)
-        self.assertEqual([len(s["lines"]) for s in layout.slides], [9, 9])
+    def test_a_shorter_long_verse_shrinks_the_song_less(self):
+        (layout,) = plan(SHORT, TWELVE)
+        self.assertAlmostEqual(layout.px, largest_fitting(12))
+        self.assertEqual(layout.slides[1]["lines"], TWELVE.split("\n"))
 
-    def test_a_long_line_of_the_file_is_split_at_a_sentence_end(self):
-        # A whole stanza in one line of the file, far too long for one slide.
-        text = " ".join([STANZA] * 6)
-        shown, (layout,) = plan(text)
-        self.assertGreater(len(shown), 1)
-        for part in shown[:-1]:
-            self.assertTrue(part.text.endswith("Werke."), part.text[-30:])
-        self.assertEqual(" ".join(s.text for s in shown), text)    # nothing lost
-        self.assertEqual({s["px"] for s in layout.slides}, {layout.px})
+    def test_a_verse_too_long_even_at_the_minimum_is_cut_on_its_own(self):
+        (layout,) = plan(SHORT, HUGE, TWELVE)
+        self.assertTrue(layout.slides[1]["overflow"])
+        self.assertAlmostEqual(layout.slides[1]["px"], L.SLIDE_MIN_PX)
+        self.assertEqual(len(layout.slides[1]["lines"]), 30)          # all its lines, cut when drawn
+        # It does not pull the others down: they get the size every other verse fits at.
+        self.assertAlmostEqual(layout.px, largest_fitting(12))
+        self.assertEqual([s["px"] for s in (layout.slides[0], layout.slides[2])], [layout.px, layout.px])
+        self.assertFalse(layout.slides[0]["overflow"] or layout.slides[2]["overflow"])
 
-    def test_the_title_slide_is_never_split_and_never_pulls_the_song_down(self):
+    def test_the_title_slide_never_pulls_the_song_down(self):
         title = "Ein sehr langer Liedtitel, " * 30
-        shown, (layout,) = plan(SHORT, title_slide=title)
-        self.assertEqual(len(shown), 2)
+        (layout,) = plan(SHORT, title_slide=title)
         self.assertEqual(layout.slides[1]["px"], 72)               # the lyrics keep their size
-        self.assertLess(layout.slides[0]["px"], 72 * L.SHRINK_LIMIT)
-
-    def test_minimum_size_is_the_last_fallback(self):
-        giant = "Halleluja" * 400          # one word, several screens of letters
-        shown, (layout,) = plan(SHORT, title_slide=giant)
+        self.assertLess(layout.slides[0]["px"], 72)
+        giant = "Halleluja" * 400
+        (layout,) = plan(SHORT, title_slide=giant)
         self.assertTrue(layout.slides[0]["overflow"])
         self.assertAlmostEqual(layout.slides[0]["px"], L.SLIDE_MIN_PX)
         self.assertEqual(layout.slides[1]["px"], 72)
 
-    def test_next_slide_preview_follows_the_split(self):
-        shown, (layout,) = plan(SHORT, TWO_STANZAS)
-        preview = layout.slides[1]["preview"]
-        self.assertTrue(preview is None or preview["lines"][0] == "Zweite Strophe 1")
+    def test_next_slide_preview_is_the_next_verse(self):
+        (layout,) = plan(SHORT, "Kurz")
+        self.assertEqual(layout.slides[0]["preview"]["lines"], ["Kurz"])
+        self.assertIsNone(layout.slides[1]["preview"])
 
 
 class ScreensTests(unittest.TestCase):
-    def test_all_screens_show_the_same_slides_split_for_the_tightest(self):
+    def test_all_screens_show_the_same_slides_each_with_its_own_size(self):
         narrow = L.Screen(metrics(), 1024, 768)    # 4:3: less room per line
         text = "\n".join(f"Eine längere Zeile Nummer {i:02d} im Lied" for i in range(1, 12))
-        hd_only, _ = plan(text)
-        both, (hd, four_three) = plan(text, screens=(HD, narrow))
-        narrow_only, _ = plan(text, screens=(narrow,))
-        self.assertEqual(len(hd_only), 1)
-        self.assertEqual(len(narrow_only), 2)
-        self.assertEqual(len(both), 2)             # the 4:3 screen decides the split
+        hd, four_three = plan(SHORT, text, screens=(HD, narrow))
         self.assertEqual(len(hd.slides), len(four_three.slides))
         self.assertEqual({s["px"] for s in hd.slides}, {hd.px})          # each uniform on its own
         self.assertEqual({s["px"] for s in four_three.slides}, {four_three.px})
 
     def test_each_screen_keeps_its_own_size(self):
         small_font = L.Screen(metrics(0.5), 1920, 1080)
-        _, (a, b) = plan(TWELVE, screens=(HD, small_font))
+        a, b = plan(STANZA * 3, screens=(HD, small_font))
         self.assertLessEqual(a.px, b.px)
 
 
@@ -202,35 +205,32 @@ def service_with(*texts, **settings):
 
 
 class NavigationTests(unittest.IsolatedAsyncioTestCase):
-    async def test_steps_and_counts_go_over_the_split_slides(self):
+    async def test_steps_and_counts_go_over_the_verses(self):
         service = service_with(SHORT, TWO_STANZAS, "Kurz")
         agent = AgentStub()
         request = fake_request(service)
         with patch("app.display_agent.call", agent):
             answer = await songs.show_slide(request, "a.foil", 0)
-            self.assertEqual(answer["slide_count"], 5)     # title, 1, 2.1, 2.2, 3
-            keys = [s["key"] for s in answer["song"]["shown"]]
-            self.assertEqual(keys, ["Titel", "1", "2.1", "2.2", "3"])
+            self.assertEqual(answer["slide_count"], 4)     # title, 1, 2, 3: one per verse
+            self.assertEqual([s["key"] for s in answer["song"]["shown"]], ["Titel", "1", "2", "3"])
             texts = []
-            for _ in range(4):
+            for _ in range(3):
                 await songs.song_next(request)
                 texts.append(agent.shows()[-1]["text"])
-            self.assertTrue(texts[1].startswith("Erste Strophe 1.") and texts[2].startswith("Zweite Strophe 1"))
-            self.assertEqual(texts[3], "Kurz")
+            self.assertEqual(texts, [SHORT, TWO_STANZAS, "Kurz"])     # each verse whole
             await songs.song_next(request)                   # after the last: dark
             self.assertEqual(agent.shows()[-1]["action"], "blank")
             await songs.song_prev(request)
-            self.assertEqual(service.live["slide"], 4)
-            # Direct jump to the second part; its layout: lines at the song's size.
-            await songs.show_slide(request, "a.foil", 3)
+            self.assertEqual(service.live["slide"], 3)
+            await songs.show_slide(request, "a.foil", 2)
             sent = agent.shows()[-1]
-            self.assertEqual(sent["layout"]["lines"][0], "Zweite Strophe 1")
+            self.assertEqual(sent["layout"]["lines"], TWO_STANZAS.split("\n"))
             self.assertEqual(sent["layout"]["screen"], [1920, 1080])
-            # The second part has no title/copyright rows and no preview of the past.
+            self.assertAlmostEqual(sent["layout"]["px"], largest_fitting(17))
             self.assertEqual((sent["title"], sent["copyright"], sent["next"]), ("", "", "Kurz"))
             live = songs._live_view(service)
-            self.assertEqual(live["slide_count"], 5)
-            self.assertEqual(live["song"]["layout"]["slides"][3]["lines"][0], "Zweite Strophe 1")
+            self.assertEqual(live["slide_count"], 4)
+            self.assertNotIn("parts", live["song"]["shown"][2])
 
     async def test_every_screen_gets_its_own_layout_of_the_same_slides(self):
         service = service_with(SHORT, TWO_STANZAS, targets=[songs.SongTarget(ip="192.168.188.11", monitor=2),
@@ -248,24 +248,26 @@ class NavigationTests(unittest.IsolatedAsyncioTestCase):
         with patch("app.display_agent.call", two_agents):
             await songs.show_slide(fake_request(service), "a.foil", 2)
         sent = {ip: p for ip, path, p in calls if path == "/song"}
-        self.assertEqual(sent["192.168.188.11"]["text"], sent["192.168.188.12"]["text"])
+        self.assertEqual(sent["192.168.188.11"]["text"], TWO_STANZAS)
+        self.assertEqual(sent["192.168.188.12"]["text"], TWO_STANZAS)
         self.assertEqual(sent["192.168.188.11"]["layout"]["screen"], [1920, 1080])
         self.assertEqual(sent["192.168.188.12"]["layout"]["screen"], [1024, 768])
         self.assertEqual((sent["192.168.188.11"]["monitor"], sent["192.168.188.12"]["monitor"]), (2, 1))
 
-    async def test_old_agent_gets_the_split_without_layout_and_is_remembered(self):
+    async def test_old_agent_gets_the_verse_without_layout_and_is_remembered(self):
         service = service_with(SHORT, TWO_STANZAS)
         agent = AgentStub(old=True)
         request = fake_request(service)
         with patch("app.display_agent.call", agent):
-            answer = await songs.show_slide(request, "a.foil", 2)
-            self.assertEqual(answer["slide_count"], 4)    # split with the estimated widths
+            answer = await songs.show_slide(request, "a.foil", 1)
+            self.assertEqual(answer["slide_count"], 3)    # title, 1, 2
             first = agent.shows()
             self.assertEqual(len(first), 1)                # estimate: no layout sent at all
             self.assertNotIn("layout", first[0])
             n = len(agent.calls)
             await songs.song_next(request)
             self.assertEqual(len(agent.calls), n + 1)      # no metrics asked again, one request
+            self.assertEqual(agent.shows()[-1]["text"], TWO_STANZAS)
 
     async def test_the_layout_is_worked_out_once_per_song_and_settings(self):
         service = service_with(SHORT, TWELVE)
@@ -281,14 +283,15 @@ class NavigationTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(planned.call_count, 2)        # new settings: laid out again
         self.assertEqual(service.layout_rev, 2)
 
-    async def test_settings_change_keeps_the_live_slide_in_range(self):
-        service = service_with(TWO_STANZAS)
+    async def test_a_size_change_keeps_the_live_verse(self):
+        service = service_with(SHORT, TWO_STANZAS, "Kurz")
         request = fake_request(service)
         with patch("app.display_agent.call", AgentStub()):
-            await songs.show_slide(request, "a.foil", 2)   # title, 1.1, 1.2
+            await songs.show_slide(request, "a.foil", 2)
             service.save_settings(service.settings.model_copy(update={"font_size": 40}))
-            await songs.ensure_layout(request, "a.foil")
-        self.assertEqual(len(service.slides("a.foil")), 2)  # no split at 40 px
+            await songs.relayout_live(request)
+        self.assertEqual(service.live["slide"], 2)
+        self.assertEqual(service.slides("a.foil")[2]["text"], TWO_STANZAS)
 
 
 class SettingTakenOverTests(unittest.TestCase):
@@ -306,95 +309,62 @@ class LayoutSpeedTests(unittest.TestCase):
         import time
         texts = [STANZA + "\n" + TWELVE for _ in range(150)]
         start = time.perf_counter()
-        shown, _ = plan(*texts)
+        (layout,) = plan(*texts)
         self.assertLess(time.perf_counter() - start, 10)
-        self.assertGreaterEqual(len(shown), 150)
+        self.assertEqual(len(layout.slides), 150)
 
 
-class ReviewFixTests(unittest.TestCase):
-    def test_the_shrink_limit_itself_is_a_size(self):
-        # At 110 the steps are 110, 103.4, 97.2, 91.4, 85.9: the limit 90.2
-        # lies between. 8 lines of 31 characters fit at 90.2, not at 91.4.
-        verse = "\n".join(["x" * 31] * 8)
-        shown, (layout,) = plan(verse, set_px=110)
-        self.assertEqual(len(shown), 1)                                 # no split needed ...
-        self.assertAlmostEqual(layout.px, 110 * L.SHRINK_LIMIT)         # ... drawn at the limit, not 85.9
-        self.assertEqual(layout.slides[0]["lines"], verse.split("\n"))
-
-    def test_beyond_the_limit_at_odd_sizes_the_verse_is_split(self):
-        verse = "\n".join(["x" * 31] * 9)     # 9 lines do not fit at 90.2 either
-        shown, (layout,) = plan(verse, set_px=110)
-        self.assertEqual(len(shown), 2)
-        self.assertGreaterEqual(layout.px, 110 * L.SHRINK_LIMIT - 1e-9)
-
-    def test_every_screen_stays_at_or_above_its_limit(self):
-        # Two screens whose fonts differ: on one "m" is wide, on the other
-        # "x". Each needs another verse split; splitting only for one of
-        # them would push the other far below its limit (to about 31 px).
-        wide_m = L.Screen(L.Metrics({"m": 120}, default=50), 1920, 1080)
-        wide_x = L.Screen(L.Metrics({"x": 120}, default=50), 1920, 1080)
-        verse_m = "\n".join(["mmmmm mmmmm mmmmm mmmmm mmmmm mmmmm"] * 12)
-        verse_x = "\n".join(["xxxxx xxxxx xxxxx xxxxx xxxxx xxxxx"] * 12)
-        shown, layouts = plan(verse_m, verse_x, screens=(wide_m, wide_x))
-        self.assertEqual({s.source for s in shown if s.parts > 1}, {0, 1})    # both verses split
-        for layout in layouts:
-            self.assertGreaterEqual(layout.px, 72 * L.SHRINK_LIMIT - 1e-9)
-            self.assertFalse(any(slide["overflow"] for slide in layout.slides))
-        self.assertEqual(len(layouts[0].slides), len(layouts[1].slides))      # the same slides everywhere
-
-    def test_empty_lines_never_make_a_slide_or_stop_the_split(self):
-        lines = [f"Zeile {i} der Strophe." for i in range(1, 9)]
-        verse = "\n\n" + "\n".join(lines[:4]) + "\n\n\n\n" + "\n".join(lines[4:]) + "\n\n"
-        shown, (layout,) = plan(verse, set_px=150)
-        self.assertGreater(len(shown), 1)
-        self.assertTrue(all(slide.text.strip() for slide in shown))
-        self.assertEqual("\n".join(s.text for s in shown).split("\n").count("Zeile 5 der Strophe."), 1)
-        self.assertFalse(any(slide["overflow"] for slide in layout.slides))
-
-    def test_live_slide_follows_its_verse_part(self):
-        old = [{"source": 0}, {"source": 1, "part": 1, "parts": 3}, {"source": 1, "part": 2, "parts": 3},
-               {"source": 1, "part": 3, "parts": 3}, {"source": 2}]
-        new = [{"source": 0}, {"source": 1, "part": 1, "parts": 2}, {"source": 1, "part": 2, "parts": 2}, {"source": 2}]
-        self.assertEqual([songs.remap_slide(old, new, i) for i in range(5)], [0, 1, 1, 2, 3])
-        unsplit = [{"source": 0}, {"source": 1}, {"source": 2}]
-        self.assertEqual([songs.remap_slide(old, unsplit, i) for i in range(5)], [0, 1, 1, 1, 2])
-        self.assertEqual(songs.remap_slide(unsplit, old, 2), 4)
+class TitleSlideSwitchTests(unittest.TestCase):
+    def test_the_same_verse_with_and_without_the_title_slide(self):
+        titled = [{"key": "Titel", "title_slide": True}, {"key": "1"}, {"key": "2"}, {"key": "3"}]
+        plain = [{"key": "1"}, {"key": "2"}, {"key": "3"}]
+        self.assertEqual([songs.remap_slide(titled, plain, i) for i in range(4)], [0, 0, 1, 2])
+        self.assertEqual([songs.remap_slide(plain, titled, i) for i in range(3)], [1, 2, 3])
+        self.assertEqual([songs.remap_slide(plain, plain, i) for i in range(3)], [0, 1, 2])
+        self.assertEqual(songs.remap_slide(plain, plain[:2], 2), 1)       # a verse less: the last one
+        self.assertEqual(songs.remap_slide(plain, [], 2), 0)
 
 
-class ServiceReviewFixTests(unittest.IsolatedAsyncioTestCase):
-    async def test_live_slide_is_remapped_when_the_layout_changes(self):
+class ServiceTests(unittest.IsolatedAsyncioTestCase):
+    async def test_the_live_verse_stays_when_the_title_slide_is_switched(self):
         service = service_with(SHORT, TWO_STANZAS, "Kurz")
         request = fake_request(service)
         with patch("app.display_agent.call", AgentStub()):
-            await songs.show_slide(request, "a.foil", 3)       # title, 1, 2.1, [2.2], 3
-            self.assertEqual(service.slides("a.foil")[3]["key"], "2.2")
-            service.save_settings(service.settings.model_copy(update={"font_size": 40}))
+            await songs.show_slide(request, "a.foil", 2)       # title, 1, [2], 3
+            service.save_settings(service.settings.model_copy(update={"title_slide": False}))
             await songs.relayout_live(request)
-        self.assertEqual([s["key"] for s in service.slides("a.foil")], ["Titel", "1", "2", "3"])
-        self.assertEqual(service.live["slide"], 2)              # still verse 2, not verse 3
+        self.assertEqual([s["key"] for s in service.slides("a.foil")], ["1", "2", "3"])
+        self.assertEqual(service.live["slide"], 1)              # still verse 2
 
-    async def test_a_jump_from_an_older_numbering_lands_on_the_meant_slide(self):
+    async def test_a_jump_from_an_older_numbering_lands_on_the_meant_verse(self):
         service = service_with(SHORT, TWO_STANZAS, "Kurz")
         agent = AgentStub()
         request = fake_request(service)
         with patch("app.display_agent.call", agent):
             answer = await songs.show_slide(request, "a.foil", 0)
             old_rev = answer["layout_rev"]
-            service.save_settings(service.settings.model_copy(update={"font_size": 40}))
+            service.save_settings(service.settings.model_copy(update={"title_slide": False}))
             await songs.relayout_live(request)
-            # The page still counts in the old layout: its slide 4 was "3".
-            answer = await songs.show_slide(request, "a.foil", 4, rev=old_rev)
+            # The page still counts with the title slide: its slide 3 was "3".
+            answer = await songs.show_slide(request, "a.foil", 3, rev=old_rev)
             self.assertEqual(agent.shows()[-1]["text"], "Kurz")
-            self.assertEqual(answer["slide"], 3)
+            self.assertEqual(answer["slide"], 2)
             stale = await songs.show_slide(request, "a.foil", 1, rev=12345)
             self.assertEqual(stale.status_code, 409)
+
+    async def test_a_verse_too_long_is_logged(self):
+        service = service_with(SHORT, HUGE)
+        with patch("app.display_agent.call", AgentStub()), self.assertLogs("mixer.songs", "WARNING") as logged:
+            await songs.show_slide(fake_request(service), "a.foil", 2)
+        self.assertTrue(any("too long" in line and "2" in line for line in logged.output), logged.output)
+        self.assertTrue(service.layouts["a.foil"]["screens"][0]["slides"][2]["overflow"])
 
     async def test_an_updated_agent_is_asked_for_everything_again(self):
         service = service_with(SHORT, TWO_STANZAS)
         old = AgentStub(old=True)
         request = fake_request(service)
         with patch("app.display_agent.call", old):
-            await songs.show_slide(request, "a.foil", 1)
+            await songs.show_slide(request, "a.foil", 0)
         self.assertIn(("192.168.188.11", "no_metrics"), service.agent_memory)
 
         class Updated(AgentStub):
@@ -456,7 +426,7 @@ class ServiceReviewFixTests(unittest.IsolatedAsyncioTestCase):
 
         request = fake_request(service)
         with patch("app.display_agent.call", agents):
-            await songs.show_slide(request, "a.foil", 2)
+            await songs.show_slide(request, "a.foil", 1)
             down["value"] = True
             await songs.song_next(request)
             for ip, (w, h) in sizes.items():
@@ -464,7 +434,7 @@ class ServiceReviewFixTests(unittest.IsolatedAsyncioTestCase):
                 self.assertIsNotNone(cfg_payload)
                 self.assertEqual(cfg_payload[1]["layout"]["screen"], [w, h])   # its own layout, not the other's
             service.close()
-        self.assertEqual(service.live["slide"], 2)
+        self.assertEqual(service.live["slide"], 1)
 
 
 if __name__ == "__main__":

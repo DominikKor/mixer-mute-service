@@ -141,21 +141,19 @@ function buildSongDock() {
   return cell;
 }
 
-// The page scrolls in normal mode: a drawer opening or closing above what is
-// on screen (also partly, e.g. under the header) would push the view. Then
-// it changes at once and the page scrolls by exactly the height it gained or
-// lost, in the same frame, with the browser's own scroll anchoring off for
+// The program list scrolls in its own box (js/program-follow.js): a drawer
+// opening or closing above what is on screen there (also partly) would push
+// the view. Then it changes at once and the list scrolls by exactly the
+// height it gained or lost, in the same frame, with the browser's own scroll anchoring off for
 // that moment (else both would move it). The same in every browser, with or
 // without scroll anchoring (Safari).
 function songDockAboveView(y) {
-  if (STAGE.on) return false;
-  const header = document.querySelector("header");
-  return y < (header ? header.getBoundingClientRect().bottom : 0);
+  return y < $("program-items").closest(".program-table-wrap").getBoundingClientRect().top;
 }
 
-// What scrolls the program: the stage (on the stage) or the page.
+// What scrolls the program: its list's own box (also on the stage).
 function songDockScroller(el) {
-  return el.closest("#stage-main") || document.scrollingElement || document.documentElement;
+  return el.closest(".program-table-wrap") || el.closest("#stage-main") || document.scrollingElement || document.documentElement;
 }
 
 // The page always scrolls; the stage only when its section is taller than it
@@ -363,7 +361,7 @@ function renderSongDockPreview(cell) {
   box.setAttribute("aria-label", state === "off" ? "Bildschirme: kein Lied" : state === "blank" ? "Bildschirme: schwarz"
     : `Bildschirme: ${songLabel(song)}, Folie ${SONG_LIVE.slide + 1}`);
   if (!SONG_SETTINGS || !box.clientWidth) return;
-  // layout_rev: the service laid the song out anew (slide sizes, splitting).
+  // layout_rev: the service laid the song out anew (slide sizes, title slide).
   const sig = JSON.stringify([state, song && song.id, song && song.layout_rev, SONG_LIVE.slide, SONG_SETTINGS,
     box.clientWidth, box.clientHeight]);
   if (box.dataset.sig === sig) return;

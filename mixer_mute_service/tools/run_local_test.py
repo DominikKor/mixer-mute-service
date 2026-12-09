@@ -242,7 +242,9 @@ class FakeDevices:
             return {"ok": True, "version": os.environ.get("MIXER_BUILD_ID", version),
                     "mpv": None if no_mpv else r"C:\Program Files\mpv\mpv.exe",
                     "ytdlp": None if no_mpv else r"C:\Program Files\mpv\yt-dlp.exe", "restored_env": [],
-                    "restart": True, "started_at": self.agent_started.setdefault(url.split("/")[2], 1000.0)}
+                    "restart": True, "started_at": self.agent_started.setdefault(url.split("/")[2], 1000.0),
+                    # The agent's own clock and web pages (app/agent_features.py).
+                    "features": ["clock", "web"]}
         if path in ("/restart", "/update"):
             # A new agent process: its start time changes (the service waits for that).
             host = url.split("/")[2]

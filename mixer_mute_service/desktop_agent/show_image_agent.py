@@ -38,6 +38,18 @@ except ImportError:
     except ImportError:
         documents = None
 
+# Web pages in their own browser window, and the agent's own clock (webpage.py).
+try:
+    from . import webpage  # imported as desktop_agent.show_image_agent (tests)
+except ImportError:
+    try:
+        import webpage  # run as a script: the file next to this one
+    except ImportError:
+        webpage = None
+# What this agent can show besides files (POST /info "features"): the service
+# sends a clock or a web page only to an agent that names it here.
+FEATURES = ["clock", "web"] if webpage is not None else []
+
 
 HOST = "0.0.0.0"
 PORT = 8766
@@ -436,6 +448,14 @@ def runs_from_network_share(target: Path) -> bool:
 def _launch_profile(profile: dict) -> None:
     document = False
     try:
+        url = _web_target(profile)
+        if url is not None:
+            _open_web(profile, url)
+            return
+        if profile["kind"] == "file" and webpage is not None and webpage.is_url_file(profile["path"]):
+            # Not an http(s) link (file:, a program, ...): never opened (do_POST refuses it already).
+            logger.warning("Shortcut %s holds no http(s) link; not opened", profile["path"])
+            return
         path = Path(profile["path"])
         if profile["kind"] == "file" and _open_document(profile, path):
             document = True  # its /display answer comes from the tk thread (or the cancel)
@@ -468,6 +488,166 @@ def _launch_profile(profile: dict) -> None:
                     _cancelled.discard(profile["id"])
         if not document:
             _finish_reply(profile, False)  # not shown by the agent (default app, failed)
+
+
+# -- web pages in their own browser window ---------------------------------------
+# A file profile (or a file in a row's step) whose path is an http(s) link
+# or a Windows .url shortcut opens in a browser the agent starts itself
+# (webpage.py: Edge, else Chrome) as its own app window with its own profile
+# folder: never a tab of the user's browser. It opens on the profile's
+# monitor (the same numbering as images), full screen as kiosk or as a
+# window of the monitor's size. Its process and window are remembered like
+# an mpv video's (keep_if_open, POST /close, a new start ends the earlier
+# one); a full-screen page is made topmost and takes the focus only when
+# nobody else is using the keyboard (_bring_to_front). Without Edge or
+# Chrome: Windows' default app, as before. A .url pointing to the clock page
+# is shown as the agent's own clock instead (do_POST).
+
+def _special_path(body: dict) -> str | None:
+    """"clock" for the agent's own clock (an image profile with the path
+    webpage.CLOCK_PATH), "web" for a file profile with an http(s) link;
+    None for a path on disk."""
+    if webpage is None or not isinstance(body.get("path"), str):
+        return None
+    if body.get("kind") == "image" and body["path"] == webpage.CLOCK_PATH:
+        return "clock"
+    if body.get("kind") == "file" and webpage.is_web_url(body["path"]):
+        return "web"
+    return None
+
+
+def web_profile_directory() -> Path:
+    return agent_log_directory() / "browser"
+
+
+def _web_target(profile: dict) -> str | None:
+    """The link a file profile opens in a browser: its path, or what its
+    .url shortcut points to; None for anything else."""
+    if webpage is None or profile["kind"] != "file":
+        return None
+    path = profile["path"]
+    if webpage.is_web_url(path):
+        return path
+    if webpage.is_url_file(path):
+        url = webpage.read_url_file(Path(path))
+        return url
+    return None
+
+
+def _open_web(profile: dict, url: str, find=None) -> None:
+    """The page in its own browser window, or the default app without one."""
+    found = (find or webpage.find_browser)()
+    if found is None:
+        logger.warning("Web page %s: neither Edge nor Chrome found; opened with the default app", url)
+        before = set(_visible_windows())
+        if webpage.is_web_url(profile["path"]):
+            os.startfile(url)  # noqa: S606 - an http(s) link, checked above
+            _remember_unknown(profile["id"])  # a tab of the user's browser: nothing to close later
+            return
+        process_id = _shell_open_file(Path(profile["path"]))
+        _place_process_window(process_id, before, profile["monitor"], profile["fullscreen"], profile["position"],
+                              remember_as=profile["id"])
+        return
+    browser, browser_kind = found
+    _launch_web(browser, browser_kind, url, profile, set(_visible_windows()))
+
+
+def _launch_web(browser: str, browser_kind: str, url: str, profile: dict, before: set, popen=None,
+                remember=None, bounds_of=None, leftovers=None, end=None) -> subprocess.Popen:
+    """Start the browser for the page. Whatever still runs with the key's
+    profile folder ends first: the earlier start of it, and a browser that
+    survived a close or an agent restart. A new start would only hand the
+    page over to that one, which ignores the position and kiosk flags."""
+    popen = popen or subprocess.Popen
+    remember = remember or _remember_web_window
+    bounds_of = bounds_of or monitor_bounds
+    leftovers = leftovers or webpage.processes_using_folder
+    end = end or webpage.end_processes
+    profile_id = profile["id"]
+    _close_remembered(profile_id)
+    with _opened_lock:
+        earlier = _video_processes.pop(profile_id, None)
+    if earlier is not None and earlier.poll() is None:
+        earlier.terminate()
+        try:
+            earlier.wait(5)
+        except subprocess.TimeoutExpired:
+            earlier.kill()
+        logger.info("Web page profile=%s: the earlier browser pid=%s ended", profile_id, earlier.pid)
+    try:
+        bounds = bounds_of(profile["monitor"])
+    except Exception:  # noqa: BLE001 - the first monitor then
+        logger.exception("Monitor %s for the web page not found; monitor 1 instead", profile["monitor"])
+        bounds = bounds_of(1)
+    base = web_profile_directory()
+    folder = webpage.profile_folder(base, profile_id)
+    running = leftovers(folder)
+    if running:
+        logger.warning("Web page profile=%s: browser(s) %s still ran with %s; ended first", profile_id, running,
+                       folder)
+        end(running)
+    folder.mkdir(parents=True, exist_ok=True)
+    os.utime(folder)  # in use: kept by the clean-up below
+    for removed in webpage.remove_stale_folders(base, folder):
+        logger.info("Browser profile folder %s not used for 30 days: removed", removed)
+    command = webpage.browser_command(browser, browser_kind, url, bounds, profile["fullscreen"], folder)
+    logger.info("Web page %s in %s on monitor %s %s: %s", url, browser_kind, profile["monitor"], bounds,
+                subprocess.list2cmdline(command))
+    _allow_foreground()
+    process = popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    with _opened_lock:
+        _video_processes[profile_id] = process
+    remember(profile_id, process.pid, before, bounds, profile["fullscreen"])
+    return process
+
+
+def _remember_web_window(profile_id: str, process_id: int, before: set, bounds, fullscreen: bool, find=None,
+                         timeout: float = 20.0) -> None:
+    """Find the browser's window to remember it (keep, close), check it is on
+    its monitor, and bring a full-screen page to the front."""
+    find = find or _find_window
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        hwnd = find(process_id, before)
+        if hwnd and _remember_if_own(profile_id, hwnd, process_id):
+            logger.info("Web page window pid=%s hwnd=%s remembered for profile=%s", process_id, hwnd, profile_id)
+            if _close_if_cancelled(profile_id):
+                return
+            _web_on_monitor(hwnd, bounds)
+            if fullscreen:
+                _bring_to_front(hwnd, process_id)
+            return
+        time.sleep(0.25)
+    _remember_unknown(profile_id)
+    logger.warning("Web page window of pid=%s (profile=%s) not found within %.0f s", process_id, profile_id,
+                   timeout)
+
+
+def _web_on_monitor(hwnd: int, bounds, api=None) -> bool:
+    """The browser opened its window where --window-position said, read in
+    its own (DPI aware) coordinates; the agent's monitor list is in the
+    agent's. When the window is not on the monitor the page belongs on, it
+    is moved there (a kiosk window stays full screen on its new monitor).
+    True when it was already there."""
+    left, top, right, bottom = bounds
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = api or ctypes.windll.user32
+        point = wintypes.POINT((left + right) // 2, (top + bottom) // 2)
+        wanted = user32.MonitorFromPoint(point, 2)  # MONITOR_DEFAULTTONEAREST
+        actual = user32.MonitorFromWindow(hwnd, 2)
+        if wanted == actual:
+            return True
+        # SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS
+        user32.SetWindowPos(hwnd, 0, left, top, right - left, bottom - top, 0x0004 | 0x0010 | 0x4000)
+        logger.warning("Web page window hwnd=%s opened on another monitor; moved to %s", hwnd, bounds)
+        return False
+    except Exception:  # noqa: BLE001 - the page still shows, maybe on another monitor
+        logger.exception("Web page window hwnd=%s: monitor not checked", hwnd)
+        return True
 
 
 # -- videos in mpv -----------------------------------------------------------------
@@ -1219,13 +1399,34 @@ def _close_profile_windows(profile_id: str, window_pid=None, post_close=None, st
             logger.info("Close profile=%s: still opening, closed once its window is there", profile_id)
         process = _video_processes.pop(profile_id, None)
     closed = _close_remembered(profile_id, window_pid, post_close)
-    if process is not None and process.poll() is None and not closed:
-        # Its window was not found (or not yet): the agent's own process
-        # ends directly. With a window, its close lets mpv end by itself.
-        process.terminate()
-        logger.info("Close profile=%s: its mpv pid=%s ended (no window known)", profile_id, process.pid)
-        closed = 1
+    if process is not None and process.poll() is None:
+        if not closed:
+            # Its window was not found (or not yet): the agent's own process
+            # ends directly.
+            process.terminate()
+            logger.info("Close profile=%s: its process pid=%s ended (no window known)", profile_id, process.pid)
+            closed = 1
+        else:
+            # Its window got WM_CLOSE: mpv ends by itself; a browser may stay
+            # in the background. Whatever still runs shortly after ends.
+            threading.Thread(target=_end_after_close, args=(profile_id, process), daemon=True).start()
     return closed
+
+
+CLOSE_GRACE_SECONDS = 3.0
+
+
+def _end_after_close(profile_id: str, process, grace: float = CLOSE_GRACE_SECONDS) -> bool:
+    """The agent's own player / browser still running after its window was
+    closed: ended. True when it had to be."""
+    try:
+        process.wait(grace)
+        return False
+    except subprocess.TimeoutExpired:
+        pass
+    process.terminate()
+    logger.info("Close profile=%s: pid=%s still ran after its window closed; ended", profile_id, process.pid)
+    return True
 
 
 def _close_if_cancelled(profile_id: str, window_pid=None, post_close=None) -> bool:
@@ -2651,6 +2852,7 @@ def _hide_all(root: tk.Tk) -> None:
     """Escape or the window's close button: hide, never end the agent."""
     global _shown_image
     _shown_image = None
+    _stop_clock(root)
     _close_mirrors()
     root.withdraw()
 
@@ -2880,7 +3082,7 @@ def _valid_layout(layout) -> bool:
     )
 
 
-SONG_KEYS = {"action", "monitor", "fullscreen", "style", "text", "title", "copyright", "next", "layout"}
+SONG_KEYS = {"action", "monitor", "fullscreen", "style", "text", "title", "copyright", "next", "layout", "subtitle"}
 SONG_STYLE_KEYS = {"font", "font_size", "text_color", "background_color", "align"}
 
 
@@ -2901,10 +3103,12 @@ def _valid_song_request(body) -> bool:
     base = {"action", "monitor", "fullscreen", "style", "text", "title", "copyright"}
     style_base = {"font", "font_size", "text_color", "background_color"}
     # "next" (preview of the next slide), "layout" (lines and size laid out
-    # by the service) and style "align" are newer and optional, so an older
-    # service still works with this agent.
+    # by the service), "subtitle" (the song's number under the title) and
+    # style "align" are newer and optional, so an older service still works
+    # with this agent.
     return (
-        base <= set(body) <= base | {"next", "layout"}
+        base <= set(body) <= base | {"next", "layout", "subtitle"}
+        and (isinstance(body.get("subtitle", ""), str) and len(body.get("subtitle", "")) <= 200)
         and ("layout" not in body or _valid_layout(body["layout"]))
         and isinstance(body["monitor"], int) and not isinstance(body["monitor"], bool) and body["monitor"] >= 1
         and isinstance(body["fullscreen"], bool)
@@ -2932,6 +3136,15 @@ SLIDE_MIN_PX = 40
 # at most half the slide's text size and never below 20 px on 1080 lines; only
 # in the room left under the centred text, which never moves for it.
 PREVIEW_SCALE, PREVIEW_MIN, PREVIEW_GAP, PREVIEW_MIX = 0.5, 20, 0.5, 0.45
+# The song's number under the title on the title slide ("subtitle", e.g.
+# "GHS 440"): half the title's size, the text colour a little toward the
+# background, SUBTITLE_GAP of the title's size below it; centred together
+# with the title (app/slide_layout.py counts its height).
+SUBTITLE_SCALE, SUBTITLE_GAP, SUBTITLE_MIX = 0.5, 0.4, 0.7
+
+
+def _subtitle_height(px: float, subtitle: bool) -> float:
+    return (SUBTITLE_GAP + SUBTITLE_SCALE * SLIDE_LINE) * px if subtitle else 0.0
 
 
 # The file's own lines are kept only if that costs at most 15 % of the size
@@ -3070,8 +3283,10 @@ def _slide_layout(measure, body: dict, width: int, height: int, box_w: float, bo
         _LAYOUT_MISMATCH_LOGGED.add((tuple(layout["screen"]), width, height))
         logger.warning("Song layout made for %s, window is %sx%s: fitting the slide here",
                        layout["screen"], width, height)
-    px, lines = _fit_text(measure, body["text"], body["style"]["font_size"] * height / 1080,
-                          SLIDE_MIN_PX * height / 1080, box_w, box_h)
+    max_px = body["style"]["font_size"] * height / 1080
+    # Room for the song's number under the title (as for the largest size).
+    px, lines = _fit_text(measure, body["text"], max_px, SLIDE_MIN_PX * height / 1080, box_w,
+                          box_h - _subtitle_height(max_px, bool(body.get("subtitle"))))
     next_text = body.get("next", "")
     preview = _preview_layout(measure, lines, next_text.split("\n") if next_text else [], px, box_w, box_h, height)
     return px, lines, preview
@@ -3084,9 +3299,11 @@ def _visible_lines(count: int, top: float, px: float, bottom: float) -> int:
 
 
 def _mix_color(fg: str, bg: str, amount: float) -> str:
-    """fg mixed into bg: amount 0 = bg, 1 = fg (both #rrggbb)."""
+    """fg mixed into bg: amount 0 = bg, 1 = fg (both #rrggbb). Halves round
+    up, as Math.round() in the page's mixColor() (Python's round() would
+    round them to even: another grey)."""
     a, b = int(fg[1:], 16), int(bg[1:], 16)
-    parts = [round(((b >> s) & 255) + (((a >> s) & 255) - ((b >> s) & 255)) * amount) for s in (16, 8, 0)]
+    parts = [int(((b >> s) & 255) + (((a >> s) & 255) - ((b >> s) & 255)) * amount + 0.5) for s in (16, 8, 0)]
     return "#" + "".join(f"{p:02x}" for p in parts)
 
 
@@ -3142,10 +3359,17 @@ def _draw_slide_items(canvas: tk.Canvas, width: int, height: int, body: dict) ->
 
     px, lines, preview = _slide_layout(measure, body, width, height, box_w, box_h)
     font = tkfont.Font(family=style["font"], size=-max(1, round(px)))
-    # Centred in the box; text taller than the box starts at its top.
-    top = pad_y + title_h + max(0.0, (box_h - len(lines) * px * SLIDE_LINE) / 2)
-    # Text taller than its box is cut at the box's bottom edge.
-    shown = _visible_lines(len(lines), top, px, pad_y + title_h + box_h)
+    subtitle = body.get("subtitle", "")
+    under = _subtitle_height(px, bool(subtitle))
+    # Centred in the box (with the number under the title); text taller than the box starts at its top.
+    top = pad_y + title_h + max(0.0, (box_h - len(lines) * px * SLIDE_LINE - under) / 2)
+    # Text taller than its box is cut at the box's bottom edge (above the number).
+    shown = _visible_lines(len(lines), top, px, pad_y + title_h + box_h - under)
+    if subtitle:
+        sp = SUBTITLE_SCALE * px
+        canvas.create_text(x, top + shown * px * SLIDE_LINE + SUBTITLE_GAP * px, text=subtitle, anchor=top_anchor,
+                           fill=_mix_color(style["text_color"], style["background_color"], SUBTITLE_MIX),
+                           font=tkfont.Font(family=style["font"], size=-max(1, round(sp))), justify=align)
     for i, line in enumerate(lines[:shown]):
         canvas.create_text(x, top + i * px * SLIDE_LINE, text=line, anchor=top_anchor,
                            fill=style["text_color"], font=font, justify=align)
@@ -3185,7 +3409,9 @@ def _valid_monitors(body: dict) -> bool:
 
 
 def _show_widget(root: tk.Tk, widget: tk.Widget) -> None:
-    """The window shows either the image label or the song canvas."""
+    """The window shows the image label, the song canvas or the clock."""
+    if widget is not _clock["canvas"]:
+        _stop_clock(root)
     for child in root.pack_slaves():
         if child is not widget:
             child.pack_forget()
@@ -3266,6 +3492,157 @@ def _show_song(root: tk.Tk, canvas: tk.Canvas, body: dict) -> None:
     _song_place = place
     logger.info("Song %s monitor=%s fullscreen=%s size=%sx%s", body["action"], body["monitor"],
                 body["fullscreen"], width, height)
+
+
+# -- the agent's own clock ------------------------------------------------------
+# An image profile with the path "clock:" (webpage.CLOCK_PATH), or a .url to
+# the clock page, shows a clock in the agent's own window instead of a web
+# page: black, a big white HH:MM:SS in the middle (fixed-width digits, so
+# nothing moves), nothing else. Placed like the song window (full screen on
+# its monitor and topmost, or a 1280 x 720 window in its middle) and closed
+# like an image (POST /close, Escape). Each second's text is drawn right
+# after the second begins (the next tick is timed to it, so it never drifts);
+# a full-screen clock is checked against its place every few seconds and
+# made topmost again, like a song. It fades in over a third of a second.
+
+CLOCK_SAMPLE = "88:88:88"
+CLOCK_WIDTH_SHARE = 0.86   # of the window's width the text may take
+CLOCK_HEIGHT_SHARE = 0.42  # of its height
+CLOCK_FONTS = ("Consolas", "Lucida Console", "Courier New", "Courier")
+CLOCK_FADE_STEPS = 8
+CLOCK_FADE_MS = 40
+CLOCK_CHECK_TICKS = 5      # seconds between the checks of a full-screen clock's place
+_clock: dict = {"canvas": None, "item": None, "job": None, "fade": None, "place": None, "ticks": 0, "family": None}
+
+
+def clock_text(now: float) -> str:
+    return time.strftime("%H:%M:%S", time.localtime(now))
+
+
+def clock_delay_ms(now: float) -> int:
+    """Milliseconds until just after the next full second."""
+    return int((1.0 - (now % 1.0)) * 1000) + 15
+
+
+def clock_font_px(sample_width_at_ref: int, ref_px: int, width: int, height: int) -> int:
+    """The text size (px) that fills the window as far as the shares allow."""
+    by_width = width * CLOCK_WIDTH_SHARE * ref_px / max(1, sample_width_at_ref)
+    return max(10, int(min(by_width, height * CLOCK_HEIGHT_SHARE)))
+
+
+def clock_fade_color(step: int, steps: int = CLOCK_FADE_STEPS) -> str:
+    level = round(255 * min(1.0, max(0.0, step / steps)))
+    return f"#{level:02x}{level:02x}{level:02x}"
+
+
+def _clock_family(families) -> str:
+    known = {name.lower(): name for name in families}
+    return next((known[name.lower()] for name in CLOCK_FONTS if name.lower() in known), "TkFixedFont")
+
+
+def _clock_canvas(root) -> tk.Canvas:
+    if _clock["canvas"] is None:
+        canvas = tk.Canvas(root, background="black", highlightthickness=0, borderwidth=0)
+        _clock["canvas"] = canvas
+        _clock["item"] = canvas.create_text(0, 0, text="", fill="#000000", anchor="center")
+        # A framed clock maximised, restored or resized: centred and sized again.
+        canvas.bind("<Configure>", lambda event: _clock_layout(root, event.width, event.height))
+    return _clock["canvas"]
+
+
+def _clock_layout(root, width: int, height: int) -> tuple:
+    """Centre the text in the window and size it to fill it; the font."""
+    if width < 2 or height < 2:
+        return ()
+    ref = 100
+    if _clock.get("family") is None:
+        _clock["family"] = _clock_family(tkfont.families(root))
+    family = _clock["family"]
+    measured = tkfont.Font(root=root, family=family, size=-ref).measure(CLOCK_SAMPLE)
+    font = (family, -clock_font_px(measured, ref, width, height))
+    _clock["canvas"].coords(_clock["item"], width / 2, height / 2)
+    _clock["canvas"].itemconfigure(_clock["item"], font=font)
+    return font
+
+
+def _stop_clock(root) -> None:
+    for key in ("job", "fade"):
+        if _clock[key] is not None:
+            try:
+                root.after_cancel(_clock[key])
+            except (tk.TclError, ValueError):
+                pass
+            _clock[key] = None
+    _clock["place"] = None
+
+
+def _show_clock(root, profile: dict) -> None:
+    """The clock on the profile's monitor (tk thread). Shown again in the
+    same place it just runs on (no flicker)."""
+    global _song_place
+    _close_mirrors()
+    monitor, fullscreen = profile["monitor"], profile["fullscreen"]
+    width, height, x, y = _song_window(monitor, fullscreen)
+    canvas = _clock_canvas(root)
+    place = (monitor, fullscreen, width, height, x, y)
+    if (_clock["place"] == place and _clock["job"] is not None and root.pack_slaves() == [canvas]
+            and root.state() == "normal" and _keeps_style(root, fullscreen)):
+        logger.info("Clock profile=%s already shown on monitor %s", profile["id"], monitor)
+        return
+    _show_widget(root, canvas)
+    _stop_clock(root)
+    root.configure(background="black")
+    restyled = _set_style(root, fullscreen)
+    root.geometry(f"{width}x{height}+{x}+{y}")
+    font = _clock_layout(root, width, height)
+    canvas.itemconfigure(_clock["item"], text=clock_text(time.time()), fill=clock_fade_color(0))
+    root.deiconify()
+    root.state("normal")
+    root.update_idletasks()
+    root.geometry(f"{width}x{height}+{x}+{y}")
+    root.lift()
+    if fullscreen and os.name == "nt":
+        _place_song_window(root, x, y, width, height, restyled)
+    _song_place = None  # the next song places its window again
+    _clock["place"], _clock["ticks"] = place, 0
+    _clock["fade"] = root.after(CLOCK_FADE_MS, _clock_fade, root, 1)
+    _clock["job"] = root.after(clock_delay_ms(time.time()), _clock_tick, root)
+    logger.info("Clock shown profile=%s monitor=%s fullscreen=%s size=%sx%s font=%s", profile["id"], monitor,
+                fullscreen, width, height, font)
+
+
+def _clock_fade(root, step: int) -> None:
+    _clock["fade"] = None
+    if _clock["place"] is None:
+        return
+    _clock["canvas"].itemconfigure(_clock["item"], fill=clock_fade_color(step))
+    if step < CLOCK_FADE_STEPS:
+        _clock["fade"] = root.after(CLOCK_FADE_MS, _clock_fade, root, step + 1)
+
+
+def _clock_tick(root) -> None:
+    """The second that just began; the next tick right after the next one."""
+    _clock["job"] = None
+    canvas, place = _clock["canvas"], _clock["place"]
+    try:
+        # Hidden (withdrawn) or replaced: stop. A framed clock maximised
+        # ("zoomed") or minimised ("iconic") keeps running.
+        showing = place is not None and root.pack_slaves() == [canvas] and root.state() != "withdrawn"
+    except tk.TclError:
+        showing = False
+    if not showing:
+        _clock["place"] = None
+        return
+    canvas.itemconfigure(_clock["item"], text=clock_text(time.time()))
+    _clock["ticks"] += 1
+    _monitor, fullscreen, width, height, x, y = place
+    if fullscreen and os.name == "nt" and _clock["ticks"] % CLOCK_CHECK_TICKS == 0:
+        try:
+            if not _song_window_kept(root, x, y, width, height):
+                _place_song_window(root, x, y, width, height, False)
+        except Exception:  # noqa: BLE001 - the clock keeps running where it is
+            logger.exception("Clock window could not be checked")
+    _clock["job"] = root.after(clock_delay_ms(time.time()), _clock_tick, root)
 
 
 def _song_window_kept(root, x: int, y: int, width: int, height: int) -> bool:
@@ -3349,7 +3726,7 @@ class DisplayHandler(BaseHTTPRequestHandler):
             info = {"ok": True, "version": agent_version(),
                     # POST /restart is there (the Update key restarts current
                     # agents); this process's start time shows a restart happened.
-                    "restart": True, "started_at": STARTED_AT}
+                    "restart": True, "started_at": STARTED_AT, "features": FEATURES}
             try:
                 # Remote diagnosis: which players this agent finds (None: not
                 # found), and what of the user's environment it filled in at start.
@@ -3429,7 +3806,7 @@ class DisplayHandler(BaseHTTPRequestHandler):
             or not isinstance(body["id"], str)
             or not body["id"].replace("-", "").replace("_", "").isalnum()
             or not isinstance(body["path"], str)
-            or not Path(body["path"]).is_absolute()
+            or not (Path(body["path"]).is_absolute() or _special_path(body))
             or not isinstance(body["args"], list)
             or not all(isinstance(arg, str) and "\0" not in arg for arg in body["args"])
             or not isinstance(body["fullscreen"], bool)
@@ -3449,6 +3826,11 @@ class DisplayHandler(BaseHTTPRequestHandler):
                 answer["shown"] = True  # still on screen
             self._send_json(202, answer)
             return
+        special = _special_path(body)
+        if special:
+            # The clock, or a link (no file to look for): shown as they are.
+            self._start_display(body, None, clock=special == "clock")
+            return
         program = body["kind"] == "program"
         try:
             target = resolve_path(body["path"], suffixes=(".exe",) if program else ())
@@ -3461,19 +3843,45 @@ class DisplayHandler(BaseHTTPRequestHandler):
             logger.warning("Refused to start %s: runnable file on a network share", target)
             self.send_error(403, "Programs on a network share are not started")
             return
+        # A shortcut to the clock page: the agent's own clock instead (and
+        # the service is told, so it can switch the profile to "clock:").
+        shortcut = body["kind"] == "file" and webpage is not None and webpage.is_url_file(target)
+        link = webpage.read_url_file(target) if shortcut else None
+        if shortcut and link is None:
+            # Windows would open it with whatever its scheme starts (file:, a
+            # program): never. Only http(s) links open, in the agent's browser window.
+            logger.warning("Refused %s: the shortcut holds no http(s) link", target)
+            self._send_json(422, {"ok": False, "reason": "the shortcut holds no http(s) link"})
+            return
+        clock = shortcut and webpage.is_clock_url(link)
+        if clock:
+            logger.info("Profile %s: %s points to the clock page; the agent's own clock is shown", body["id"],
+                        target)
+        self._start_display(body, target, clock=clock)
 
+    def _start_display(self, body: dict, target: Path | None, clock: bool = False) -> None:
+        """Queue an accepted /display start and answer it (a document once
+        its first page is on screen). target: the file the path resolved
+        to; None for the clock and for links."""
+        launch_token = None
         if body["kind"] == "file":
             with _opened_lock:
                 if "stamp" in body:
                     _opened_stamps[body["id"]] = body["stamp"]
                 else:
                     _opened_stamps.pop(body["id"], None)
-                launch_token = uuid.uuid4().hex
-                _launching[body["id"]] = (time.monotonic() + LAUNCH_PENDING_SECONDS, launch_token)
                 _cancelled.discard(body["id"])
-        # Profiles open the file the path resolved to ("*" filled in).
-        reply = _document_reply(body, target)
-        requests.put({**body, "path": str(target), "requested": body["path"],
+                if not clock:  # the clock opens nothing that is still being started
+                    launch_token = uuid.uuid4().hex
+                    _launching[body["id"]] = (time.monotonic() + LAUNCH_PENDING_SECONDS, launch_token)
+        if clock:
+            # On the tk thread like an image (closed with it, by profile and stamp).
+            requests.put({**body, "kind": "clock", "path": webpage.CLOCK_PATH, "requested": body["path"]})
+            self._send_json(202, {"ok": True, "profile": body["id"], "display": body["monitor"], "clock": True})
+            return
+        # Profiles open the file the path resolved to ("*" filled in); a link as it is.
+        reply = _document_reply(body, target) if target is not None else None
+        requests.put({**body, "path": str(target) if target is not None else body["path"], "requested": body["path"],
                       **({"launch_token": launch_token} if body["kind"] == "file" else {}),
                       **({"reply": reply} if reply else {})})
         answer = {"ok": True, "profile": body["id"], "display": body["monitor"]}
@@ -3825,8 +4233,12 @@ def handle_request(root, image_label, canvas, profile: dict) -> None:
         except Exception:  # noqa: BLE001 - the request gets its 503
             profile["reply"].put_nowait(None)
             raise
-    elif profile["kind"] == "image":
-        _show_image(root, image_label, profile)
+    elif profile["kind"] == "image" or profile["kind"] == "clock":
+        # "clock": a .url to the clock page (do_POST); an image profile "clock:".
+        if profile["kind"] == "clock" or (webpage is not None and profile["path"] == webpage.CLOCK_PATH):
+            _show_clock(root, profile)
+        else:
+            _show_image(root, image_label, profile)
         _shown_image, _shown_image_stamp = profile["id"], profile.get("stamp")
     elif profile["kind"] == "close":
         # Only the image of that profile, and only the start the close names:
