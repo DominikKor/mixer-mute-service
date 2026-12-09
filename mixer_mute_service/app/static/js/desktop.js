@@ -22,7 +22,7 @@ const PROFILE_TYPES = ["path", "spotlight", "clock", "bible"];
 const PROFILE_TYPE_INFO = {
   path: { title: "", hint: "Eine Datei auf dem Ziel-PC oder ein Link (Webseite, YouTube-Ton); die Art ergibt sich aus dem Pfad." },
   spotlight: { title: "Mission Spotlight", hint: "Zeigt das Video der aktuellen Woche aus dem Mission-Spotlight-Ordner (für alle Spotlight-Tasten gleich)." },
-  clock: { title: "Uhrzeit", hint: "Die eigene Uhr des Display-Agenten: schwarzer Hintergrund, große weiße Uhrzeit mit Sekunden, ohne Bedienelemente. Schließt wie ein Bild." },
+  clock: { title: "Uhrzeit", hint: null },   // CLOCK_HINT
   bible: { title: "Bibeltext", hint: "Zeigt die Bibelstelle, die gerade live ist (Bibel oder Programmzeile), im Liedfenster und im Aussehen der Liedanzeige. Blättern und Leeren folgen; Stop blendet sie aus." },
 };
 const MAX_MONITORS = 5;
@@ -57,7 +57,7 @@ const YOUTUBE_HINT = "YouTube-Link erkannt: der Ziel-PC spielt den Ton ohne Fens
 const PROFILE_CLOCK_PATH = "clock:";
 const PROFILE_BIBLE_PATH = "bible:";
 const WEB_URL_RE = /^https?:\/\/[^\s"<>]+$/i;
-const CLOCK_HINT = "Die eigene Uhr des Display-Agenten: schwarzer Hintergrund, große weiße Uhrzeit mit Sekunden, ohne Bedienelemente. Schließt wie ein Bild.";
+const CLOCK_HINT = "Die eigene Uhr des Display-Agenten, wie lifeofriley.de (Darstellung „Dunkel“): dunkler Hintergrund, helle Uhrzeit mit Sekunden, ohne Bedienelemente. Schließt wie ein Bild.";
 const WEB_HINT = "Webseite: der Ziel-PC öffnet sie in einem eigenen Edge- oder Chrome-Fenster auf dem gewählten Monitor (Vollbild als Kiosk), nie als Tab im Browser des Benutzers. Eine .url-Verknüpfung wird genauso geöffnet.";
 
 function isClockPath(value) {
@@ -230,7 +230,7 @@ function profileTypeKind(type, stored) {
 function syncProfileType() {
   const type = PROFILE_FORM.type;
   setRadio($("pf-type"), "data-type", type);
-  $("pf-type-hint").textContent = PROFILE_TYPE_INFO[type].hint;
+  $("pf-type-hint").textContent = type === "clock" ? CLOCK_HINT : PROFILE_TYPE_INFO[type].hint;
   $("pf-path-block").hidden = type !== "path";
   $("pf-spotlight-row").hidden = type !== "spotlight";
   const folder = $("pf-spotlight-folder");
