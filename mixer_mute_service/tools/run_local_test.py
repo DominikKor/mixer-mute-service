@@ -104,6 +104,8 @@ class FakeDevices:
         self.added = {}
         self.agent_started = {}  # "ip:port" of a fake display agent -> its start time
         self.dead_agents = set()  # IPs whose display agent never answers
+        self.old_agents = set()   # IPs whose display agent is from before POST /media
+        self.media = {}           # host -> {id: what its fake agent plays or shows (POST /media)}
         self.artnet_frames = 0
         self.artnet_last = [0] * 16
         self.scenes = ["Willkommen (neu)", "Cam 1", "Cam 2", "PC2", "BeamerVonVorne", "Ende (neu)", "Preview Scene"]
@@ -227,6 +229,91 @@ class FakeDevices:
         log.info("FAKE Bibel-API %s", reference)
         return {"reference": reference, "text": f"Testvers für {reference}: Am Anfang war das Wort."}
 
+    # -- the media dock (desktop_agent POST /media): made-up players ----------
+    VIDEO_SECONDS = 95.0
+    AUDIO_SECONDS = 214.0
+
+    def _track_media(self, host, path, payload):
+        media = self.media.setdefault(host, {})
+        name = str(payload.get("path") or "").replace("/", "\\").rsplit("\\", 1)[-1]
+        if path == "/audio" and payload.get("action") == "play":
+            for other in [key for key, entry in media.items() if entry["kind"] == "audio"]:
+                if not (payload.get("keep_if_playing") and other == payload["id"]):
+                    del media[other]
+            if payload["id"] not in media:
+                media[payload["id"]] = {"kind": "audio", "title": None, "media_title": name, "start": time.monotonic(),
+                                        "duration": self.AUDIO_SECONDS, "paused": None}
+        elif path == "/audio" and payload.get("action") == "stop":
+            for key in [key for key, entry in media.items() if entry["kind"] == "audio"
+                        and (not payload.get("only_if") or key == payload["id"])]:
+                del media[key]
+        elif path == "/display" and payload.get("kind") in ("file", "image"):
+            from app.documents import is_document
+            if is_document(payload.get("path", "")):
+                return
+            video = payload["kind"] == "file" and name.lower().endswith((".mp4", ".mov", ".mkv", ".m4v", ".webm"))
+            if payload["kind"] == "image":
+                for key in [key for key, entry in media.items() if entry["kind"] == "image"]:
+                    del media[key]
+            if payload.get("keep_if_open") and payload["id"] in media:
+                return
+            media[payload["id"]] = {"kind": "video" if video else ("image" if payload["kind"] == "image" else "window"),
+                                    "title": payload.get("title"), "media_title": name, "start": time.monotonic(),
+                                    "duration": self.VIDEO_SECONDS if video else None, "paused": None}
+        elif path == "/close":
+            media.pop(payload.get("id"), None)
+
+    def _media_entry(self, media_id, entry):
+        out = {"id": media_id, "kind": entry["kind"], "title": entry["title"], "media_title": entry["media_title"]}
+        if entry["kind"] not in ("audio", "video"):
+            return {**out, "state": "shown" if entry["kind"] == "image" else "unknown", "controls": False}
+        now = entry["paused"] if entry["paused"] is not None else time.monotonic()
+        position = min(now - entry["start"], entry["duration"])
+        state = "ended" if position >= entry["duration"] else ("paused" if entry["paused"] is not None else "playing")
+        return {**out, "state": state, "controls": True, "position": round(position, 3),
+                "duration": entry["duration"], "remaining": round(entry["duration"] - position, 3)}
+
+    def _media(self, url, host, payload, document):
+        import urllib.error
+        media = self.media.setdefault(host, {})
+        for key in [key for key, entry in media.items()
+                    if entry["kind"] == "audio" and time.monotonic() - entry["start"] > entry["duration"]
+                    and entry["paused"] is None]:
+            del media[key]  # music ends by itself (no keep-open)
+        entries = {key: self._media_entry(key, entry) for key, entry in media.items()}
+        if document:
+            entries[document["id"]] = {"id": document["id"], "kind": "document", "title": document["title"],
+                                       "state": "shown", "controls": False, "page": document["page"],
+                                       "pages": document["pages"]}
+        if payload["action"] == "list":
+            return {"ok": True, "media": list(entries.values())}
+        media_id, action = payload["id"], payload["action"]
+        if media_id not in entries:
+            raise urllib.error.HTTPError(url, 409, "nothing of it here", {}, None)
+        entry = media.get(media_id)
+        if action == "stop":
+            media.pop(media_id, None)
+            return {"ok": True, "id": media_id, "stopped": True}
+        if entry is None or entry["kind"] not in ("audio", "video"):
+            raise urllib.error.HTTPError(url, 422, "not for this kind", {}, None)
+        now = time.monotonic()
+        position = (entry["paused"] if entry["paused"] is not None else now) - entry["start"]
+        paused = entry["paused"] is not None or position >= entry["duration"]
+        if action in ("pause", "resume", "toggle"):
+            pause = action == "pause" or (action == "toggle" and not paused)
+            position = min(position, entry["duration"])
+            entry["start"] = now - position
+            entry["paused"] = now if pause else None
+        elif action == "restart":
+            entry["start"], entry["paused"] = now, None
+        elif action == "seek":
+            position = max(0.0, min(entry["duration"], min(position, entry["duration"]) + payload["seconds"]))
+            entry["start"] = now - position
+            if entry["paused"] is not None:
+                entry["paused"] = now
+        log.info("FAKE display agent %s media %s %s", host, action, media_id)
+        return {"ok": True, "media": self._media_entry(media_id, entry)}
+
     def agent(self, url, token, payload, timeout):
         path = "/" + url.split("/", 3)[3]
         if url.split("/")[2].split(":")[0] in self.dead_agents:
@@ -264,6 +351,12 @@ class FakeDevices:
                 return {"ok": True, "profile": payload["id"], "shown": True}
         if path == "/close" and documents.get(host, {}).get("id") == payload.get("id"):
             documents.pop(host)
+        if path == "/media" and url.split("/")[2].split(":")[0] in self.old_agents:
+            import urllib.error
+            raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
+        self._track_media(host, path, payload)
+        if path == "/media":
+            return self._media(url, host, payload, documents.get(host))
         if path == "/document":
             shown = documents.get(host)
             if not shown:
@@ -337,6 +430,8 @@ def main() -> None:
                         help="room light circuit that never answers, e.g. light-front (repeatable)")
     parser.add_argument("--dead-agent", action="append", default=[], metavar="IP",
                         help="PC whose display agent never answers, e.g. 192.168.188.20 (repeatable)")
+    parser.add_argument("--old-agent", action="append", default=[], metavar="IP",
+                        help="PC whose display agent is from before the media dock (POST /media: 404)")
     parser.add_argument("--flaky-shelly", action="append", default=[], metavar="CIRCUIT",
                         help="room light circuit that misses a share of the calls (repeatable)")
     parser.add_argument("--flaky-rate", type=float, default=0.3, metavar="SHARE",
@@ -373,6 +468,7 @@ def main() -> None:
     fakes.flaky_hosts = {native.SHELLY_HOSTS[c] for c in args.flaky_shelly}
     fakes.flaky_rate = min(1.0, max(0.0, args.flaky_rate))
     fakes.dead_agents = set(args.dead_agent)
+    fakes.old_agents = set(args.old_agent)
     start_fake_mixer(args.mixer_port)
 
     import uvicorn

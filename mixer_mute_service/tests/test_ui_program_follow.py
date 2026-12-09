@@ -249,7 +249,7 @@ class ProgramListLayoutTest(unittest.TestCase):
 
     def test_script_is_loaded_and_hooked(self):
         order = [src.split("?")[0] for src in re.findall(r'<script\s+src="([^"]+)"', self.html)]
-        self.assertLess(order.index("js/doc-dock.js"), order.index("js/program-follow.js"))
+        self.assertLess(order.index("js/media-dock.js"), order.index("js/program-follow.js"))
         self.assertLess(order.index("js/program-follow.js"), order.index("js/main.js"))
         program = (JS / "program.js").read_text(encoding="utf-8")
         render = re.search(r"function renderProgramItems\(\) \{(.*?)\n\}", program, re.S).group(1)

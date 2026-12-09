@@ -684,10 +684,11 @@ def _video_player(profile: dict, path: Path) -> str | None:
     return None
 
 
-def _video_command(mpv: str, path: Path, profile: dict, screen: int | None = None) -> list:
+def _video_command(mpv: str, path: Path, profile: dict, screen: int | None = None, ipc: str | None = None) -> list:
     """mpv for a video on the profile's monitor (screen: mpv's number of it,
     mpv_screen()); it holds the last frame at the end (keep-open) until
-    POST /close or the next start ends it."""
+    POST /close or the next start ends it. ipc: its control channel for the
+    media dock (POST /media)."""
     command = [
         mpv, "--no-config", "--force-window=yes", "--keep-open=yes", "--no-terminal", "--hwdec=auto-safe",
         # Above everything while it plays, never behind other windows (mpv
@@ -706,6 +707,8 @@ def _video_command(mpv: str, path: Path, profile: dict, screen: int | None = Non
         # The monitor is not there: mpv's window starts where it likes.
         if profile["fullscreen"]:
             command += ["--fs"]
+    if ipc:
+        command += [f"--input-ipc-server={ipc}"]
     return command + ["--", str(path)]
 
 
@@ -725,7 +728,8 @@ def _launch_video(mpv: str, path: Path, profile: dict, before: set) -> None:
     except Exception:  # noqa: BLE001 - mpv picks a screen then
         logger.exception("Monitor %s for the video not found", profile["monitor"])
         screen, device = None, None
-    command = _video_command(mpv, path, profile, screen)
+    address = _ipc_address()
+    command = _video_command(mpv, path, profile, screen, address)
     logger.info("Video %s in mpv on monitor %s (mpv screen %s, %s): %s", path, profile["monitor"], screen,
                 device or "no device name", subprocess.list2cmdline(command))
     _allow_foreground()
@@ -735,6 +739,7 @@ def _launch_video(mpv: str, path: Path, profile: dict, before: set) -> None:
     )
     with _opened_lock:
         _video_processes[profile_id] = process
+        _video_ipc[profile_id] = (process, address, profile["title"])
     _remember_video_window(profile_id, process.pid, before)
 
 
@@ -1294,6 +1299,7 @@ _unknown_windows: set[str] = set()
 _opened_lock = threading.Lock()
 _shown_image: str | None = None  # the profile whose image the window shows (tk thread only)
 _shown_image_stamp: str | None = None
+_shown_image_title: str | None = None
 # Start stamps: the service names each start of a profile (a random id); a
 # stop or close names the start it means and is ignored once a newer start
 # (or a kept one) of that profile came in since.
@@ -1305,6 +1311,9 @@ _opened_stamps: dict[str, str] = {}  # profile id -> stamp of its latest open (f
 _launching: dict[str, tuple[float, str]] = {}
 # The mpv each video profile runs in (a new start ends the earlier one).
 _video_processes: dict[str, subprocess.Popen] = {}
+# profile id -> (its mpv, the IPC address, the profile's title): the media
+# dock's control channel (POST /media); only while it is the profile's mpv.
+_video_ipc: dict[str, tuple[subprocess.Popen, str, str]] = {}
 # Closed (POST /close) while still being opened: its window is closed as
 # soon as it appears.
 _cancelled: set[str] = set()
@@ -2116,8 +2125,9 @@ def _ipc_address() -> str:
 
 class _Playback:
     def __init__(self, profile_id: str, process: subprocess.Popen, ipc: MpvIpc | None, fade: dict | None,
-                 stream: bool = False):
+                 stream: bool = False, address: str | None = None):
         self.profile_id = profile_id
+        self.address = address  # mpv's IPC server (the media dock connects on its own)
         self.stream = stream  # a YouTube link: sound only after loading
         self.process = process
         self.ipc = ipc
@@ -2602,13 +2612,18 @@ def _play_audio(profile_id: str, path: str, fade: dict | None = None, stamp: str
         # Sound only, one video (no playlist), fetched by the yt-dlp found here.
         command += ["--ytdl=yes", "--ytdl-format=bestaudio/best", "--ytdl-raw-options=no-playlist=",
                     f"--script-opts=ytdl_hook-ytdl_path={ytdlp}"]
-    address = _ipc_address() if fade else None
+    # The control channel: the fade-out on stop, and the media dock (POST
+    # /media) -- the dock only with a real mpv.exe: MPV.NET's channel does not
+    # answer (its line shows "unknown" with the stop only).
+    real_mpv = _real_mpv(mpv)
+    address = _ipc_address() if real_mpv or fade else None
+    if address:
+        command += [f"--input-ipc-server={address}"]
     if fade:
         command += [
             f"--volume={db_to_mpv_volume(fade['db']):.3f}",
             # Fade-in by mpv itself, from the first sound on (see above).
             f"--af=lavfi=[afade=t=in:d={fade['seconds']:g}]",
-            f"--input-ipc-server={address}",
         ]
     with _audio_lock:
         _stop_audio_locked()
@@ -2620,7 +2635,7 @@ def _play_audio(profile_id: str, path: str, fade: dict | None = None, stamp: str
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             startupinfo=startup_info,
         )
-        playback = _Playback(profile_id, process, None, fade, stream)
+        playback = _Playback(profile_id, process, None, fade, stream, address if real_mpv else None)
         # Nothing waits for mpv: catch a player that ends straight away (no
         # audio device, unreadable file) here.
         time.sleep(START_CHECK_SECONDS)
@@ -2658,6 +2673,266 @@ def _stop_audio(fade: dict | None = None, only_profile: str | None = None, stamp
         stopped = _stop_audio_locked()
     logger.info("Audio stopped active=%s", stopped)
     return stopped
+
+
+# -- media control (POST /media) ---------------------------------------------------
+# The service's media dock (app/media.py) shows what plays or is shown here
+# (remaining time, page) and controls it:
+#   {"action": "list"}                    -> {"ok", "media": [entry, ...]}
+#   {"id", "action": "status" | "pause" | "resume" | "toggle" | "restart"
+#          | "seek" (+ "seconds": -3600..3600) | "stop"} -> {"ok", "media": entry}
+# entry: {"id", "kind": audio | video | image | document | window, "title",
+# "state": playing | paused | ended | shown | unknown, "controls": whether
+# pause and seeking work, and for mpv "position", "duration", "remaining",
+# "media_title"; for documents "page", "pages"}. "window": a file the agent
+# opened in another app (e.g. a video in MPV.NET): only its stop works.
+# Nothing of that id here: 409. mpv answers over a connection of its own
+# (mpv takes several clients; the fade keeps its own), in a thread of its
+# own and within MEDIA_IPC_SECONDS: an mpv that does not answer gives
+# "unknown" and never holds up the HTTP or the tk thread.
+
+MEDIA_IPC_SECONDS = 0.8
+MEDIA_ACTIONS = ("list", "status", "pause", "resume", "toggle", "restart", "seek", "stop")
+MEDIA_SEEK_LIMIT = 3600.0
+_MPV_PROPERTIES = ("time-pos", "duration", "pause", "eof-reached", "media-title")
+_MPV_COMMANDS = {
+    "status": [],
+    "pause": [("set_property", "pause", True)],
+    "resume": [("set_property", "pause", False)],
+    "toggle": [("cycle", "pause")],
+    # From the start and playing (also after the end: keep-open holds the last frame).
+    "restart": [("seek", 0, "absolute"), ("set_property", "pause", False)],
+}
+_media_lock = threading.Lock()
+_media_busy: set[str] = set()  # IPC addresses with a query still waiting for its mpv
+_media_silent: set[str] = set()  # IPC addresses whose mpv did not answer (logged once)
+
+
+def _valid_media_request(body) -> bool:
+    if not isinstance(body, dict) or body.get("action") not in MEDIA_ACTIONS:
+        return False
+    if body["action"] == "list":
+        return set(body) == {"action"}
+    allowed = {"action", "id", "seconds"} if body["action"] == "seek" else {"action", "id"}
+    if set(body) != allowed:
+        return False
+    media_id = body["id"]
+    if not (isinstance(media_id, str) and 0 < len(media_id) <= 120
+            and media_id.replace("-", "").replace("_", "").isalnum()):
+        return False
+    if body["action"] == "seek":
+        seconds = body["seconds"]
+        return type(seconds) in (int, float) and seconds == seconds and 0 < abs(seconds) <= MEDIA_SEEK_LIMIT
+    return True
+
+
+def _mpv_queries(jobs: list, timeout: float = MEDIA_IPC_SECONDS, ipc_factory=None) -> list:
+    """For each (process, address, commands): run the commands, then read
+    the status properties, all mpvs at once. Returns per job a dict of the
+    properties ({"failed": reason} when a command was refused), or None:
+    no answer in time, no IPC, or a query to that mpv still waiting."""
+    ipc_factory = ipc_factory or MpvIpc
+    results: list = [None] * len(jobs)
+    events = []
+
+    def run(index: int, process, address: str, commands: list, done: threading.Event) -> None:
+        ipc = ipc_factory(address)
+        try:
+            ipc.connect(process, timeout / 2)
+            values: dict = {}
+            for command in commands:
+                try:
+                    ipc.command(*command)
+                except OSError as exc:
+                    if not str(exc).startswith("mpv:"):
+                        raise
+                    values["failed"] = str(exc)
+            for name in _MPV_PROPERTIES:
+                try:
+                    values[name] = ipc.command("get_property", name)
+                except OSError as exc:
+                    if not str(exc).startswith("mpv:"):
+                        raise
+                    values[name] = None  # not there yet (still loading), or not for this file
+            results[index] = values
+            with _media_lock:
+                again = address in _media_silent
+                _media_silent.discard(address)
+            if again:
+                logger.info("Media: mpv %s answers again", address)
+        except (OSError, ValueError) as exc:
+            # Once when it stops answering, not at every poll (about every 0.6 s).
+            with _media_lock:
+                first = address not in _media_silent
+                _media_silent.add(address)
+            if first:
+                logger.info("Media: mpv %s does not answer: %s (logged again once it answers)", address, exc)
+        finally:
+            ipc.close()
+            with _media_lock:
+                _media_busy.discard(address)
+            done.set()
+
+    for index, (process, address, commands) in enumerate(jobs):
+        done = threading.Event()
+        with _media_lock:
+            busy = address in _media_busy
+            if not busy:
+                _media_busy.add(address)
+        if busy:
+            done.set()  # the earlier query still waits: unknown, never a pile of threads
+        else:
+            threading.Thread(target=run, args=(index, process, address, commands, done), daemon=True).start()
+        events.append(done)
+    deadline = time.monotonic() + timeout
+    for done in events:
+        done.wait(max(0.0, deadline - time.monotonic()))
+    # A late answer is not used: copy what came in time.
+    return [results[index] if done.is_set() else None for index, done in enumerate(events)]
+
+
+def _number(value) -> float | None:
+    return float(value) if type(value) in (int, float) and value == value and value >= 0 else None
+
+
+def _mpv_entry(media_id: str, kind: str, title: str | None, values: dict | None) -> dict:
+    entry = {"id": media_id, "kind": kind, "title": title, "controls": values is not None}
+    if values is None:
+        entry["state"] = "unknown"
+        return entry
+    position, duration = _number(values.get("time-pos")), _number(values.get("duration"))
+    if values.get("eof-reached") is True:
+        state = "ended"
+        position = duration if duration is not None else position
+    elif values.get("pause") is True:
+        state = "paused"
+    else:
+        state = "playing"
+    entry.update(state=state, position=position, duration=duration,
+                 remaining=max(0.0, duration - position) if position is not None and duration is not None else None,
+                 media_title=values.get("media-title") if isinstance(values.get("media-title"), str) else None)
+    if "failed" in values:
+        entry["failed"] = values["failed"]
+    return entry
+
+
+def _media_players(only: str | None = None, window_pid=None) -> list:
+    """What plays or is shown here: [(id, kind, title, process, address)]
+    (process and address for an mpv only), the newest kind of each id."""
+    window_pid = window_pid or _window_process_id
+    players = []
+    with _audio_lock:
+        playback = _playback
+    if playback is not None and playback.process.poll() is None and only in (None, playback.profile_id):
+        players.append((playback.profile_id, "audio", None, playback.process, playback.address))
+    with _opened_lock:
+        for media_id, (process, address, title) in list(_video_ipc.items()):
+            if _video_processes.get(media_id) is not process or process.poll() is not None:
+                del _video_ipc[media_id]  # ended, closed, or replaced by a newer start
+            elif only in (None, media_id):
+                players.append((media_id, "video", title, process, address))
+        videos = set(_video_ipc)
+        windows = {media_id: set(handles) for media_id, handles in _opened_windows.items()
+                   if media_id not in videos and only in (None, media_id)}
+    for media_id, handles in windows.items():
+        try:
+            alive = any(window_pid(hwnd) == process_id for hwnd, process_id in handles)
+        except Exception:  # noqa: BLE001 - not on Windows (tests): taken as open
+            alive = True
+        if alive:
+            players.append((media_id, "window", None, None, None))
+    image, title = _shown_image, _shown_image_title
+    if image is not None and only in (None, image):
+        players.append((image, "image", title, None, None))
+    with _document_lock:
+        view = _document_view
+    if view is not None and only in (None, view.profile_id):
+        players.append((view.profile_id, "document", view, None, None))
+    return players
+
+
+def _media_entries(players: list, action: str = "status", seconds: float | None = None,
+                   ipc_factory=None) -> list:
+    """The entries of these players; an mpv's after the action (pause, seek, ...)."""
+    commands = _MPV_COMMANDS.get(action, [])
+    if action == "seek":
+        commands = [("seek", seconds, "relative")]
+    mpvs = [(process, address, commands) for _id, _kind, _title, process, address in players if address]
+    answers = iter(_mpv_queries(mpvs, ipc_factory=ipc_factory) if mpvs else [])
+    entries = []
+    for media_id, kind, title, _process, address in players:
+        if kind == "document":
+            view = title
+            entries.append({"id": media_id, "kind": "document", "title": view.title, "state": "shown",
+                            "controls": False, "page": view.page + 1, "pages": view.pages.count})
+        elif kind in ("audio", "video"):
+            entries.append(_mpv_entry(media_id, kind, title, next(answers) if address else None))
+        else:
+            entries.append({"id": media_id, "kind": kind, "title": title,
+                            "state": "shown" if kind == "image" else "unknown", "controls": False})
+    return entries
+
+
+def _close_now(profile_id: str, stamp: str | None = None) -> dict:
+    """Close what a profile opened or shows (POST /close, the media dock's
+    stop): its windows, its own mpv, its image, its document."""
+    with _opened_lock:
+        opening = _launch_pending(profile_id) and profile_id not in _cancelled
+        unknown = profile_id in _unknown_windows and profile_id not in _opened_windows
+    closed = _close_profile_windows(profile_id, stamp=stamp)
+    # The image and the document are hidden on the tk thread; its answer
+    # says whether one of them was this profile's (a Desktop key's stop:
+    # "War nicht offen" otherwise).
+    reply: queue.Queue = queue.Queue(maxsize=1)
+    requests.put({"kind": "close", "id": profile_id, "stamp": stamp, "reply": reply})
+    try:
+        hidden = reply.get(timeout=CLOSE_REPLY_SECONDS)
+    except queue.Empty:
+        hidden = None
+    image = hidden["image"] if hidden else None
+    document = hidden["document"] if hidden else None
+    if closed or opening or image or document:
+        was_open = True
+    elif hidden is None or unknown:
+        was_open = None  # cannot tell (a window of an app the agent did not start)
+    else:
+        was_open = False
+    return {"ok": True, "profile": profile_id, "windows_closed": closed, "opening": opening,
+            "image_hidden": image, "document_hidden": document, "was_open": was_open}
+
+
+def media_command(body: dict, ipc_factory=None, window_pid=None) -> tuple[int, dict]:
+    """POST /media (see above): (HTTP status, answer)."""
+    action = body["action"]
+    if action == "list":
+        return 200, {"ok": True, "media": _media_entries(_media_players(window_pid=window_pid),
+                                                         ipc_factory=ipc_factory)}
+    media_id = body["id"]
+    players = _media_players(media_id, window_pid=window_pid)
+    if not players:
+        return 409, {"ok": False, "id": media_id, "reason": "nothing of it plays or is shown here"}
+    kind = players[0][1]
+    if action == "stop":
+        if kind == "audio":
+            with _audio_lock:
+                fade = _playback.fade if _playback is not None else None
+            stopped = _stop_audio(fade, only_profile=media_id)
+            logger.info("Media stop: audio profile=%s (%s)", media_id, "fading out" if fade else "ended")
+            return 200, {"ok": True, "id": media_id, "kind": kind, "stopped": stopped}
+        answer = _close_now(media_id)
+        logger.info("Media stop: %s profile=%s %s", kind, media_id, answer)
+        return 200, {"ok": True, "id": media_id, "kind": kind, "stopped": answer["was_open"] is not False}
+    if action != "status" and kind not in ("audio", "video"):
+        return 422, {"ok": False, "id": media_id, "kind": kind, "reason": f"{action} does not work for {kind}"}
+    entry = _media_entries(players[:1], action, body.get("seconds"), ipc_factory=ipc_factory)[0]
+    if action != "status" and not entry["controls"]:
+        return 503, {"ok": False, "id": media_id, "kind": kind, "media": entry,
+                     "reason": "the player does not answer (no control channel)"}
+    if entry.get("failed"):
+        return 422, {"ok": False, "id": media_id, "kind": kind, "media": entry, "reason": entry["failed"]}
+    if action != "status":
+        logger.info("Media %s: %s profile=%s -> %s", action, kind, media_id, entry.get("state"))
+    return 200, {"ok": True, "media": entry}
 
 
 def agent_version() -> str:
@@ -3737,7 +4012,7 @@ class DisplayHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path not in ("/display", "/audio", "/close", "/song", "/song/metrics", "/songs/library",
                              "/songs/save", "/power", "/info", "/update", "/restart", "/pick-file",
-                             "/document"):
+                             "/document", "/media"):
             self.send_error(404)
             return
 
@@ -3793,6 +4068,9 @@ class DisplayHandler(BaseHTTPRequestHandler):
             return
         if self.path == "/document":
             self._handle_document(body)
+            return
+        if self.path == "/media":
+            self._handle_media(body)
             return
         if self.path == "/songs/library":
             self._handle_song_library(body)
@@ -3969,30 +4247,19 @@ class DisplayHandler(BaseHTTPRequestHandler):
         ):
             self.send_error(400)
             return
-        profile_id = body["id"]
-        with _opened_lock:
-            opening = _launch_pending(profile_id) and profile_id not in _cancelled
-            unknown = profile_id in _unknown_windows and profile_id not in _opened_windows
-        closed = _close_profile_windows(profile_id, stamp=body.get("stamp"))
-        # The image and the document are hidden on the tk thread; its answer
-        # says whether one of them was this profile's (a Desktop key's stop:
-        # "War nicht offen" otherwise).
-        reply: queue.Queue = queue.Queue(maxsize=1)
-        requests.put({"kind": "close", "id": profile_id, "stamp": body.get("stamp"), "reply": reply})
+        self._send_json(200, _close_now(body["id"], body.get("stamp")))
+
+    def _handle_media(self, body: dict) -> None:
+        """The media dock (see "media control")."""
+        if not _valid_media_request(body):
+            self.send_error(400)
+            return
         try:
-            hidden = reply.get(timeout=CLOSE_REPLY_SECONDS)
-        except queue.Empty:
-            hidden = None
-        image = hidden["image"] if hidden else None
-        document = hidden["document"] if hidden else None
-        if closed or opening or image or document:
-            was_open = True
-        elif hidden is None or unknown:
-            was_open = None  # cannot tell (a window of an app the agent did not start)
-        else:
-            was_open = False
-        self._send_json(200, {"ok": True, "profile": profile_id, "windows_closed": closed, "opening": opening,
-                              "image_hidden": image, "document_hidden": document, "was_open": was_open})
+            status, answer = media_command(body)
+        except Exception:  # noqa: BLE001 - never end the request thread silently
+            logger.exception("Media %s failed", body.get("action"))
+            status, answer = 500, {"ok": False, "reason": "media request failed"}
+        self._send_json(status, answer)
 
     def _handle_audio(self, body: dict) -> None:
         if (
@@ -4263,7 +4530,7 @@ def drain_requests(root: tk.Tk, image_label: tk.Label, canvas: tk.Canvas) -> Non
 def handle_request(root, image_label, canvas, profile: dict) -> None:
     """One request on the tk thread: a song slide, an image, a close (POST
     /close) or a program / file started in the background."""
-    global _shown_image, _shown_image_stamp
+    global _shown_image, _shown_image_stamp, _shown_image_title
     if profile["kind"] == "song":
         _shown_image = None  # the window shows the song now
         _show_song(root, canvas, profile)
@@ -4280,6 +4547,7 @@ def handle_request(root, image_label, canvas, profile: dict) -> None:
         else:
             _show_image(root, image_label, profile)
         _shown_image, _shown_image_stamp = profile["id"], profile.get("stamp")
+        _shown_image_title = profile.get("title")
     elif profile["kind"] == "close":
         # Only the image of that profile, and only the start the close names:
         # a newer image, the same one shown again, or a song stays.
