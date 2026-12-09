@@ -152,6 +152,45 @@ class LibraryTests(unittest.TestCase):
             with self.assertLogs("mixer.bible", "ERROR"):
                 self.assertEqual(library.list(), [])   # listed without it, said in the log
 
+    def test_copied_files_memory_and_default(self):
+        """Files copied into bibles/ count at once; the list reads each file
+        once (again when it changes); only KEEP_LOADED stay in memory;
+        Schlachter 2000 is the default."""
+        from unittest.mock import patch
+        from app.bible import store
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name) / "bibles"
+            library = Library(folder)
+            self.assertIsNone(library.default_id())
+            folder.mkdir()
+            for tid, title in (("elb1905", "Elberfelder"), ("kjv1769", "King James"), ("sch2000", "Schlachter 2000")):
+                (folder / f"{tid}.json").write_text(json.dumps({**translation(tid), "name": title}), encoding="utf-8")
+            reads = []
+            real = Library._read
+            with patch.object(Library, "_read", lambda self, path: reads.append(path.stem) or real(self, path)):
+                self.assertEqual([t["name"] for t in library.list()], ["Elberfelder", "King James", "Schlachter 2000"])
+                self.assertEqual(len(reads), 3)
+                library.list()
+                self.assertEqual(len(reads), 3)   # cached
+                self.assertEqual(library.default_id(), "sch2000")
+                for tid in ("elb1905", "kjv1769", "sch2000"):
+                    library.get(tid)
+                self.assertEqual(list(library._loaded), ["kjv1769", "sch2000"][-store.KEEP_LOADED:])
+                path = folder / "elb1905.json"
+                path.write_text(json.dumps({**translation("elb1905"), "name": "Elberfelder 1905"}), encoding="utf-8")
+                import os
+                os.utime(path, ns=(1, 1))   # a changed file (other stamp)
+                self.assertIn("Elberfelder 1905", [t["name"] for t in library.list()])
+            # A file whose ID is not its name is refused (it would be saved elsewhere)
+            (folder / "other.json").write_text(json.dumps(translation("sch2000")), encoding="utf-8")
+            with self.assertRaisesRegex(BibleError, "die Datei hat die ID sch2000"):
+                library.get("other")
+            (folder / "other.json").unlink()
+            (folder / "sch2000.json").unlink()
+            self.assertEqual(library.default_id(), "elb1905")   # no Schlachter: the first by name
+            library.save(translation("compact"))
+            self.assertNotIn("\n", (folder / "compact.json").read_text(encoding="utf-8"))   # compact
+
 
 if __name__ == "__main__":
     unittest.main()

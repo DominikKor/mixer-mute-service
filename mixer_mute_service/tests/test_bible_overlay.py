@@ -353,26 +353,86 @@ class ObsSetupTests(unittest.TestCase):
             self.assertEqual(a.post("/bible/obs-setup").status_code, 503)
 
 
+def _bundle(*translations) -> bytes:
+    import io, zipfile
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        for data in translations:
+            archive.writestr(f"{data['id']}.json", json.dumps(data, ensure_ascii=False))
+    return buffer.getvalue()
+
+
 class TranslationApiTests(unittest.TestCase):
+    """Import and removal only from the service PC itself (Bible texts are
+    licensed for it); choosing works from every device."""
+
+    def upload(self, a, data, **query):
+        return a.client.post("/bible/translations/import", params=query, content=data,
+                             headers={"Content-Type": "application/octet-stream"})
+
     def test_import_choose_delete(self):
-        with App(self) as a:
-            def upload(data, **query):
-                return a.client.post("/bible/translations/import", params=query, content=data,
-                                     headers={"Content-Type": "application/octet-stream"})
-            r = upload(VPL.encode(), filename="joh.txt", id="mini", name="Mini", abbreviation="MINI", license="Test")
+        with App(self) as a, patch("app.api.bible._from_this_pc", return_value=True):
+            self.assertEqual(a.get("/bible/status").json()["manage"], True)
+            r = self.upload(a, VPL.encode(), filename="joh.txt", id="mini", name="Mini", abbreviation="MINI", license="Test")
             self.assertEqual(r.status_code, 200, r.text)
             self.assertEqual((r.json()["translation"]["id"], r.json()["translation"]["books"]), ("mini", 1))
             status = a.get("/bible/status").json()
-            self.assertEqual((status["settings"]["translation"], status["hint"]), ("mini", None))
+            # Nothing chosen: the only one is used
+            self.assertEqual((status["settings"]["translation"], status["translation"]["id"], status["hint"]),
+                             (None, "mini", None))
             self.assertEqual(a.get("/bible/lookup", ref="Joh 3,16").json()["pages"][0]["verses"][0]["text"],
                              "Also hat Gott die Welt geliebt.")
-            self.assertEqual(upload(VPL.encode(), filename="joh.txt", id="../x").status_code, 400)
-            self.assertEqual(upload(b"%PDF", filename="joh.pdf", id="pdf").status_code, 400)
+            self.assertEqual(self.upload(a, VPL.encode(), filename="joh.txt", id="../x").status_code, 400)
+            self.assertEqual(self.upload(a, VPL.encode(), filename="joh.txt").status_code, 400)   # text needs an ID
+            self.assertEqual(self.upload(a, b"%PDF", filename="joh.pdf", id="pdf").status_code, 400)
             self.assertEqual([t["id"] for t in a.get("/bible/translations").json()["translations"]], ["mini"])
             self.assertEqual(a.client.delete("/bible/translations/mini").status_code, 200)
             self.assertEqual(a.client.delete("/bible/translations/mini").status_code, 404)
             status = a.get("/bible/status").json()
             self.assertEqual((status["settings"]["translation"], status["hint"]), (None, HINT))
+
+    def test_json_and_bundle_with_schlachter_2000_as_default(self):
+        with App(self) as a, patch("app.api.bible._from_this_pc", return_value=True):
+            before = a.get("/bible/live").json()["setup"]
+            one = {**translation("elb1905"), "name": "Elberfelder 1905", "abbreviation": "ELB1905"}
+            r = self.upload(a, json.dumps(one).encode(), filename="elb1905.json")
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertEqual(a.get("/bible/status").json()["translation"]["id"], "elb1905")
+            self.assertGreater(a.get("/bible/live").json()["setup"], before)   # other panels reload
+            sch = {**translation("sch2000"), "name": "Schlachter 2000", "abbreviation": "SCH2000"}
+            kjv = {**translation("kjv1769"), "name": "King James Version", "abbreviation": "KJV1769"}
+            r = self.upload(a, _bundle(kjv, sch), filename="bibles-bundle.zip")
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertEqual(sorted(t["id"] for t in r.json()["translations"]), ["kjv1769", "sch2000"])
+            status = a.get("/bible/status").json()
+            self.assertEqual(status["translation"]["id"], "sch2000")   # the default while nothing is chosen
+            self.assertEqual([t["abbreviation"] for t in status["translations"]], ["ELB1905", "KJV1769", "SCH2000"])
+            # Chosen in the panel: that one, from any device
+            with patch("app.api.bible._from_this_pc", return_value=False):
+                r = a.client.put("/bible/settings", json={"translation": "kjv1769"})
+                self.assertEqual(r.status_code, 200, r.text)
+            self.assertEqual(a.get("/bible/status").json()["translation"]["id"], "kjv1769")
+            lookup = a.get("/bible/lookup", ref="Ps 23,1").json()
+            self.assertEqual(lookup["translation"], "KJV1769")
+            # A broken file in the bundle installs nothing of it
+            bad = {**translation("bad"), "books": {"XXX": [["a"]]}}
+            r = self.upload(a, _bundle(bad), filename="b.zip")
+            self.assertEqual(r.status_code, 400)
+            self.assertIn("Unbekanntes Buch", r.json()["reason"])
+            self.assertEqual(self.upload(a, b"{not json", filename="x.json").status_code, 400)
+            mismatch = self.upload(a, json.dumps({**translation("a"), "id": "../a"}).encode(), filename="a.json")
+            self.assertEqual(mismatch.status_code, 400)
+
+    def test_only_on_the_service_pc(self):
+        with App(self) as a:   # the test client is not 127.0.0.1
+            status = a.get("/bible/status").json()
+            self.assertEqual((status["manage"], status["folder"]), (False, None))
+            r = self.upload(a, VPL.encode(), filename="joh.txt", id="mini")
+            self.assertEqual(r.status_code, 403)
+            self.assertIn("Dienst-PC", r.json()["reason"])
+            a.install()
+            self.assertEqual(a.client.delete("/bible/translations/test").status_code, 403)
+            self.assertEqual([t["id"] for t in a.get("/bible/translations").json()["translations"]], ["test"])
 
 
 class ServedTests(unittest.TestCase):

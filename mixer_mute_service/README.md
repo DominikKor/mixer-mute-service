@@ -379,9 +379,9 @@ The connection closes when the service stops.
 | POST | `/bible/page` | `{"delta": 1}` / `{"delta": -1}` / `{"index": n}` |
 | POST | `/bible/clear` | no passage (the overlay is empty) |
 | GET  | `/bible/live?after=<version>` | live page; with `after` waits (up to 8 s) for a change (the overlay page) |
-| GET  | `/bible/translations` | installed translations |
-| POST | `/bible/translations/import?filename=&id=&name=&abbreviation=&license=` | the file as body (.zip, .usfm, .xml, .txt) |
-| DELETE | `/bible/translations/{id}` | remove a translation |
+| GET  | `/bible/translations` | installed translations (by name; Schlachter 2000 is the default) |
+| POST | `/bible/translations/import?filename=[&id=&name=&abbreviation=&license=]` | the file as body: .json or a .zip of them (all installed), or .zip/.usfm/.xml/.txt text with `id`; only from the service PC (403 otherwise) |
+| DELETE | `/bible/translations/{id}` | remove a translation (only from the service PC) |
 | GET  | `/bible/obs-setup` | what "OBS einrichten" would do (nothing changes) |
 | POST | `/bible/obs-setup` | create / repair the browser source "Bibel (Mixer)" in Cam 1 and Cam 2 |
 | POST | `/program/items/{item_id}/bible/show` | `{"reference": "Johannes 3,16"}`: live, and on the row's picture keys |
@@ -1016,13 +1016,35 @@ Der Dienst zeigt Bibelstellen selbst an (`app/bible/`), ohne BibleShow und
 ohne Internet: eine Übersetzung liegt als Datei auf dem Dienst, die
 Einblendung ist eine Seite des Dienstes, die OBS als Browserquelle zeigt.
 
-**Übersetzung:** Bereich **Bibel → Einstellungen… → Übersetzung importieren…**
-nimmt eine Datei von eBible.org oder Zefania: `.zip` (USFM oder VPL darin),
-`.usfm`, `.xml` (Zefania) oder `.txt` (VPL). Sie wird als
-`bibles/<id>.json` neben `config.yaml` gespeichert; danach wird nichts mehr
-geladen. Ohne Übersetzung arbeiten die Bibel-Tasten wie bisher mit BibleShow,
-und der Bereich sagt: „Keine Übersetzung installiert – BibleShow wird
-verwendet“.
+**Übersetzungen:** liegen als `bibles/<id>.json` neben `config.yaml`, nur auf
+dem PC des Dienstes: Bibeltexte sind lizenziert und das Repository ist
+öffentlich, deshalb kommt **nie** ein Bibeltext, eine `.bib` oder eine
+umgewandelte Datei ins Repository oder ins Release (`.gitignore`,
+`tests/test_no_bible_data.py`). Installieren: **Bibel → Einstellungen… →
+Übersetzung importieren…** am Dienst-PC selbst (von anderen Geräten nur
+auswählen): `.json` (auch mehrere oder alle in einem `.zip`), oder eine Datei
+von eBible.org bzw. Zefania (`.zip` mit USFM/VPL, `.usfm`, `.xml`, `.txt`).
+Oder die `.json`-Dateien einfach in den Ordner `bibles` kopieren (wird sofort
+erkannt). Ist nichts gewählt, gilt **Schlachter 2000** (`sch2000`), sonst die
+erste; gewählt wird mit dem Feld neben der Eingabe oder in den Einstellungen.
+Ohne Übersetzung arbeiten die Bibel-Tasten wie bisher mit BibleShow, und der
+Bereich sagt: „Keine Übersetzung installiert – BibleShow wird verwendet“.
+
+**BibleShow-Übersetzungen umwandeln** (einmal, auf einem Mac/PC mit
+`mdb-export` aus mdbtools; der Dienst liest nie Access):
+
+```bash
+python -m tools.convert_bibleshow ~/Bibles --out ~/bibles-converted
+```
+
+Jede `.bib` (Access-Datenbank, Tabelle `Bible(Book, Chapter, Verse,
+Scripture)`) wird `<id>.json` (`SCH2000.bib` → `sch2000`, `NGÜ2011.bib` →
+`ngue2011`), dazu `bibles-bundle.zip` mit allen (ein Import installiert
+alle) und `report.txt`: Hinweise je Übersetzung (übersprungene Bücher außerhalb
+der 66, Psalm-Überschriften als Vers 0, Verse ohne Text) und die Verszahlen
+gegenüber KJV1769. Die Buchnummern 1–66 werden geprüft (z. B. Buch 19 = 150
+Kapitel); passt die Nummerierung nicht, wird die Datei abgelehnt. `--out`
+muss außerhalb des Repositorys liegen.
 
 **Stellen** werden wie gewohnt geschrieben: `Joh 3,16-18`, `Johannes 3,16–4,2`,
 `Röm 8,28.31-39`, `Mk 16,8f`, `Mt 5,3ff`, `Ps 23`, `Ps 23-24`, `1. Kor 13`,

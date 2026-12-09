@@ -191,6 +191,7 @@
         <form id="bible-form" class="bible-entry" novalidate>
           <input id="bible-ref" class="pf-input" type="text" maxlength="1000" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go"
                  placeholder="Bibelstelle, z. B. Joh 3,16-18; Röm 8,28" aria-label="Bibelstelle" aria-describedby="bible-status" />
+          <select id="bible-translation" class="pf-input bible-translation" aria-label="Übersetzung" title="Übersetzung" hidden></select>
           <button id="bible-go" type="submit" class="program-play" title="Diese Stelle live schalten (die Einblendung zeigt sie, sobald Cam 1 / Cam 2 eingeblendet ist)">Live</button>
         </form>
         <div id="bible-status" class="bible-status" aria-live="polite"></div>
@@ -576,17 +577,20 @@
     <h3 id="bible-dialog-title">Bibel</h3>
     <div class="pc-config-head">Übersetzung</div>
     <div id="bd-translations" class="bd-translations"></div>
+    <div id="bd-remote" class="pf-hint" hidden>Übersetzungen importieren und entfernen geht nur am Dienst-PC selbst (die Bibeltexte sind für diesen PC lizenziert). Auswählen geht überall.</div>
     <details id="bd-import" class="bd-import">
       <summary>Übersetzung importieren…</summary>
-      <div class="pf-hint">Eine Datei von eBible.org oder Zefania: .zip (USFM oder VPL), .usfm, .xml oder .txt. Sie bleibt auf diesem Dienst; danach wird nichts mehr aus dem Internet geladen.</div>
-      <label class="pf-field"><span>Datei</span><input id="bd-file" class="pf-input" type="file" accept=".zip,.usfm,.sfm,.xml,.txt" /></label>
-      <div class="pc-config-row">
-        <label class="pf-field"><span>Kürzel (ID)</span><input id="bd-id" class="pf-input mono" type="text" maxlength="40" autocomplete="off" placeholder="deu1912" /></label>
-        <label class="pf-field"><span>Name</span><input id="bd-name" class="pf-input" type="text" maxlength="80" autocomplete="off" placeholder="Lutherbibel 1912" /></label>
-      </div>
-      <div class="pc-config-row">
-        <label class="pf-field"><span>Anzeige-Kürzel</span><input id="bd-abbr" class="pf-input" type="text" maxlength="20" autocomplete="off" placeholder="LUT 1912" /></label>
-        <label class="pf-field"><span>Lizenz</span><input id="bd-license" class="pf-input" type="text" maxlength="200" autocomplete="off" placeholder="Public Domain" /></label>
+      <div class="pf-hint">Übersetzungen als <b>.json</b> (auch mehrere auf einmal oder alle in einem .zip, z. B. aus BibleShow umgewandelt), oder eine Datei von eBible.org bzw. Zefania (.zip mit USFM/VPL, .usfm, .xml, .txt). Sie bleiben auf diesem PC; aus dem Internet wird nichts geladen. <span id="bd-folder"></span></div>
+      <label class="pf-field"><span>Dateien</span><input id="bd-file" class="pf-input" type="file" multiple accept=".json,.zip,.usfm,.sfm,.xml,.txt" /></label>
+      <div id="bd-text-fields" hidden>
+        <div class="pc-config-row">
+          <label class="pf-field"><span>Kürzel (ID)</span><input id="bd-id" class="pf-input mono" type="text" maxlength="40" autocomplete="off" placeholder="z. B. lut1912" /></label>
+          <label class="pf-field"><span>Name</span><input id="bd-name" class="pf-input" type="text" maxlength="80" autocomplete="off" placeholder="Lutherbibel 1912" /></label>
+        </div>
+        <div class="pc-config-row">
+          <label class="pf-field"><span>Anzeige-Kürzel</span><input id="bd-abbr" class="pf-input" type="text" maxlength="20" autocomplete="off" placeholder="LUT1912" /></label>
+          <label class="pf-field"><span>Lizenz</span><input id="bd-license" class="pf-input" type="text" maxlength="200" autocomplete="off" placeholder="Public Domain" /></label>
+        </div>
       </div>
       <div class="update-actions"><button id="bd-import-btn" type="button" class="primary">Importieren</button></div>
     </details>

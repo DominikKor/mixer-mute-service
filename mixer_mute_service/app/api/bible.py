@@ -15,8 +15,9 @@ from ..bible import obs_setup
 from ..bible.errors import BibleError
 from ..bible.pages import page_text
 from ..bible.service import OVERLAY_TOKEN
-from ..bible.store import MAX_IMPORT_BYTES, TRANSLATION_ID_RE, import_file
+from ..bible.store import MAX_IMPORT_BYTES, TRANSLATION_ID_RE, import_file, import_translations
 from ..companion_buttons import OVERLAY_SOURCES
+from ..file_actions import _from_this_pc
 from .. import native_controls
 from ..native_controls import NativeControlError
 from ..responses import fail
@@ -41,7 +42,9 @@ async def bible_status(request: Request):
     service = _service(request)
     if service is None:
         return _unavailable()
-    return {"ok": True, **await asyncio.to_thread(service.status), "live": service.live()}
+    manage = _from_this_pc(request)
+    return {"ok": True, **await asyncio.to_thread(service.status), "live": service.live(), "manage": manage,
+            "folder": str(service.library.folder) if manage else None}
 
 
 @router.put("/bible/settings")
@@ -147,35 +150,48 @@ async def bible_translations(request: Request):
     return {"ok": True, "translations": await asyncio.to_thread(service.library.list)}
 
 
+_MANAGE_ONLY_HERE = "Übersetzungen nur am Dienst-PC selbst verwalten (Browser dort öffnen)"
+
+
 @router.post("/bible/translations/import")
-async def bible_import(request: Request, filename: str, id: str, name: str = "", abbreviation: str = "",
+async def bible_import(request: Request, filename: str, id: str = "", name: str = "", abbreviation: str = "",
                        license: str = ""):
-    """The file itself as the body (application/octet-stream): .zip (USFM or
-    VPL inside), .usfm, .xml (Zefania) or .txt (VPL)."""
+    """The file itself as the body (application/octet-stream).
+
+    Whole translations: one .json (our format, e.g. from
+    tools/convert_bibleshow.py) or several .json in a .zip; id, name ...
+    come from the files. Texts: .zip (USFM or VPL inside), .usfm, .xml
+    (Zefania) or .txt (VPL), with the id given here. Only from the PC the
+    service runs on (Bible texts are licensed for that PC)."""
     service = _service(request)
     if service is None:
         return _unavailable()
-    if not TRANSLATION_ID_RE.match(id):
-        return fail("id: a-z, 0-9, - und _ (z. B. deu1912)", 400)
+    if not _from_this_pc(request):
+        return fail(_MANAGE_ONLY_HERE, 403)
     length = request.headers.get("content-length")
     if length is not None and (not length.isdigit() or int(length) > MAX_IMPORT_BYTES):
         return fail("Datei ist zu groß", 413)
     data = await request.body()
     if len(data) > MAX_IMPORT_BYTES:
         return fail("Datei ist zu groß", 413)
-    meta = {"id": id, "name": name.strip()[:80] or id, "abbreviation": abbreviation.strip()[:20],
-            "license": license.strip()[:200], "source": filename[:200]}
     try:
-        books = await asyncio.to_thread(import_file, filename, data)
-        info = await asyncio.to_thread(service.library.save, {**meta, "books": books})
+        whole = await asyncio.to_thread(import_translations, filename, data)
+        if not whole:
+            if not TRANSLATION_ID_RE.match(id):
+                return fail("id: a-z, 0-9, - und _ (z. B. sch2000)", 400)
+            books = await asyncio.to_thread(import_file, filename, data)
+            whole = [{"id": id, "name": name.strip()[:80] or id, "abbreviation": abbreviation.strip()[:20],
+                      "license": license.strip()[:200], "source": filename[:200], "books": books}]
+        installed = [await asyncio.to_thread(service.library.save, data) for data in whole]
     except BibleError as exc:
         return fail(str(exc), 400)
-    if not service.settings.get("translation"):
-        await asyncio.to_thread(service.save_settings, {"translation": id})
+    if not installed:
+        return fail("Keine Übersetzung in der Datei gefunden", 400)
+    service.translation_changed()
     obs_status = getattr(request.app.state, "obs_status", None)
     if obs_status is not None:
         obs_status.invalidate()
-    return {"ok": True, "translation": info}
+    return {"ok": True, "translation": installed[0], "translations": installed}
 
 
 @router.delete("/bible/translations/{translation_id}")
@@ -183,12 +199,15 @@ async def bible_delete(translation_id: str, request: Request):
     service = _service(request)
     if service is None:
         return _unavailable()
+    if not _from_this_pc(request):
+        return fail(_MANAGE_ONLY_HERE, 403)
     try:
         await asyncio.to_thread(service.library.delete, translation_id)
         if service.settings.get("translation") == translation_id:
             await asyncio.to_thread(service.save_settings, {"translation": None})
     except BibleError as exc:
         return fail(str(exc), 404)
+    service.translation_changed()
     return {"ok": True}
 
 

@@ -158,8 +158,9 @@ async def lifespan(app: FastAPI):
     app.state.songs = _optional(app, "songs", lambda: SongService(data_dir))
     app.state.bible = _optional(app, "bible", lambda: BibleService(data_dir))
     install_bible(app.state.bible)
-    if app.state.bible is not None:   # the translation file is large: read it once, off the event loop
-        asyncio.get_running_loop().run_in_executor(None, app.state.bible.translation)
+    if app.state.bible is not None:   # translation files are large: read them once, off the event loop
+        bible = app.state.bible
+        asyncio.get_running_loop().run_in_executor(None, lambda: (bible.library.list(), bible.translation()))
     app.state.program_templates = _optional(
         app, "program templates", lambda: ProgramTemplateStore(data_dir / "program_templates.json", shortcuts_by_id))
     app.state.program_pdf = _optional(

@@ -51,6 +51,7 @@ class BibleService:
         self.value = ""           # what was typed / the row's references
         self.pages: List[dict] = []
         self.page = 0
+        self.setup = 0
         self.translation_name = ""
         self.screens: List[str] = []   # Desktop keys showing the page on a display agent
         self.source_row: Optional[str] = None
@@ -79,19 +80,24 @@ class BibleService:
             new["numbers"] = changes["numbers"]
         write_json_atomic(self._settings_path, new)
         self.settings = new
+        self.setup += 1
         self._bump()
         return self.status()
 
     def translation(self) -> Optional[Translation]:
-        """The chosen translation, else the first installed one, else None."""
+        """The chosen translation, else Schlachter 2000, else the first installed one, else None."""
         chosen = self.settings.get("translation")
         if chosen:
             try:
                 return self.library.get(chosen)
             except BibleError as exc:
                 log.warning("Chosen Bible translation unusable: %s", exc)
-        for info in self.library.list():
-            return self.library.get(info["id"])
+        fallback = self.library.default_id()
+        if fallback and fallback != chosen:
+            try:
+                return self.library.get(fallback)
+            except BibleError as exc:
+                log.warning("Bible translation %s unusable: %s", fallback, exc)
         return None
 
     def has_text(self) -> bool:
@@ -170,6 +176,7 @@ class BibleService:
             "current": page, "next": self.pages[self.page + 1] if self.page + 1 < len(self.pages) else None,
             "labels": [p["label"] for p in self.pages], "translation": self.translation_name,
             "layout": self.settings["layout"], "numbers": self.settings["numbers"],
+            "setup": self.setup,   # settings or translations changed: panels read /bible/status again
             "screens": list(self.screens), "row": self.source_row,
         }
 
@@ -183,6 +190,11 @@ class BibleService:
             except asyncio.TimeoutError:
                 pass
         return self.live()
+
+    def translation_changed(self) -> None:
+        """A translation was installed or removed: every panel reads the status again."""
+        self.setup += 1
+        self._bump()
 
     def _bump(self) -> None:
         self.version += 1

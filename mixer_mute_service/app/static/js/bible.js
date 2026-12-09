@@ -12,6 +12,8 @@
 // otherwise "Live" (what the overlay shows). The live state comes by
 // long-poll (GET /bible/live?after=), so every iPad / PC follows at once.
 
+const BIBLE_DEFAULT_TRANSLATION = "sch2000";   // app/bible/store.py DEFAULT_TRANSLATION
+
 const BIBLE = {
   status: null,          // GET /bible/status
   live: null,            // GET /bible/live
@@ -118,6 +120,28 @@ function renderBible() {
   }
   renderBibleRefs();
   renderBibleHint();
+  renderBibleTranslations();
+}
+
+// The translation select next to the field (only with two or more installed).
+function renderBibleTranslations(force) {
+  const select = $("bible-translation");
+  if (force) delete select.dataset.signature;
+  const status = BIBLE.status || { translations: [] };
+  const chosen = status.translation && status.translation.id;
+  const signature = JSON.stringify([status.translations.map(info => [info.id, info.abbreviation, info.name]), chosen]);
+  if (select.dataset.signature === signature) return;
+  select.dataset.signature = signature;
+  select.replaceChildren(...status.translations.map(info => {
+    const option = document.createElement("option");
+    option.value = info.id;
+    option.textContent = info.abbreviation || info.name;
+    option.title = info.name;
+    return option;
+  }));
+  select.value = chosen || "";
+  select.title = status.translation ? `Übersetzung: ${status.translation.name}` : "Übersetzung";
+  select.hidden = status.translations.length < 2;
 }
 
 // Quick keys: the running row's references first, then the recent ones.
@@ -194,7 +218,7 @@ async function followBibleLive() {
       const answer = await fetch(url, { cache: "no-store" });
       if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
       const state = await answer.json();
-      const settingsChanged = BIBLE.live && (BIBLE.live.layout !== state.layout || BIBLE.live.numbers !== state.numbers);
+      const settingsChanged = BIBLE.live && BIBLE.live.setup !== state.setup;
       version = state.version;
       applyBibleLive(state);
       if (settingsChanged) loadBibleStatus();
@@ -312,7 +336,8 @@ function renderBibleDialog() {
       name.textContent = info.name + (info.abbreviation ? ` (${info.abbreviation})` : "");
       const meta = document.createElement("span");
       meta.className = "bd-meta";
-      meta.textContent = [`${info.books} Bücher`, info.license].filter(Boolean).join(" · ");
+      meta.textContent = [`${info.books} Bücher`, info.verses ? `${info.verses.toLocaleString("de-DE")} Verse` : "",
+                          info.id === BIBLE_DEFAULT_TRANSLATION ? "Standard" : "", info.license].filter(Boolean).join(" · ");
       pick.append(name, meta);
       const remove = document.createElement("button");
       remove.type = "button";
@@ -324,6 +349,11 @@ function renderBibleDialog() {
       return row;
     }));
   }
+  const manage = status.manage !== false;
+  $("bd-remote").hidden = manage;
+  $("bd-import").hidden = !manage;
+  list.querySelectorAll("[data-bd-delete]").forEach(button => { button.hidden = !manage; });
+  $("bd-folder").textContent = status.folder ? `Oder die .json-Dateien in diesen Ordner kopieren: ${status.folder}` : "";
   document.querySelectorAll("[data-bd-layout]").forEach(b => b.setAttribute("aria-checked", String(settings.layout === b.dataset.bdLayout)));
   document.querySelectorAll("[data-bd-numbers]").forEach(b => b.setAttribute("aria-checked", String(String(settings.numbers !== false) === b.dataset.bdNumbers)));
   document.querySelectorAll("[data-bd-overlay]").forEach(b => b.setAttribute("aria-checked", String(settings.overlay === b.dataset.bdOverlay)));
@@ -349,7 +379,9 @@ async function openBibleDialog(openImport) {
 async function saveBibleSettings(changes) {
   const result = await api("PUT", "/bible/settings", changes);
   if (!result.ok || result.data.ok === false) {
-    bibleDialogError(result.data.reason || "Nicht gespeichert");
+    if ($("bible-dialog").open) bibleDialogError(result.data.reason || "Nicht gespeichert");
+    else toast(result.data.reason || "Nicht gespeichert", false);
+    renderBibleTranslations(true);
     return;
   }
   bibleDialogError("");
@@ -359,34 +391,53 @@ async function saveBibleSettings(changes) {
   if (typeof refreshObsStatus === "function") refreshObsStatus();
 }
 
+// One request per file: .json translations carry their own ID and name; a
+// text format (USFM, VPL, Zefania) takes them from the fields.
 async function importBibleTranslation() {
-  const file = $("bd-file").files && $("bd-file").files[0];
+  const files = [...($("bd-file").files || [])];
+  if (!files.length) return bibleDialogError("Dateien wählen");
   const id = $("bd-id").value.trim().toLowerCase();
-  if (!file) return bibleDialogError("Datei wählen");
-  if (!/^[a-z0-9][a-z0-9_-]{0,39}$/.test(id)) return bibleDialogError("Kürzel: a–z, 0–9, - und _ (z. B. deu1912)");
-  const query = new URLSearchParams({ filename: file.name, id, name: $("bd-name").value.trim(),
-    abbreviation: $("bd-abbr").value.trim(), license: $("bd-license").value.trim() });
   const button = $("bd-import-btn");
   button.disabled = true;
-  button.textContent = "Wird importiert…";
-  let answer, data = {};
-  try {
-    answer = await fetch(`/bible/translations/import?${query}`, {
-      method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file,
-    });
-    try { data = await answer.json(); } catch (_) {}
-  } catch (_) {
-    data = { reason: "Dienst nicht erreichbar" };
+  const installed = [];
+  let error = "";
+  for (const [index, file] of files.entries()) {
+    button.textContent = files.length > 1 ? `Wird importiert… ${index + 1}/${files.length}` : "Wird importiert…";
+    const query = new URLSearchParams({ filename: file.name });
+    if (!/\.json$/i.test(file.name)) {
+      query.set("id", files.length > 1 ? "" : id);
+      query.set("name", $("bd-name").value.trim());
+      query.set("abbreviation", $("bd-abbr").value.trim());
+      query.set("license", $("bd-license").value.trim());
+    }
+    let answer, data = {};
+    try {
+      answer = await fetch(`/bible/translations/import?${query}`, {
+        method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file,
+      });
+      try { data = await answer.json(); } catch (_) {}
+    } catch (_) {
+      data = { reason: "Dienst nicht erreichbar" };
+    }
+    if (!answer || !answer.ok || data.ok === false) {
+      error = `${file.name}: ${data.reason || `HTTP ${answer ? answer.status : 0}`}`;
+      break;
+    }
+    installed.push(...(data.translations || [data.translation]));
   }
   button.disabled = false;
   button.textContent = "Importieren";
-  if (!answer || !answer.ok || data.ok === false) return bibleDialogError(data.reason || `HTTP ${answer ? answer.status : 0}`);
-  bibleDialogError("");
-  toast(`${data.translation.name}: ${data.translation.books} Bücher importiert`, true);
-  $("bd-file").value = "";
-  $("bd-import").open = false;
+  if (installed.length) {
+    const names = installed.map(info => info.abbreviation || info.name);
+    toast(installed.length === 1 ? `${installed[0].name} importiert` : `${installed.length} Übersetzungen importiert: ${names.join(", ")}`, true);
+  }
   await loadBibleStatus();
   renderBibleDialog();
+  if (error) return bibleDialogError(error);
+  bibleDialogError("");
+  $("bd-file").value = "";
+  $("bd-text-fields").hidden = true;
+  $("bd-import").open = false;
 }
 
 async function deleteBibleTranslation(id) {
@@ -478,6 +529,10 @@ function initBible() {
   $("bible-clear").addEventListener("click", clearBible);
   document.querySelectorAll("[data-bible-cam]").forEach(key => key.addEventListener("click", () => pressBibleCam(key)));
   $("bible-settings-btn").addEventListener("click", () => openBibleDialog(false));
+  $("bible-translation").addEventListener("change", async event => {
+    await saveBibleSettings({ translation: event.target.value });
+    if ($("bible-ref").value.trim()) scheduleBibleLookup();   // the preview in the new translation
+  });
   $("bible-hint-btn").addEventListener("click", () => openBibleDialog(true));
   $("bd-close").addEventListener("click", () => $("bible-dialog").close());
   $("bd-import-btn").addEventListener("click", importBibleTranslation);
@@ -495,10 +550,12 @@ function initBible() {
     else if (numbers) saveBibleSettings({ numbers: numbers.dataset.bdNumbers === "true" });
     else if (overlay) saveBibleSettings({ overlay: overlay.dataset.bdOverlay });
   });
-  // The name of the file as the default ID / name (eBible.org: "deu1912_usfm.zip").
+  // Fields only for one text-format file; its name as the default ID (eBible.org: "deu1912_usfm.zip").
   $("bd-file").addEventListener("change", () => {
-    const file = $("bd-file").files && $("bd-file").files[0];
-    if (!file) return;
+    const files = [...($("bd-file").files || [])];
+    const file = files[0];
+    $("bd-text-fields").hidden = files.length !== 1 || /\.json$/i.test(file.name);
+    if (!file || $("bd-text-fields").hidden) return;
     const stem = file.name.replace(/\.[^.]+$/, "").replace(/_(usfm|vpl|html|readaloud)$/i, "").toLowerCase().replace(/[^a-z0-9_-]/g, "");
     if (!$("bd-id").value.trim() && stem) $("bd-id").value = stem.slice(0, 40);
   });

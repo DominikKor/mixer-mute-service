@@ -35,6 +35,10 @@
 .bible-entry { display: flex; gap: 8px; }
 .bible-entry input { flex: 1; min-width: 0; min-height: 48px; font-size: 17px; }
 .bible-entry input[aria-invalid="true"] { border-color: #b3271b; box-shadow: 0 0 0 1px rgba(231,76,60,.5); }
+.bible-entry select.bible-translation {
+  flex: 0 0 auto; width: 9.5em; min-width: 0; min-height: 48px; padding: 0 8px; font-weight: 700; font-size: 14px;
+  text-overflow: ellipsis;
+}
 .bible-entry button { min-height: 48px; min-width: 96px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
 .bible-status { min-height: 20px; font-size: 13px; line-height: 1.35; color: var(--muted); overflow-wrap: anywhere; }
 .bible-status.err { color: #ff8576; font-weight: 600; }
@@ -64,6 +68,10 @@ button.bible-page { min-height: 44px; padding: 4px 10px; font-size: 12px; font-w
 button.bible-page.current { border-color: #3ee07f; box-shadow: 0 0 0 1px #3ee07f, 0 0 10px rgba(62,224,127,.3); color: #fff; }
 
 @container section (max-width: 559px) {
+  .bible-entry { flex-wrap: wrap; }
+  .bible-entry input { flex: 1 1 100%; }
+  .bible-entry select.bible-translation { flex: 1 1 0; width: auto; }
+  .bible-entry button { flex: 1 1 0; }
   .bible-onair { grid-template-columns: 1fr 1fr; }
   .bible-onair #bible-clear { grid-column: 1 / -1; min-height: 48px; }
   .bible-controls { grid-template-columns: 1fr auto 1.4fr; }

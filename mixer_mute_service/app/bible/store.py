@@ -8,7 +8,13 @@ A translation is one JSON file in the data folder's ``bibles/``:
 
 books: USFM code -> chapters -> verses (index 0 = chapter 1 / verse 1; ""
 for a verse the translation leaves out). Imported from USFM (a .zip of
-book files, e.g. eBible.org), VPL ("GEN 1:1 text" lines) or Zefania XML.
+book files, e.g. eBible.org), VPL ("GEN 1:1 text" lines) or Zefania XML,
+or as such a JSON file (one, or several in a .zip), e.g. converted from
+BibleShow with tools/convert_bibleshow.py. The files can also simply be
+copied into ``bibles/``.
+
+Bible texts are licensed: they live only in the data folder of the PC,
+never in the repository or the release (tests/test_no_bible_data.py).
 """
 
 from __future__ import annotations
@@ -20,7 +26,8 @@ import re
 import threading
 import zipfile
 from pathlib import Path
-from typing import Dict, List, NamedTuple, Optional
+from collections import OrderedDict
+from typing import Dict, List, NamedTuple, Optional, Tuple
 from xml.etree import ElementTree
 
 from ..jsonstore import write_json_atomic
@@ -33,6 +40,8 @@ log = logging.getLogger("mixer.bible")
 TRANSLATION_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 MAX_IMPORT_BYTES = 40 * 1024 * 1024
 MAX_VERSES_SHOWN = 200   # one passage (a long chapter range is refused, not cut)
+DEFAULT_TRANSLATION = "sch2000"   # Schlachter 2000, when nothing is chosen
+KEEP_LOADED = 2          # translations kept in memory (about 30 MB each)
 
 
 class Verse(NamedTuple):
@@ -51,7 +60,7 @@ class Translation:
         self.books: Dict[str, List[List[str]]] = data["books"]
 
     def info(self) -> dict:
-        verses = sum(len(chapter) for chapters in self.books.values() for chapter in chapters)
+        verses = sum(1 for chapters in self.books.values() for chapter in chapters for verse in chapter if verse)
         return {"id": self.id, "name": self.name, "abbreviation": self.abbreviation,
                 "license": self.license, "source": self.source, "books": len(self.books), "verses": verses}
 
@@ -90,12 +99,15 @@ class Translation:
 
 
 class Library:
-    """The translations in ``folder`` (loaded on first use, kept in memory)."""
+    """The translations in ``folder``. A translation is loaded on first use
+    and the last KEEP_LOADED stay in memory; the list reads each file once
+    (again only when it changes) and keeps just its info."""
 
     def __init__(self, folder: Path) -> None:
         self.folder = folder
         self._lock = threading.Lock()
-        self._loaded: Dict[str, Translation] = {}
+        self._loaded: "OrderedDict[str, Translation]" = OrderedDict()
+        self._infos: Dict[str, Tuple[Tuple[int, int], dict]] = {}
 
     def _path(self, translation_id: str) -> Path:
         if not TRANSLATION_ID_RE.match(translation_id):
@@ -109,39 +121,67 @@ class Library:
         return sorted(p.stem for p in self.folder.glob("*.json") if TRANSLATION_ID_RE.match(p.stem))
 
     def list(self) -> List[dict]:
+        """Info of every usable translation, by name."""
         out = []
-        if not self.folder.is_dir():
-            return out
-        for path in sorted(self.folder.glob("*.json")):
+        for translation_id in self.ids():
+            path = self._path(translation_id)
             try:
-                out.append(self.get(path.stem).info())
-            except BibleError as exc:
+                stat = path.stat()
+                stamp = (stat.st_mtime_ns, stat.st_size)
+                known = self._infos.get(translation_id)
+                if known is None or known[0] != stamp:
+                    with self._lock:
+                        loaded = self._loaded.get(translation_id) if known is None else None
+                        if known is not None:
+                            self._loaded.pop(translation_id, None)   # the file changed
+                    info = (loaded or self._read(path)).info()
+                    self._infos[translation_id] = (stamp, info)
+                out.append(self._infos[translation_id][1])
+            except (OSError, BibleError) as exc:
                 log.error("Bible translation %s unusable: %s", path.name, exc)
-        return out
+        return sorted(out, key=lambda info: (info["name"].casefold(), info["id"]))
+
+    def default_id(self) -> Optional[str]:
+        """The translation used when none is chosen: Schlachter 2000, else the first."""
+        ids = self.ids()
+        if DEFAULT_TRANSLATION in ids:
+            return DEFAULT_TRANSLATION
+        listed = self.list()
+        return listed[0]["id"] if listed else None
+
+    def _read(self, path: Path) -> Translation:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            translation = Translation(_checked(data))
+        except FileNotFoundError as exc:
+            raise BibleError(f"Übersetzung {path.stem} ist nicht installiert") from exc
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise BibleError(f"Übersetzung {path.stem} ist beschädigt: {exc}") from exc
+        if translation.id != path.stem:
+            raise BibleError(f"{path.name}: die Datei hat die ID {translation.id}")
+        return translation
 
     def get(self, translation_id: str) -> Translation:
         with self._lock:
             cached = self._loaded.get(translation_id)
             if cached is not None:
+                self._loaded.move_to_end(translation_id)
                 return cached
-            path = self._path(translation_id)
-            try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-                translation = Translation(_checked(data))
-            except FileNotFoundError as exc:
-                raise BibleError(f"Übersetzung {translation_id} ist nicht installiert") from exc
-            except (OSError, ValueError, KeyError, TypeError) as exc:
-                raise BibleError(f"Übersetzung {translation_id} ist beschädigt: {exc}") from exc
+            translation = self._read(self._path(translation_id))
             self._loaded[translation_id] = translation
+            while len(self._loaded) > KEEP_LOADED:
+                self._loaded.popitem(last=False)
             return translation
 
     def save(self, data: dict) -> dict:
         data = _checked(data)
         path = self._path(data["id"])
         self.folder.mkdir(parents=True, exist_ok=True)
-        write_json_atomic(path, data)
+        # Compact: a whole Bible is 4-5 MB this way.
+        write_json_atomic(path, data, indent=None, separators=(",", ":"), ensure_ascii=False)
         with self._lock:
             self._loaded.pop(data["id"], None)
+        self._infos.pop(data["id"], None)
         log.info("Bible translation %s (%s) installed", data["id"], data.get("name"))
         return self.get(data["id"]).info()
 
@@ -149,6 +189,7 @@ class Library:
         path = self._path(translation_id)
         with self._lock:
             self._loaded.pop(translation_id, None)
+        self._infos.pop(translation_id, None)
         try:
             path.unlink()
         except FileNotFoundError as exc:
@@ -280,6 +321,38 @@ def _zefania_text(element) -> str:
             parts.append(_zefania_text(child))
         parts.append(child.tail or "")
     return "".join(parts)
+
+
+def import_translations(name: str, data: bytes) -> List[dict]:
+    """Whole translations (our JSON format, with id and name): one .json, or
+    every .json in a .zip. [] when the upload is a text format instead."""
+    if len(data) > MAX_IMPORT_BYTES:
+        raise BibleError("Datei ist zu groß")
+    lower = name.lower()
+    if lower.endswith(".json"):
+        return [_translation_json(name, data)]
+    if not lower.endswith(".zip"):
+        return []
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(data))
+    except zipfile.BadZipFile as exc:
+        raise BibleError("ZIP-Datei nicht lesbar") from exc
+    infos = [info for info in archive.infolist() if not info.is_dir() and info.filename.lower().endswith(".json")
+             and not info.filename.startswith("__MACOSX")]
+    if sum(info.file_size for info in infos) > 4 * MAX_IMPORT_BYTES:
+        raise BibleError("ZIP-Inhalt ist zu groß")
+    return [_translation_json(info.filename, archive.read(info)) for info in infos]
+
+
+def _translation_json(name: str, data: bytes) -> dict:
+    try:
+        parsed = json.loads(data.decode("utf-8-sig"))
+    except (UnicodeDecodeError, ValueError) as exc:
+        raise BibleError(f"{name}: kein gültiges JSON") from exc
+    try:
+        return _checked(parsed)
+    except BibleError as exc:
+        raise BibleError(f"{name}: {exc}") from exc
 
 
 def import_file(name: str, data: bytes) -> dict:

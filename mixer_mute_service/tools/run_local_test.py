@@ -355,7 +355,10 @@ def main() -> None:
     if args.bible_fixture:
         from app.bible.store import Library
         from tests.bible_fixture import translation
-        Library(args.data / "bibles").save(translation("test"))
+        library = Library(args.data / "bibles")
+        library.save(translation("test"))
+        # A second one, so the translation select in the Bibel section shows
+        library.save({**translation("test2"), "name": "Testbibel 2", "abbreviation": "TEST2"})
     os.environ.setdefault("DESKTOP_AGENT_TOKEN", "local-test")
 
     fakes = install_fakes()
