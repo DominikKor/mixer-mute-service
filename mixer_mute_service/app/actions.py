@@ -22,7 +22,7 @@ from typing import Optional
 
 from fastapi import Request
 
-from . import agent_features, display_agent, documents, fade_mutes
+from . import agent_features, display_agent, documents, fade_mutes, media
 from .companion_buttons import CATALOG_ONLY_IDS, COMPANION_BUTTONS_BY_ID, resolve_alias
 from .display_agent import AgentError
 from .file_actions import (PLAYER_FAILURE_PREFIX, is_file_action, no_file_reason, run_file_action,
@@ -284,6 +284,8 @@ async def _tracked_start(request: Request, profile_id: str, profile, send) -> di
         answer = await send({})
     if answer.get("ok") is not False:
         shown.accepted(profile_id, profile.target_ip, profile.kind, stamp)
+        if profile.kind != "program":
+            media.note_started(request.app.state, profile.target_ip)  # its media dock line at once
     return answer
 
 

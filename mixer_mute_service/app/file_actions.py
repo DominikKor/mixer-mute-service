@@ -129,6 +129,10 @@ async def run_file_action(request: Request, value: str) -> Tuple[dict, int]:
             return {"ok": False, "reason": await no_file_reason(request, target, path), "file": name}, 502
         return {**exc.answer(), "file": name}, exc.status
     log.info("FILE %s %s on %s", "play" if kind == "audio" else "open", path, target)
+    if kind != "program":
+        from . import media  # media imports row_files, which imports this module
+
+        media.note_started(request.app.state, target)  # its media dock line at once
     shown = getattr(request.app.state, "shown_profiles", None)
     if kind == "audio" and shown is not None and result.get("ok", True) is not False:
         # It replaced the music on that PC (app/profile_stops.py).
