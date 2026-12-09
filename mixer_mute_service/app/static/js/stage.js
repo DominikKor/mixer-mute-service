@@ -147,7 +147,7 @@ function setStage(on, animate) {
   }
   const shown = STAGE.current && stagePanel(STAGE.current);
   placeStagePanels();
-  packSections();
+  syncSectionKeys();
   if (on) layoutStage();
   // Back in the columns, the right one starts at the section that was on stage.
   else if (shown) revealSection(shown.dataset.section, false);

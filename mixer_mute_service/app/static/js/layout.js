@@ -31,12 +31,13 @@ const SECTION_ICONS = {
 const SECTION_ICON_DEFAULT = '<circle cx="12" cy="12" r="7.5"/>';
 const SECTION_FIXED = "program";        // the left column's section: never moved, never folded
 const SECTION_SPY_LINE_PX = 96;         // a section is "in view" once its top is above this line
-const SECTION_JUMP_SETTLE_MS = 900;     // a jump's smooth scroll: the spy waits this long
+const SECTION_JUMP_QUIET_MS = 400;      // a jump's smooth scroll has ended after this long without a scroll step (or at scrollend)
+const SECTION_JUMP_MAX_MS = 3000;       // ... or after this long at most
 
 let SECTION_DEFAULT_ORDER = [];         // the right column's sections as in index.html
 let SECTION_ORDER = [];                 // ... in the user's order
 const SECTION_PANELS = {};              // section -> its panel (they move: stage, order)
-const SECTION_JUMP = { pinned: null, until: 0, raf: 0 };
+const SECTION_JUMP = { pinned: null, until: 0, raf: 0, quiet: 0 };
 
 // The order of the right column from the saved prefs. Earlier versions kept
 // a gallery ({order, widths, ...} in sectionArrangement), rows of sections
@@ -196,7 +197,7 @@ function applySectionOrder(before = null) {
     else stagePlace(column, SECTION_PANELS[section], next ? SECTION_PANELS[next] : null);
   }
   renderSectionJump();
-  packSections();
+  syncSectionKeys();
   if (STAGE.on) scheduleStageLayout();
 }
 
@@ -211,9 +212,8 @@ function moveSection(section, dir, button) {
   if (button && !button.disabled) button.focus({ preventScroll: true });
 }
 
-// Kept for the scripts that call it after they changed a section's size:
-// the sections no longer need placing, only the keys and the spy follow.
-function packSections() {
+// The ▲ ▼ keys and the jump bar follow the order and the view.
+function syncSectionKeys() {
   syncSectionMoveButtons();
   syncSectionJump();
 }
@@ -255,9 +255,18 @@ function jumpToSection(section) {
     saveUiPrefs(p);
   }
   SECTION_JUMP.pinned = section;
-  SECTION_JUMP.until = performance.now() + SECTION_JUMP_SETTLE_MS;
+  // While the column glides there, its key stays lit (not the sections it
+  // passes); the spy takes over once the scroll has ended.
+  SECTION_JUMP.until = performance.now() + SECTION_JUMP_MAX_MS;
   markSectionJump(section);
   revealSection(section, true);
+  sectionJumpQuiet();
+}
+
+// The jump's scroll ends when no scroll step came for SECTION_JUMP_QUIET_MS.
+function sectionJumpQuiet() {
+  clearTimeout(SECTION_JUMP.quiet);
+  SECTION_JUMP.quiet = setTimeout(() => { SECTION_JUMP.until = 0; syncSectionJump(); }, SECTION_JUMP_QUIET_MS);
 }
 
 // Scroll the right column so the section's head is at its top ("start"),
@@ -315,16 +324,24 @@ function initSectionSpy() {
   box.addEventListener("scroll", () => {
     // A delete question anchored in the column does not follow its key.
     if (typeof DELETE_CONFIRM !== "undefined" && DELETE_CONFIRM && box.contains(DELETE_CONFIRM.anchor)) closeDeleteConfirm(false);
+    if (SECTION_JUMP.until) sectionJumpQuiet();
     if (SECTION_JUMP.raf) return;
     SECTION_JUMP.raf = requestAnimationFrame(() => { SECTION_JUMP.raf = 0; syncSectionJump(); });
   }, { passive: true });
   // Scrolling by hand ends the pin of the last jump.
-  const manual = () => { SECTION_JUMP.pinned = null; SECTION_JUMP.until = 0; };
+  const manual = () => { SECTION_JUMP.pinned = null; SECTION_JUMP.until = 0; clearTimeout(SECTION_JUMP.quiet); };
   box.addEventListener("wheel", manual, { passive: true });
   box.addEventListener("touchmove", manual, { passive: true });
   box.addEventListener("keydown", event => {
     if (["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", " "].includes(event.key)) manual();
   });
+  // Where the browser says so, the jump's scroll ends at once.
+  box.addEventListener("scrollend", () => {
+    if (!SECTION_JUMP.until) return;
+    clearTimeout(SECTION_JUMP.quiet);
+    SECTION_JUMP.until = 0;
+    syncSectionJump();
+  });
   new ResizeObserver(() => syncSectionJump()).observe(box);
-  setTimeout(syncSectionJump, SECTION_JUMP_SETTLE_MS);
+  setTimeout(syncSectionJump, 1000);   // once the first contents are in
 }
