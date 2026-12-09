@@ -270,6 +270,25 @@ class StepOrderTests(unittest.TestCase):
             self.assertEqual(f.events.order(), ["freeze"])  # one Freeze press toggles it back; the second is a no-op
             self.assertIs(f.client.get("/beamer/state").json()["frozen"], False)
 
+    def test_an_empty_song_step_runs_nothing_and_is_no_error(self):
+        # A new row starts with an empty Liedtext step (the song is chosen on it):
+        # until then it is skipped quietly, and a freeze after it still runs.
+        with Fixture(self) as f:
+            item = f.create(desktop=["@song", TRANSLATION_STEP, "@freeze"])
+            self.assertEqual((item["desktop"][0], item["song"]), ("@song", None))
+            answer = f.play(item)
+            self.assertTrue(answer["ok"], answer)
+            self.assertEqual(f.events.order(), ["/display", "freeze"])
+            self.assertTrue(answer["areas"]["desktop"]["ok"], answer)
+            self.assertIsNone(answer["areas"]["desktop"].get("reason"))
+            self.assertNotIn("song", answer["areas"])
+            only = f.create(desktop=["@song"])  # nothing else: nothing to run, nothing failed
+            f.events.log.clear()
+            answer = f.play(only)
+            self.assertTrue(answer["ok"], answer)
+            self.assertEqual(f.events.order(), [])  # (only the row before's file is closed)
+            self.assertNotIn("desktop", answer["areas"])
+
     def test_unknown_freeze_state_sends_nothing(self):
         with Fixture(self) as f:
             f.freeze_times_out()

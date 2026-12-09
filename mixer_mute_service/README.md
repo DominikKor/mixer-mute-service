@@ -904,9 +904,16 @@ rückt er vor, **✕** entfernt ihn:
   Ist der Beamer am Gerät selbst eingefroren, dort ebenso. Aufgetaut wird nur durch
   einen Schritt *Beamer auftauen* oder die Taste. Solange er eingefroren ist,
   zeigen der Programmkopf („Beamer eingefroren“) und der Steuerung-Bereich das an.
-- **Liedtext** (`@song`) – das oben gewählte Lied aus der Liedbibliothek, höchstens
-  einmal. Wird ein Lied gewählt, kommt der Schritt ans Ende; wird es entfernt,
-  geht er mit.
+- **Liedtext** (`@song`) – das Lied des Programmpunkts aus der Liedbibliothek,
+  höchstens einmal. Das Lied wird **auf diesem Schritt** gewählt: antippen öffnet
+  die Liedsuche, der Schritt zeigt dann „Liedtext · GHS 123 · Titel“, ohne Lied
+  „Liedtext · Lied wählen…“. „Kein Lied“ in der Suche leert ihn, sein ✕ entfernt
+  ihn mitsamt dem Lied. Ein **neuer Programmpunkt** beginnt mit einem leeren
+  Liedtext-Schritt; leer läuft er nicht (still übersprungen, keine Fehlermeldung,
+  nicht in den Chips der Zeile). Bekommt eine Zeile ein Lied aus Vorlage oder
+  Gottesdienstablauf, bekommt sie den Schritt (am Ende, falls sie keinen hat).
+  Ältere Zeilen mit Lied ohne Schritt zeigen ihn am Ende (so lief das Lied schon).
+  In einem Shortcut steht der Schritt für das Lied der Zeile, in die er geladen wird.
 
 Ablauf: Mischpult, Licht und Kameras wie bisher; dann *Beamer* (hide / unhide,
 vor allen Schritten), dann die Schritte. Schritte auf demselben PC laufen
@@ -1141,9 +1148,9 @@ Bildschirm. Ein ungültiger oder doppelter Bildschirm in `song_display.json`
 fällt allein weg. Im Test-Dienst spielt `--dead-agent IP` einen PC, dessen
 Agent aus ist (jeder Aufruf hängt bis zum Timeout).
 
-Ein Programmpunkt bekommt sein Lied in der Spalte *Liedtext* („♪ Lied wählen“,
-Suche nach Titel oder Liederbuch-Nummer; eine eingetippte Nummer zeigt die Lieder
-mit genau dieser Nummer zuerst); beim Start zeigt er die erste Folie.
+Ein Programmpunkt bekommt sein Lied auf seinem Desktop-Schritt *Liedtext* („Lied
+wählen…“, Suche nach Titel oder Liederbuch-Nummer; eine eingetippte Nummer zeigt die
+Lieder mit genau dieser Nummer zuerst); beim Start zeigt er die erste Folie.
 Die Steuerung dafür ist der eigene Bereich **Liedanzeige**: eine 16:9-Vorschau,
 alle Folien als Miniaturen (antippen = anzeigen), **Zurück / Weiter / Schwarz /
 Aus** sowie *Lied zeigen…*, *Neues Lied…* und *Einstellungen…*. Er wird wie
