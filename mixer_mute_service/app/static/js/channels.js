@@ -11,15 +11,26 @@
 const FADER_SEND_MS = 100;
 const FADER_HOLD_MS = 1500;  // after a local move, ignore polled positions this long
 const FADER_CAP_PX = 28;     // must match .fader-cap height
-// Fine adjustment: with the finger (or mouse) this far beside the strip's
-// middle, or Shift held, the cap follows at a fifth of the speed. Only the
-// way a drag is turned into a position changes; the same guarded fader
-// command as always carries it.
-const FADER_FINE_PX = 56;
+// Fine adjustment: with the finger (or mouse) well beside the cap, or Shift
+// held, the cap follows at a fifth of the speed. Measured from the cap's own
+// centre, the same distance on both sides, with hysteresis so a fast diagonal
+// pull does not flicker in and out. Only the way a drag is turned into a
+// position changes; the same guarded fader command as always carries it.
+const FADER_FINE_ON_PX = 60;   // this far beside the cap: fine
+const FADER_FINE_OFF_PX = 40;  // back within this: normal again
 const FADER_FINE = 0.2;
 
-function faderFine(rect, clientX, shiftKey) {
-  return shiftKey || Math.abs(clientX - (rect.left + rect.width / 2)) > FADER_FINE_PX;
+function faderFine(capX, clientX, shiftKey, wasFine) {
+  if (shiftKey) return true;
+  const off = Math.abs(clientX - capX);
+  return wasFine ? off > FADER_FINE_OFF_PX : off > FADER_FINE_ON_PX;
+}
+
+// One pointer move of a drag: the new position and mode. The move is
+// relative (only the vertical distance since the last move counts), so
+// switching between normal and fine never makes the fader jump.
+function faderDragStep(value, dy, travel, fine) {
+  return value - (dy / travel) * FADER_MAX * (fine ? FADER_FINE : 1);
 }
 const FADERS = {};           // channel -> fader controller state
 
@@ -100,6 +111,7 @@ async function pumpFader(f) {
 function endFaderDrag(f) {
   if (!f.dragging) return;
   f.dragging = false;
+  f.fine = false;
   f.el.classList.remove("dragging", "fine");
   f.holdUntil = Date.now() + FADER_HOLD_MS;
 }
@@ -108,7 +120,7 @@ function attachFader(ch, el, dbEl) {
   const f = {
     ch, el, db: dbEl, cap: el.querySelector(".fader-cap"), value: null,
     dragging: false, lastY: 0, holdUntil: 0, pending: null, inflight: false,
-    lastSent: 0, timer: null, failed: false, state: null,
+    lastSent: 0, timer: null, failed: false, state: null, capX: 0, fine: false,
   };
   FADERS[ch] = f;
   setFaderVisual(f, null);
@@ -123,6 +135,9 @@ function attachFader(ch, el, dbEl) {
     f.dragging = true;
     f.failed = false;
     f.lastY = e.clientY;
+    const cap = f.cap.getBoundingClientRect();
+    f.capX = cap.left + cap.width / 2;  // the cap only moves up and down
+    f.fine = false;
     el.classList.add("dragging");
     el.focus({ preventScroll: true });
   });
@@ -133,9 +148,9 @@ function attachFader(ch, el, dbEl) {
     const travel = (el.clientHeight - FADER_CAP_PX) * (rect.height / el.clientHeight || 1);
     const dy = e.clientY - f.lastY;
     f.lastY = e.clientY;
-    const fine = faderFine(rect, e.clientX, e.shiftKey);
-    el.classList.toggle("fine", fine);
-    moveFaderTo(f, f.value - (dy / travel) * FADER_MAX * (fine ? FADER_FINE : 1));
+    f.fine = faderFine(f.capX, e.clientX, e.shiftKey, f.fine);
+    el.classList.toggle("fine", f.fine);
+    moveFaderTo(f, faderDragStep(f.value, dy, travel, f.fine));
   });
   for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
     f.cap.addEventListener(type, () => {

@@ -749,10 +749,10 @@ function buildPersonsHtml() {
             <span class="led${allMuted ? " mute" : ""}" title="${allMuted ? "alle Kanäle gemutet" : "nicht alle Kanäle gemutet"}"></span>
           </button>
         </div>
-        <button data-action="person-mute" data-pid="${pid}" class="person-key group-mute${keys.all ? " lit" : ""}${muteLocked ? " locked" : ""}" aria-pressed="${keys.all}"
-          title="${keys.all ? "Alle Kanäle der Gruppe sind gemutet" : "Alle Kanäle der Gruppe muten"}">Mute</button>
-        <button data-action="person-solo" data-pid="${pid}" class="person-key group-solo${keys.soloed ? " lit" : ""}${soloLocked ? " locked" : ""}" aria-pressed="${keys.soloed}"
-          title="${keys.soloed ? "Nur diese Gruppe ist offen" : "Diese Gruppe öffnen, alle anderen Kanäle muten (außer Immer an)"}">Solo</button>
+        <button data-action="person-mute" data-pid="${pid}" class="person-key group-mute${keys.all ? " lit" : ""}${muteLocked ? " locked" : ""}${keys.unknown ? " unknown" : ""}" aria-pressed="${keys.unknown ? "mixed" : keys.all}"
+          title="${keys.unknown ? "Zustand unbekannt: " + escapeAttr(keys.lock.text) : keys.all ? "Alle Kanäle der Gruppe sind gemutet" : "Alle Kanäle der Gruppe muten"}">Mute</button>
+        <button data-action="person-solo" data-pid="${pid}" class="person-key group-solo${keys.soloed ? " lit" : ""}${soloLocked ? " locked" : ""}${keys.unknown ? " unknown" : ""}" aria-pressed="${keys.unknown ? "mixed" : keys.soloed}"
+          title="${keys.unknown ? "Zustand unbekannt: " + escapeAttr(keys.lock.text) : keys.soloed ? "Nur diese Gruppe ist offen" : "Diese Gruppe öffnen, alle anderen Kanäle muten (außer Immer an)"}">Solo</button>
         ${menuButtonHtml(`${person.name}: bearbeiten, umbenennen, Use All, Kanal-Einstellungen, duplizieren, löschen`, `person:${person.id}`, `data-person-menu="${pid}"`)}
       </div>
       ${lockedLine}

@@ -40,6 +40,32 @@ class FakeCameraTests(unittest.TestCase):
             self.assertEqual(json.loads(path.read_text(encoding="utf-8")), mine)
 
 
+class RealServiceHasNoFakeRoutesTests(unittest.TestCase):
+    """The /_fake fault switches exist only in tools/run_local_test.py: the
+    service itself (app.main.app, as the Windows service runs it) has none."""
+
+    def test_no_fake_route_in_the_service(self):
+        from tests.helpers import app_client
+
+        def paths(routes, prefix=""):
+            for route in routes:
+                path = prefix + getattr(route, "path", "")
+                yield path
+                inner = (getattr(route, "routes", None)  # a router (or its included copy, newer FastAPI)
+                         or getattr(getattr(route, "original_router", None), "routes", None)
+                         or getattr(getattr(route, "app", None), "routes", None))
+                if inner:
+                    yield from paths(inner, path)
+
+        with app_client() as (client, _folder):
+            found = list(paths(client.app.routes))
+            self.assertIn("/state", found)   # the walk reaches the mounted routes
+            self.assertFalse([p for p in found if "_fake" in p], found)
+            self.assertEqual(client.get("/_fake").status_code, 404)
+            for path in ("/_fake/mixer/off", "/_fake/mixer/console?ch=1&muted=1", "/_fake/device/obs/off"):
+                self.assertIn(client.post(path).status_code, (404, 405), path)
+
+
 class FakeFaultRouteTests(unittest.TestCase):
     """/_fake/...: switched faults reach the fake mixer and fake devices, and the
     routes win over the page's static files mounted at /."""

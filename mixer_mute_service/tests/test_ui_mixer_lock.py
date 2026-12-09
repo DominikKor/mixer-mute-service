@@ -108,10 +108,15 @@ class MixerLockTests(unittest.TestCase):
         self.assertEqual((lock["kind"], lock["text"]), ("offline", "Alle Kanäle gesperrt"))
         self.assertEqual(self.fn("lockedChannels", state(old), False), [])
         self.assertEqual(self.fn("channelLockReason", state(old), 2, False), "Faderwert von vor dem Neuverbinden")
-        # Mixed reasons: still one line, the most common reason first.
+        # Mixed reasons: one line saying so; each strip keeps its own reason
+        # (a toast never names another channel's reason).
         old[3] = channel(reason="no fader value known")
         lock = self.fn("mixerLock", state(old), False)
-        self.assertEqual(lock["reason"], "Faderwert von vor dem Neuverbinden")
+        self.assertEqual(lock["text"], "Alle Kanäle gesperrt (verschiedene Gründe)")
+        self.assertIn("Faderwert unbekannt", lock["detail"])
+        self.assertEqual(self.fn("channelLockReason", state(old), 3, False), "Faderwert unbekannt")
+        self.assertEqual(self.fn("channelLockReason", state(old), 1, False), "Faderwert von vor dem Neuverbinden")
+        self.assertEqual(self.fn("lockedChannels", state(old), False), [])
         # One channel free: listed one by one.
         old[3] = channel()
         self.assertIsNone(self.fn("mixerLock", state(old), False))
@@ -136,6 +141,40 @@ class MixerLockTests(unittest.TestCase):
         unknown = {1: channel(muted=None, reason="mute state unknown"), 2: channel(muted=True)}
         g = self.fn("groupKeyState", state(unknown), [1, 2], False)
         self.assertEqual((g["muted"], g["all"]), (1, False))   # an unknown channel never counts as muted
+
+    def test_group_solo_counts_always_on_channels_of_the_group(self):
+        # groups.js soloPersonChannels unmutes an "Immer an" channel of the
+        # group (only the main output is left out): the Solo key shows and
+        # locks by the same channels.
+        chans = {1: channel(muted=False), 2: channel(muted=True, always_on=True), 3: channel(muted=True),
+                 4: channel(muted=False, main_output=True)}
+        g = self.fn("groupKeyState", state(chans), [1, 2, 4], False)
+        self.assertFalse(g["soloed"])                      # 2 is muted: Solo would open it
+        self.assertEqual(g["total"], 1)                    # Mute leaves 2 and 4 alone
+        chans[2] = channel(muted=False, always_on=True)
+        self.assertTrue(self.fn("groupKeyState", state(chans), [1, 2, 4], False)["soloed"])
+        chans[2] = channel(muted=None, always_on=True, reason="mute state unknown")
+        g = self.fn("groupKeyState", state(chans), [1, 2, 4], False)
+        self.assertEqual(g["soloLocked"], [{"ch": 2, "reason": "Mute-Status unbekannt"}])
+        self.assertEqual(g["muteLocked"], [])
+        # The main output stays out: muted, it neither blocks nor unlights Solo.
+        chans[2] = channel(muted=False, always_on=True)
+        chans[4] = channel(muted=True, main_output=True, reason="mute state unknown")
+        g = self.fn("groupKeyState", state(chans), [1, 2, 4], False)
+        self.assertTrue(g["soloed"])
+        self.assertEqual(g["soloLocked"], [])
+
+    def test_group_keys_unknown_while_service_or_mixer_gone(self):
+        chans = {1: channel(muted=True), 2: channel(muted=False)}
+        self.assertFalse(self.fn("groupKeyState", state(chans), [1], False)["unknown"])
+        self.assertTrue(self.fn("groupKeyState", state(chans), [1], True)["unknown"])
+        self.assertTrue(self.fn("groupKeyState", state(chans, connected=False), [1], False)["unknown"])
+        # Panic: the values are current, only sending is off.
+        self.assertFalse(self.fn("groupKeyState", state(chans, enabled=False), [1], False)["unknown"])
+        groups = (JS / "groups.js").read_text(encoding="utf-8")
+        self.assertEqual(groups.count('${keys.unknown ? " unknown" : ""}'), 2)
+        css = (STATIC / "css" / "devices.css").read_text(encoding="utf-8")
+        self.assertRegex(css, r"button\.person-key\.unknown \{[^}]*grayscale")
 
     def test_group_keys_are_locked_by_the_channels_they_would_send_to(self):
         chans = {1: channel(muted=False), 2: channel(muted=True),
@@ -172,6 +211,26 @@ class MixerLockTests(unittest.TestCase):
         self.assertIsNone(self.fn("obsSceneState", None, "Cam 1"))
         self.assertIsNone(self.fn("obsSceneState", up, None))
 
+    def test_obs_status_without_answer_is_unknown(self):
+        # controls.js refreshObsStatus: the service did not answer, so the
+        # camera cards show "OBS ?" rather than no badge (= not live).
+        controls = (JS / "controls.js").read_text(encoding="utf-8")
+        start = controls.index("async function refreshObsStatus()")
+        self.js.eval("var OBS_STATUS = null; var ANSWER;"
+                     "var document = { querySelector: function () { return {}; } };"
+                     "function applyObsStatus() {}"
+                     "function api() { return Promise.resolve(ANSWER); }")
+        self.js.eval(controls[start:controls.index("\n}\n", start) + 3])
+        def refresh(answer):
+            self.js.eval(f"ANSWER = {json.dumps(answer)}; refreshObsStatus();")
+            while self.js.execute_pending_job():
+                pass
+            return self.call('obsSceneState(OBS_STATUS, "Cam 1")')
+        self.assertEqual(refresh({"ok": False, "status": 0, "data": {"reason": "service unreachable"}}), "unknown")
+        self.assertEqual(self.call("obsHealthText(OBS_STATUS)"), "OBS: Dienst nicht erreichbar – was live ist, ist unbekannt")
+        self.assertEqual(refresh({"ok": False, "status": 502, "data": None}), "unknown")
+        self.assertEqual(refresh({"ok": True, "status": 200, "data": {"ok": True, "program": "Cam 1"}}), "live")
+
     def test_locked_mute_key_sends_nothing(self):
         app = (JS / "app.js").read_text(encoding="utf-8")
         body = app[app.index("async function toggleChannel(ch)"):]
@@ -189,19 +248,55 @@ class FaderFineTests(unittest.TestCase):
 
     def setUp(self):
         self.js = quickjs.Context()
+        core = (JS / "core.js").read_text(encoding="utf-8")
+        self.js.eval(re.search(r"(?m)^const FADER_MAX = .*;$", core).group(0))
         self.js.eval((JS / "channels.js").read_text(encoding="utf-8"))
 
-    def fine(self, x, shift=False):
-        return self.js.eval(f"faderFine({{left: 100, width: 70}}, {x}, {json.dumps(shift)})")
+    def fine(self, x, shift=False, was=False):
+        # Cap centre at x = 141 (fader left 100 + cap at 41 px).
+        return self.js.eval(f"faderFine(141, {x}, {json.dumps(shift)}, {json.dumps(was)})")
 
-    def test_on_the_strip_normal_beside_it_fine(self):
-        self.assertFalse(self.fine(135))        # middle of the strip
-        self.assertFalse(self.fine(100))        # its edge
-        self.assertTrue(self.fine(200))         # a finger's width beside it
-        self.assertTrue(self.fine(40))          # the other side too
-        self.assertTrue(self.fine(135, True))   # Shift
+    def test_measured_from_the_cap_the_same_on_both_sides(self):
+        self.assertFalse(self.fine(141))
+        on = self.js.eval("FADER_FINE_ON_PX")
+        for side in (1, -1):
+            self.assertFalse(self.fine(141 + side * on))        # not yet
+            self.assertTrue(self.fine(141 + side * (on + 1)))   # a finger's width beside the cap
+        self.assertTrue(self.fine(141, True))                   # Shift
         self.assertLess(self.js.eval("FADER_FINE"), 0.5)
 
+    def test_hysteresis(self):
+        on, off = self.js.eval("FADER_FINE_ON_PX"), self.js.eval("FADER_FINE_OFF_PX")
+        self.assertLess(off, on)
+        middle = 141 + (on + off) // 2
+        self.assertFalse(self.fine(middle, was=False))   # normal stays normal
+        self.assertTrue(self.fine(middle, was=True))     # fine stays fine
+        self.assertFalse(self.fine(141 - off, was=True))  # back near the cap: normal
+
+    def test_switching_mode_mid_drag_never_jumps(self):
+        # A drag as pointer moves (x, y): the fader only moves by the vertical
+        # distance since the last move, scaled by the mode of that move.
+        def drag(moves, start=500.0, travel=272.0):
+            js = (f"(function () {{ var v = {start}, fine = false, y = {moves[0][1]}, out = [];"
+                  f"  {json.dumps(moves)}.slice(1).forEach(function (m) {{"
+                  f"    fine = faderFine(141, m[0], false, fine);"
+                  f"    v = faderDragStep(v, m[1] - y, {travel}, fine); y = m[1]; out.push([v, fine]); }});"
+                  f"  return JSON.stringify(out); }})()")
+            return json.loads(self.js.eval(js))
+        # Sideways only, in and out of fine mode: the value does not move.
+        steps = drag([(141, 100), (300, 100), (141, 100), (0, 100), (141, 100)])
+        self.assertEqual([round(v, 6) for v, _ in steps], [500.0] * 4)
+        self.assertEqual([f for _, f in steps], [True, False, True, False])
+        # Fast diagonal pull from the cap: stays normal up to the threshold, no
+        # step larger than the vertical distance itself gives.
+        steps = drag([(141, 100), (160, 120), (180, 140), (195, 160)])
+        self.assertEqual([f for _, f in steps], [False, False, False])
+        normal = 20 / 272.0 * 1000
+        for before, (after, _) in zip([500.0] + [v for v, _ in steps], steps):
+            self.assertAlmostEqual(before - after, normal, places=6)
+        # Into fine mode: the next step is a fifth, not a jump.
+        steps = drag([(141, 100), (141, 120), (300, 140)])
+        self.assertAlmostEqual(steps[0][0] - steps[1][0], normal * 0.2, places=6)
 
 if __name__ == "__main__":
     unittest.main()

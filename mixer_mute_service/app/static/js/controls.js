@@ -318,7 +318,9 @@ function applyObsHealth() {
 async function refreshObsStatus() {
   if (!document.querySelector("button.companion-key[data-obs-scene], button.companion-key[data-obs-transition], button.companion-key[data-obs-overlay-scene]")) return;
   const result = await api("GET", "/obs/status");
-  OBS_STATUS = result.ok ? result.data : null;
+  // No answer from the service: what is live is unknown, not "nothing".
+  OBS_STATUS = result.ok ? result.data
+    : { ok: false, reason: (result.data && result.data.reason) || `HTTP ${result.status}` };
   applyObsStatus();
 }
 

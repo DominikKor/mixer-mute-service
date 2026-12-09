@@ -68,15 +68,17 @@ function mixerLock(state, stale) {
       detail: "Das Pult antwortet nicht. Gesperrt, bis es wieder Daten schickt." };
   }
   // Every channel locked (e.g. right after a reconnect, before the console's
-  // first state arrives): one line with the most common reason, not a list.
+  // first state arrives): one line, not a list. perChannel: each strip keeps
+  // its own reason (channelLockReason), only the banner sums them up.
   const reasons = Object.values(state.channels || {}).map(c => c.block_reason);
   if (reasons.length > 1 && reasons.every(Boolean)) {
-    const count = {};
-    for (const r of reasons) count[r] = (count[r] || 0) + 1;
-    const top = Object.keys(count).sort((a, b) => count[b] - count[a])[0];
-    const reason = mixerReasonText(top);
-    return { kind: "offline", text: "Alle Kanäle gesperrt", reason,
-      detail: `${reason.replace(/^./, c => c.toUpperCase())}. Gesperrt, bis das Pult sie wieder meldet.` };
+    const texts = [...new Set(reasons.map(mixerReasonText))];
+    if (texts.length === 1) {
+      return { kind: "offline", perChannel: true, text: "Alle Kanäle gesperrt", reason: texts[0],
+        detail: `${texts[0].replace(/^./, c => c.toUpperCase())}. Gesperrt, bis das Pult sie wieder meldet.` };
+    }
+    return { kind: "offline", perChannel: true, text: "Alle Kanäle gesperrt (verschiedene Gründe)", reason: null,
+      detail: `${texts.join(", ").replace(/^./, c => c.toUpperCase())}. Gesperrt, bis das Pult sie wieder meldet.` };
   }
   return null;
 }
@@ -86,7 +88,7 @@ function mixerLock(state, stale) {
 // checks an older service allows.
 function channelLockReason(state, ch, stale = false) {
   const lock = mixerLock(state, stale);
-  if (lock) return lock.reason;
+  if (lock && !lock.perChannel) return lock.reason;
   const c = state.channels && state.channels[ch];
   if (!c) return "Kanal unbekannt";
   if (c.block_reason) return mixerReasonText(c.block_reason);
@@ -110,19 +112,23 @@ function channelProtected(c) {
 }
 
 // What a mute group's keys show: muted (all / some / none of its switchable
-// channels seen muted), soloed (all of them open and every other switchable
-// channel muted), and the channels that would block each key. The same
-// commands as groups.js sends: Mute mutes the group's channels not seen
-// muted; Solo mutes every other channel not seen muted and unmutes the
-// group's channels not seen open. A channel needing no command blocks nothing.
+// channels seen muted), soloed (all of the group's channels open and every
+// other switchable channel muted), and the channels that would block each
+// key. The same commands as groups.js sends: Mute mutes the group's channels
+// not seen muted, never an "Immer an" channel or the main output; Solo mutes
+// every other channel not seen muted (except "Immer an" and the main output)
+// and unmutes the group's channels not seen open ("Immer an" included, the
+// main output not). A channel needing no command blocks nothing.
+// unknown: the shown state may be old (service or mixer gone, reconnected).
 function groupKeyState(state, channels, stale = false) {
   const chans = (state && state.channels) || {};
   const own = channels.map(Number).filter(ch => !channelProtected(chans[ch]));
+  const soloOwn = channels.map(Number).filter(ch => !(chans[ch] && chans[ch].main_output));
   const muted = own.filter(ch => chans[ch] && chans[ch].muted === true).length;
   const inGroup = new Set(channels.map(Number));
   const others = Object.keys(chans).map(Number).sort((a, b) => a - b)
     .filter(ch => !inGroup.has(ch) && !channelProtected(chans[ch]));
-  const soloed = own.length > 0 && own.every(ch => chans[ch] && chans[ch].muted === false)
+  const soloed = soloOwn.length > 0 && soloOwn.every(ch => chans[ch] && chans[ch].muted === false)
     && others.every(ch => chans[ch].muted === true);
   const lock = mixerLock(state, stale);
   const blocking = (list, skip) => lock ? [] : list
@@ -130,12 +136,13 @@ function groupKeyState(state, channels, stale = false) {
     .map(ch => ({ ch, reason: channelLockReason(state, ch) }))
     .filter(entry => entry.reason);
   const muteLocked = blocking(own, true);
-  const soloLocked = blocking(others, true).concat(blocking(own, false))
+  const soloLocked = blocking(others, true).concat(blocking(soloOwn, false))
     .sort((a, b) => a.ch - b.ch);
   return {
     total: own.length, muted,
     all: own.length > 0 && muted === own.length,
     soloed, lock, muteLocked, soloLocked,
+    unknown: !!lock && lock.kind !== "panic",
   };
 }
 
