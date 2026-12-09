@@ -370,18 +370,46 @@ class ClockTests(unittest.TestCase):
         self.assertEqual(agent.clock_delay_ms(noon + 0.25), 765, "just after the next full second")
         self.assertIn(agent.clock_delay_ms(noon + 0.999), (15, 16, 17))
 
-    def test_size_fills_the_screen(self):
-        px = agent.clock_font_px(440, 100, 1920, 1080)  # "88:88:88" is 4.4 x the size wide
-        self.assertEqual(px, min(int(1920 * 0.86 * 100 / 440), int(1080 * 0.42)))
-        self.assertLessEqual(px * 4.4, 1920 * 0.86 + 1, "never wider than the screen")
-        self.assertLessEqual(agent.clock_font_px(100, 100, 1920, 1080), 1080 * 0.42, "nor taller")
-        self.assertGreaterEqual(agent.clock_font_px(5000, 100, 10, 10), 10)
+    def test_the_line_is_half_the_width(self):
+        # Widths of the page's font at 100 px (digit box 65.58, colon 24.0,
+        # line height 133): the line HH:MM:SS is half the window, a quarter
+        # empty on each side.
+        metrics = (100, 65.58, 24.0, 133)
+        for width, height in ((1920, 1080), (1280, 720), (1376, 1032), (1024, 768)):
+            with self.subTest(size=(width, height)):
+                px = agent.clock_font_px(width, height, *metrics)
+                line = agent.clock_line_width(px, 65.58 * px / 100, 24.0 * px / 100)
+                self.assertAlmostEqual(line, width / 2, delta=width * 0.01)
+                self.assertLessEqual(133 * px / 100, height * 0.6, "fits the window's height")
+                centres, _y = agent.clock_positions(width, height, px, 65.58 * px / 100, 24.0 * px / 100)
+                spacing = agent.CLOCK_LETTER_SPACING * px
+                left = centres[0] - 65.58 * px / 200 + spacing / 2
+                self.assertAlmostEqual(left, width / 4, delta=width * 0.01, msg="a quarter empty on the left")
 
-    def test_fade_and_font(self):
-        self.assertEqual(agent.clock_fade_color(0), "#000000")
-        self.assertEqual(agent.clock_fade_color(agent.CLOCK_FADE_STEPS), "#ffffff")
-        self.assertEqual(agent._clock_family(["Arial", "consolas"]), "consolas")
-        self.assertEqual(agent._clock_family(["Arial"]), "TkFixedFont")
+    def test_a_very_wide_window_caps_the_height(self):
+        px = agent.clock_font_px(3840, 800, 100, 65.58, 24.0, 133)
+        self.assertAlmostEqual(133 * px / 100, 800 * agent.CLOCK_HEIGHT_SHARE, delta=2, msg="at most 60 % high")
+        line = agent.clock_line_width(px, 65.58 * px / 100, 24.0 * px / 100)
+        self.assertLess(line, 3840 / 2, "narrower than half then")
+
+    def test_layout_as_on_the_clock_page(self):
+        # Measured there at 1920 x 1080: digits in 94.43 px boxes, the line
+        # 650 px wide from x = 635, its box from y = 438 (170 high).
+        centres, y = agent.clock_positions(1920, 1080, 144, 94.43, 34.6)
+        spacing = 7.2
+        left = centres[0] - 94.43 / 2 + spacing / 2
+        right = centres[-1] + 94.43 / 2 + spacing / 2
+        self.assertAlmostEqual(left, 635, delta=1)
+        self.assertAlmostEqual(right - left, 650, delta=1)
+        self.assertAlmostEqual(y, 438 + 170 / 2, delta=2, msg="a little above the middle (the hidden date)")
+        self.assertAlmostEqual(centres[1] - centres[0], 94.43, places=6, msg="every digit as wide as the widest")
+        self.assertAlmostEqual(centres[2], 635 + 2 * 94.43 + 34.6 / 2, delta=1)
+
+    def test_colours_and_font(self):
+        self.assertEqual((agent.CLOCK_BACKGROUND, agent.CLOCK_COLOR), ("#0d1117", "#e6edf3"))
+        self.assertEqual(agent._clock_family(["Arial", "segoe ui", "Roboto"]), "segoe ui", "Segoe UI on Windows")
+        self.assertEqual(agent._clock_family(["Arial"]), "Arial")
+        self.assertEqual(agent._clock_family([]), "TkDefaultFont")
 
     def test_clock_requests_are_shown_and_closed_like_an_image(self):
         shown = []
@@ -417,7 +445,7 @@ class ClockTests(unittest.TestCase):
         root = Root()
         saved = dict(agent._clock)
         try:
-            agent._clock.update(canvas=canvas, item=1, place=(1, False, 640, 360, 0, 0), ticks=0)
+            agent._clock.update(canvas=canvas, items=list(range(8)), place=(1, False, 640, 360, 0, 0), ticks=0)
             for state in ("zoomed", "iconic", "normal"):
                 root.state_now = state
                 agent._clock_tick(root)
@@ -441,12 +469,18 @@ class ClockTests(unittest.TestCase):
                     patch.object(agent.os, "name", "posix"):
                 agent._show_clock(root, profile)
                 canvas = agent._clock["canvas"]
-                self.assertRegex(canvas.itemcget(agent._clock["item"], "text"), r"^\d\d:\d\d:\d\d$")
+                text = "".join(canvas.itemcget(item, "text") for item in agent._clock["items"])
+                self.assertRegex(text, r"^\d\d:\d\d:\d\d$")
+                self.assertEqual(canvas.cget("background"), "#0d1117")
+                self.assertEqual(canvas.itemcget(agent._clock["items"][0], "fill"), "#e6edf3")
                 self.assertIsNotNone(agent._clock["job"], "the next second is scheduled")
                 agent._show_clock(root, profile)  # shown again where it runs: nothing redone
                 font = agent._clock_layout(root, 1000, 400)  # resized (a framed window maximised)
-                self.assertEqual(canvas.coords(agent._clock["item"]), [500.0, 200.0], "centred again")
-                self.assertLessEqual(-font[1], 400 * agent.CLOCK_HEIGHT_SHARE)
+                self.assertEqual(font[2], "bold")
+                self.assertLessEqual(-font[1], 400 * 0.6, "never taller than the window allows")
+                xs = [canvas.coords(item)[0] for item in agent._clock["items"]]
+                self.assertTrue(0.38 * 1000 < xs[-1] - xs[0] < 0.5 * 1000, "the line about half the width")
+                self.assertAlmostEqual((xs[0] + xs[-1]) / 2, 500, delta=4, msg="centred again")
                 root.withdraw()  # a song's "hide" took the window away
                 agent._show_clock(root, profile)
                 self.assertEqual(root.state(), "normal", "shown again, not taken for still on screen")
@@ -454,7 +488,7 @@ class ClockTests(unittest.TestCase):
                 self.assertEqual((agent._clock["job"], agent._clock["place"]), (None, None), "stops when hidden")
         finally:
             agent._stop_clock(root)
-            agent._clock.update(canvas=None, item=None)
+            agent._clock.update(canvas=None, items=[])
             root.destroy()
 
 

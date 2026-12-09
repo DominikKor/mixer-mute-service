@@ -11,7 +11,7 @@ let DESKTOP_PROFILES = [];
 let MISSION_SPOTLIGHT = null;
 // kind: taken from the path (profileKindFor); stored: the edited profile as
 // it was ({path, kind, mission_spotlight}), null for a new one.
-const PROFILE_FORM = { mode: "create", id: null, idTouched: false, kind: "file", stored: null, monitors: [1], obsOutput: false, position: "top-left" };
+const PROFILE_FORM = { mode: "create", id: null, idTouched: false, kind: "file", stored: null, monitors: [1], position: "top-left" };
 const MAX_MONITORS = 5;
 const KIND_INFO = {
   image: { placeholder: "I:\\Bilder\\GemeindegabenQR.png",
@@ -43,7 +43,7 @@ const YOUTUBE_HINT = "YouTube-Link erkannt: der Ziel-PC spielt den Ton ohne Fens
 // app/profile_kind.py.
 const PROFILE_CLOCK_PATH = "clock:";
 const WEB_URL_RE = /^https?:\/\/[^\s"<>]+$/i;
-const CLOCK_HINT = "Die eigene Uhr des Display-Agenten: schwarzer Hintergrund, große weiße Uhrzeit mit Sekunden, ohne Bedienelemente. Schließt wie ein Bild.";
+const CLOCK_HINT = "Die eigene Uhr des Display-Agenten, wie lifeofriley.de (Darstellung „Dunkel“): dunkler Hintergrund, helle Uhrzeit mit Sekunden, ohne Bedienelemente. Schließt wie ein Bild.";
 const WEB_HINT = "Webseite: der Ziel-PC öffnet sie in einem eigenen Edge- oder Chrome-Fenster auf dem gewählten Monitor (Vollbild als Kiosk), nie als Tab im Browser des Benutzers. Eine .url-Verknüpfung wird genauso geöffnet.";
 
 function isClockPath(value) {
@@ -161,7 +161,7 @@ function renderMonitorKeys() {
   const multi = profileMultiMonitor();
   if (!multi) PROFILE_FORM.monitors = PROFILE_FORM.monitors.slice(0, 1);
   const count = Math.max(MAX_MONITORS, ...PROFILE_FORM.monitors);
-  if (wrap.children.length !== count + 1) {
+  if (wrap.children.length !== count) {
     wrap.innerHTML = "";
     for (let i = 1; i <= count; i++) {
       const b = document.createElement("button");
@@ -170,32 +170,17 @@ function renderMonitorKeys() {
       b.setAttribute("aria-label", `Monitor ${i}`);
       wrap.appendChild(b);
     }
-    const obs = document.createElement("button");
-    obs.type = "button"; obs.className = "monitor-key obs-output-key";
-    obs.dataset.obsOutput = "true"; obs.textContent = "OBS";
-    obs.setAttribute("aria-label", "Auch als Lower Third in OBS anzeigen");
-    wrap.appendChild(obs);
   }
-  wrap.setAttribute("role", "group");
+  wrap.setAttribute("role", multi ? "group" : "radiogroup");
   wrap.querySelectorAll("[data-monitor]").forEach(b => {
     const on = PROFILE_FORM.monitors.includes(Number(b.dataset.monitor));
     b.setAttribute("role", multi ? "checkbox" : "radio");
     b.setAttribute("aria-checked", String(on));
     b.tabIndex = multi || on ? 0 : -1;
   });
-  const obs = wrap.querySelector("[data-obs-output]");
-  if (obs) {
-    obs.setAttribute("role", "checkbox");
-    obs.setAttribute("aria-checked", String(PROFILE_FORM.obsOutput));
-  }
   $("pf-monitor-hint").textContent = multi
     ? `von links gezählt · mehrere wählbar: ${PROFILE_FORM.kind === "image" ? "gleiches Bild" : "gleiche Seite"} auf jedem`
     : "von links gezählt";
-}
-
-function pickObsOutput() {
-  PROFILE_FORM.obsOutput = !PROFILE_FORM.obsOutput;
-  renderMonitorKeys();
 }
 
 function pickMonitor(n) {
@@ -242,6 +227,7 @@ function syncProfileForm() {
   const fade = $("pf-fade").checked;
   $("pf-fade-text").textContent = fade ? "Ein" : "Aus";
   $("pf-fade-seconds").disabled = !fade;
+  syncMixerChannelsHint();
   renderMonitorKeys();
   const full = $("pf-fullscreen").checked;
   $("pf-fullscreen-text").textContent = full ? "Ein" : "Aus";
@@ -352,13 +338,12 @@ function openProfileDialog(profileId) {
   if (profileId && !existing) return toast("Profil nicht gefunden", false);
   const p = existing || {
     title: "", kind: "file", path: "", args: [], fullscreen: true, monitor: 1, position: "top-left",
-    obs_output: false, obs_lower_third_source: "",
-    fade: false, fade_seconds: 5,
+    fade: false, fade_seconds: 5, mixer_channels: [],
     target_ip: (TARGET_PCS.find(pc => pc.id === "display") || TARGET_PCS[0]).ip,
   };
   Object.assign(PROFILE_FORM, {
     mode: existing ? "edit" : "create", id: existing ? existing.id : null, idTouched: false,
-    kind: p.kind, monitors: p.monitors && p.monitors.length ? [...p.monitors] : [p.monitor], obsOutput: !!p.obs_output, position: p.position,
+    kind: p.kind, monitors: p.monitors && p.monitors.length ? [...p.monitors] : [p.monitor], position: p.position,
     stored: existing ? { path: existing.path || "", kind: existing.kind, mission_spotlight: !!existing.mission_spotlight } : null,
   });
   $("profile-title").textContent = existing ? `Profil bearbeiten` : "Neues Profil";
@@ -372,13 +357,32 @@ function openProfileDialog(profileId) {
   $("pf-fullscreen").checked = !!p.fullscreen;
   $("pf-fade").checked = !!p.fade;
   $("pf-fade-seconds").value = p.fade_seconds ?? 5;
+  $("pf-mixer-channels").value = (p.mixer_channels || []).join(", ");
+  syncMixerChannelsHint();
   $("pf-spotlight").checked = !!p.mission_spotlight;
-  $("pf-obs-lower-third-source").value = p.obs_lower_third_source || "";
   profileFormError(null);
   $("pf-save").disabled = false;
   syncProfileForm();
   $("profile-dialog").showModal();
   $("pf-title").focus();
+}
+
+// "Mischpult-Kanal(e) dieser Audioquelle": the channel(s) the music comes in
+// on. With them, the program mutes them only after the music faded out
+// (app/fade_mutes.py); empty: muted at once with the next row's group.
+function parseMixerChannels(text) {
+  const parts = text.split(/[\s,;]+/).filter(Boolean);
+  if (parts.some(part => !/^\d{1,3}$/.test(part) || Number(part) < 1)) return null;
+  return [...new Set(parts.map(Number))].sort((a, b) => a - b);
+}
+
+function syncMixerChannelsHint() {
+  const channels = parseMixerChannels($("pf-mixer-channels").value);
+  const fade = $("pf-fade").checked;
+  $("pf-mixer-channels-hint").textContent = channels && channels.length
+    ? (fade ? `Beim Weiter: Kanal ${channels.join(", ")} erst nach dem Ausfaden muten`
+      : "Wirkt nur mit Ein-/Ausfaden")
+    : "Leer: beim Weiter mutet die nächste Mute Gruppe den Kanal sofort, die Musik bricht ab";
 }
 
 function readProfileForm() {
@@ -410,17 +414,15 @@ function readProfileForm() {
     fadeSeconds = Number($("pf-fade-seconds").value.replace(",", "."));
     if (!$("pf-fade-seconds").value.trim() || !(fadeSeconds >= 0.5 && fadeSeconds <= 30)) return profileFormError("Dauer: 0,5 bis 30 Sekunden", $("pf-fade-seconds"));
   }
+  const mixerChannels = kind === "audio" ? parseMixerChannels($("pf-mixer-channels").value) : [];
+  if (mixerChannels === null) return profileFormError("Mischpult-Kanäle: Nummern, mit Komma getrennt, z. B. 9, 10", $("pf-mixer-channels"));
   if (PROFILE_FORM.monitors.some(m => m > MAX_MONITORS)) return profileFormError(`Monitor: 1 bis ${MAX_MONITORS}`, $("pf-monitor"));
-  const obsSource = $("pf-obs-lower-third-source").value.trim();
   const monitors = profileMultiMonitor() ? PROFILE_FORM.monitors : PROFILE_FORM.monitors.slice(0, 1);
-  if (PROFILE_FORM.obsOutput && !obsSource) return profileFormError("Für OBS-Ausgabe: OBS-Textquelle muss angegeben werden", $("pf-obs-lower-third-source"));
   return {
     // No kind: the service takes it from the path (as shown in the dialog).
     id, title, path, args, target_ip: ip, fullscreen: $("pf-fullscreen").checked,
     monitor: monitors[0], monitors: monitors.length > 1 ? monitors : [], position: PROFILE_FORM.position,
-    fade, fade_seconds: fadeSeconds, mission_spotlight: spotlight,
-    obs_output: PROFILE_FORM.obsOutput,
-    obs_lower_third_source: obsSource,
+    fade, fade_seconds: fadeSeconds, mixer_channels: mixerChannels, mission_spotlight: spotlight,
   };
 }
 

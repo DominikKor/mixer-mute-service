@@ -277,6 +277,7 @@ function applyObsStatus() {
     else if (shown) key.setAttribute("aria-description", "Bibeltext eingeblendet, Szene nicht live");
     else key.removeAttribute("aria-description");
   }
+  if (typeof syncBibleCamKeys === "function") syncBibleCamKeys();   // js/bible.js
   const ms = status && status.transition ? status.transition.duration_ms : null;
   for (const key of document.querySelectorAll("button.companion-key[data-obs-transition]")) {
     if (typeof ms === "number") key.dataset.value = `${ms} ms`;

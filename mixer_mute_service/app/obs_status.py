@@ -11,12 +11,19 @@ import asyncio
 import time
 from typing import Callable
 
+from .bible.service import resolve_source
 from .companion_buttons import OVERLAY_SOURCES
 from .native_controls import NativeControlError, obs_status_blocking
 
 
 def _fetch() -> dict:
-    return obs_status_blocking(OVERLAY_SOURCES)
+    """The overlays under the source names the keys carry ("@bibel" stays
+    "@bibel", asked as the Bible source in use)."""
+    asked = [(scene, resolve_source(source)) for scene, source in OVERLAY_SOURCES]
+    status = obs_status_blocking(asked)
+    for entry, (_scene, source) in zip(status["overlays"], OVERLAY_SOURCES):
+        entry["obs_source"], entry["source"] = entry["source"], source
+    return status
 
 STATUS_TTL_SECONDS = 1.0
 ERROR_TTL_SECONDS = 5.0

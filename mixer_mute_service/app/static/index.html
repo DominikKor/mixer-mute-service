@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="css/app.css?v=__BUILD_ID__" />
 <link rel="stylesheet" href="css/song-dock.css?v=__BUILD_ID__" />
 <link rel="stylesheet" href="css/media-dock.css?v=__BUILD_ID__" />
+<link rel="stylesheet" href="css/bible.css?v=__BUILD_ID__" />
 </head>
 <body>
 <header>
@@ -166,6 +167,50 @@
           <button id="song-hide-btn" type="button" class="danger" title="Liedfenster schließen">Aus</button>
         </div>
         <div id="song-slides" class="song-slides"></div>
+      </div>
+    </div>
+  </div>
+</section>
+<!-- Bibel: our own Bible overlay (OBS) and the Bibel Cam keys (js/bible.js) -->
+<section id="bible-panel" class="panel bible-panel" data-section="bible">
+  <div class="panel-head">
+    <button class="section-toggle" aria-expanded="true" aria-controls="bible-body">Bibel</button>
+    <div class="panel-tools">
+      <button id="bible-settings-btn" type="button" class="add-key" title="Übersetzung, Aussehen der Einblendung und OBS"><svg class="plus-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 4v6M6 14v6M12 4v2M12 10v10M18 4v10M18 18v2"/><circle cx="6" cy="12" r="2"/><circle cx="12" cy="8" r="2"/><circle cx="18" cy="16" r="2"/></svg>Einstellungen…</button>
+    </div>
+  </div>
+  <div id="bible-body" class="panel-body">
+    <div id="bible-hint" class="bible-hint" role="status" hidden>
+      <span id="bible-hint-text"></span>
+      <button id="bible-hint-btn" type="button">Übersetzung importieren…</button>
+    </div>
+    <div class="bible-live">
+      <div class="bible-stage">
+        <div class="bible-screen">
+          <iframe id="bible-frame" class="bible-frame" src="overlay/bible.html?preview" title="Vorschau der Bibel-Einblendung" tabindex="-1" aria-hidden="true"></iframe>
+          <span id="bible-tag" class="bible-tag">Leer</span>
+        </div>
+      </div>
+      <div class="bible-side">
+        <form id="bible-form" class="bible-entry" novalidate>
+          <input id="bible-ref" class="pf-input" type="text" maxlength="1000" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go"
+                 placeholder="Bibelstelle, z. B. Joh 3,16-18; Röm 8,28" aria-label="Bibelstelle" aria-describedby="bible-status" />
+          <select id="bible-translation" class="pf-input bible-translation" aria-label="Übersetzung" title="Übersetzung" hidden></select>
+          <button id="bible-go" type="submit" class="program-play" title="Diese Stelle live schalten (die Einblendung zeigt sie, sobald Cam 1 / Cam 2 eingeblendet ist)">Live</button>
+        </form>
+        <div id="bible-status" class="bible-status" aria-live="polite"></div>
+        <div id="bible-refs" class="bible-refs"></div>
+        <div class="bible-controls">
+          <button id="bible-prev" type="button" title="Vorherige Seite">◀ Zurück</button>
+          <span id="bible-pos" class="bible-pos" aria-live="polite"></span>
+          <button id="bible-next" type="button" class="program-play" title="Nächste Seite">Weiter ▶</button>
+        </div>
+        <div class="bible-onair">
+          <button type="button" class="companion-key bible-cam" data-bible-cam="native-obs-bible-cam1" data-obs-overlay-scene="Cam 1" data-obs-overlay-source="@bibel">Cam 1<span class="bible-cam-state">einblenden</span></button>
+          <button type="button" class="companion-key bible-cam" data-bible-cam="native-obs-bible-cam2" data-obs-overlay-scene="Cam 2" data-obs-overlay-source="@bibel">Cam 2<span class="bible-cam-state">einblenden</span></button>
+          <button id="bible-clear" type="button" class="danger" title="Stelle entfernen (eine eingeblendete Einblendung wird leer)">Leeren</button>
+        </div>
+        <div id="bible-pages" class="bible-pages"></div>
       </div>
     </div>
   </div>
@@ -548,6 +593,59 @@
   </form>
 </dialog>
 
+<dialog id="bible-dialog" class="update-dialog profile-dialog bible-dialog" aria-labelledby="bible-dialog-title">
+  <form id="bible-settings-form" class="update-body" method="dialog" novalidate>
+    <h3 id="bible-dialog-title">Bibel</h3>
+    <div class="pc-config-head">Übersetzung</div>
+    <div id="bd-translations" class="bd-translations"></div>
+    <div id="bd-remote" class="pf-hint" hidden>Übersetzungen importieren und entfernen geht nur am Dienst-PC selbst (die Bibeltexte sind für diesen PC lizenziert). Auswählen geht überall.</div>
+    <details id="bd-import" class="bd-import">
+      <summary>Übersetzung importieren…</summary>
+      <div class="pf-hint">Übersetzungen als <b>.json</b> (auch mehrere auf einmal oder alle in einem .zip, z. B. aus BibleShow umgewandelt), oder eine Datei von eBible.org bzw. Zefania (.zip mit USFM/VPL, .usfm, .xml, .txt). Sie bleiben auf diesem PC; aus dem Internet wird nichts geladen. <span id="bd-folder"></span></div>
+      <label class="pf-field"><span>Dateien</span><input id="bd-file" class="pf-input" type="file" multiple accept=".json,.zip,.usfm,.sfm,.xml,.txt" /></label>
+      <div id="bd-text-fields" hidden>
+        <div class="pc-config-row">
+          <label class="pf-field"><span>Kürzel (ID)</span><input id="bd-id" class="pf-input mono" type="text" maxlength="40" autocomplete="off" placeholder="z. B. lut1912" /></label>
+          <label class="pf-field"><span>Name</span><input id="bd-name" class="pf-input" type="text" maxlength="80" autocomplete="off" placeholder="Lutherbibel 1912" /></label>
+        </div>
+        <div class="pc-config-row">
+          <label class="pf-field"><span>Anzeige-Kürzel</span><input id="bd-abbr" class="pf-input" type="text" maxlength="20" autocomplete="off" placeholder="LUT1912" /></label>
+          <label class="pf-field"><span>Lizenz</span><input id="bd-license" class="pf-input" type="text" maxlength="200" autocomplete="off" placeholder="Public Domain" /></label>
+        </div>
+      </div>
+      <div class="update-actions"><button id="bd-import-btn" type="button" class="primary">Importieren</button></div>
+    </details>
+    <div class="pc-config-head">Einblendung</div>
+    <div class="bd-options">
+      <div class="pf-field"><span>Form</span>
+        <div class="bd-seg" role="radiogroup" aria-label="Form der Einblendung">
+          <button type="button" role="radio" data-bd-layout="lower">Bauchbinde</button>
+          <button type="button" role="radio" data-bd-layout="full">Ganzes Bild</button>
+        </div></div>
+      <div class="pf-field"><span>Versnummern</span>
+        <div class="bd-seg" role="radiogroup" aria-label="Versnummern">
+          <button type="button" role="radio" data-bd-numbers="true">Zeigen</button>
+          <button type="button" role="radio" data-bd-numbers="false">Aus</button>
+        </div></div>
+      <div class="pf-field"><span>Bibel-Tasten zeigen</span>
+        <div class="bd-seg" role="radiogroup" aria-label="Quelle der Bibel-Tasten">
+          <button type="button" role="radio" data-bd-overlay="mixer">Eigene Einblendung</button>
+          <button type="button" role="radio" data-bd-overlay="bibleshow">BibleShow</button>
+        </div></div>
+    </div>
+    <div class="pc-config-head">OBS</div>
+    <div class="pf-hint">Die Einblendung ist eine Browserquelle „Bibel (Mixer)“ in den Szenen Cam 1 und Cam 2: <span id="bd-url" class="mono"></span></div>
+    <div id="bd-plan" class="update-lcd" hidden></div>
+    <div class="update-actions">
+      <button id="bd-obs-check" type="button">OBS einrichten…</button>
+      <button id="bd-obs-apply" type="button" class="primary" hidden>Jetzt einrichten</button>
+    </div>
+    <div id="bd-error" class="update-lcd err" hidden></div>
+    <div class="update-actions">
+      <button id="bd-close" type="submit" class="primary">Fertig</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="target-pcs-dialog" class="update-dialog companion-create-dialog" aria-labelledby="target-pcs-title">
   <form id="target-pcs-form" class="update-body" novalidate>
     <h3 id="target-pcs-title">Ziel-PCs</h3>
@@ -604,8 +702,6 @@
         <select id="pf-ip" class="pf-input"></select>
         <button type="button" class="pc-edit-btn" data-open-target-pcs title="Namen und IP-Adressen der PCs ändern">PCs…</button>
       </div></div>
-    <label class="pf-field"><span>OBS-Textquelle für Lower Third (optional)</span>
-      <input id="pf-obs-lower-third-source" class="pf-input" maxlength="100" autocomplete="off" placeholder="z. B. Bibeltext" /></label>
     <div id="pf-fade-row" class="pf-fade-row" hidden>
       <div class="pf-field">
         <span class="pf-label">Ein-/Ausfaden</span>
@@ -614,6 +710,9 @@
       </div>
       <label class="pf-field"><span>Dauer (Sekunden)</span>
         <input id="pf-fade-seconds" class="pf-input mono" type="number" min="0.5" max="30" step="0.5" autocomplete="off" /></label>
+      <label class="pf-field pf-mixer-channels"><span>Mischpult-Kanal(e) dieser Audioquelle (optional)</span>
+        <input id="pf-mixer-channels" class="pf-input mono" inputmode="numeric" maxlength="40" autocomplete="off" placeholder="z. B. 9 oder 9, 10" />
+        <span id="pf-mixer-channels-hint" class="pf-hint"></span></label>
     </div>
     <div id="pf-display-row" class="pf-display-row">
       <div class="pf-field">
@@ -728,6 +827,8 @@
   <span>Eine neue Version ist installiert.</span>
   <button type="button" class="primary" onclick="location.reload()">Neu laden</button>
 </div>
+<!-- A mute held for a music fade-out that did not go out (js/app.js renderHeldOpen). -->
+<div id="held-open-banner" class="held-open-banner" role="alert" hidden></div>
 
 <script src="js/core.js?v=__BUILD_ID__"></script>
 <script src="js/menus.js?v=__BUILD_ID__"></script>
@@ -751,6 +852,7 @@
 <script src="js/templates.js?v=__BUILD_ID__"></script>
 <script src="js/song-settings.js?v=__BUILD_ID__"></script>
 <script src="js/lights.js?v=__BUILD_ID__"></script>
+<script src="js/bible.js?v=__BUILD_ID__"></script>
 <script src="js/channel-views.js?v=__BUILD_ID__"></script>
 <script src="js/main.js?v=__BUILD_ID__"></script>
 </body>

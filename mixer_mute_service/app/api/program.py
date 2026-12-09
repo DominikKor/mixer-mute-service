@@ -20,8 +20,8 @@ from fastapi.responses import Response
 from pydantic import ValidationError
 
 from ..camera_program import CAMERAS, DEFAULT_WAIT_SECONDS, obs_scene_names
-from ..bible import BibleError, combined, fetch_verses_async
-from .. import display_agent
+from ..bible.errors import BibleError
+from ..companion_buttons import COMPANION_BUTTONS_BY_ID
 from ..actions import (
     program_area_problems,
     program_conflict_error,
@@ -34,11 +34,14 @@ from ..actions import (
     switches_mutes,
 )
 from ..file_actions import is_file_action, run_file_action
-from ..row_files import (KEY_PREFIX, LOWER_THIRD_PREFIX, STEP_FREEZE, STEP_SONG, STEP_UNFREEZE, fold_legacy, is_via, path_kind,
+from ..row_files import (KEY_PREFIX, STEP_BIBLE, STEP_FREEZE, STEP_SONG, STEP_UNFREEZE, fold_legacy, is_via, path_kind,
                          step_profile, streaming_pc_ips)
 from ..models import ProgramItemRequest, ShortcutRequest
 from ..program_file import Names, annotate, resolve
+from .. import native_controls
 from ..native_controls import NativeControlError
+from .bible import send_screens, show_on_screen
+from ..fade_mutes import hold_for_row
 from ..profile_stops import program_starts, running_steps, stop_previous, stop_started
 from ..program_items import ProgramItemError, unlink_shortcut
 from ..responses import fail, respond, unwrap
@@ -52,7 +55,7 @@ _PROGRAM_FILE_FORMAT = "mixer-mute-service-program"
 _PROGRAM_FILE_VERSION = 1
 _MAX_PROGRAM_FILE_ITEMS = 100
 _PROGRAM_FILE_FIELDS = (
-    "time", "title", "person", "group", "playback", "translation", "lyrics",
+    "time", "title", "person", "group", "group_faders", "playback", "translation", "lyrics",
     "playback_description", "translation_description", "lyrics_description", "song", "light",
     "cam1_preset", "cam2_preset", "camera_wait_seconds", "desktop", "cam1_scene", "cam2_scene", "beamer", "bible",
 )
@@ -309,17 +312,6 @@ async def play_shortcut(shortcut_id: str, request: Request):
         return await _run_steps(request, shortcut, {"shortcut_id": shortcut_id, "title": shortcut["title"]})
 
 
-@router.get("/bible/verse")
-async def bible_verse(reference: str):
-    """Resolve one or more line-/semicolon-separated Bible references."""
-    try:
-        verses = await fetch_verses_async(reference)
-        title, text = combined(verses)
-    except BibleError as exc:
-        return fail(str(exc), 400)
-    return {"ok": True, "verses": verses, "reference": title, "text": text}
-
-
 @router.get("/program/obs-scenes")
 async def program_obs_scenes():
     """The scenes OBS has, in the order of its scene list."""
@@ -332,85 +324,63 @@ async def program_obs_scenes():
 
 @router.post("/program/items/{item_id}/bible/show")
 async def show_program_bible(item_id: str, request: Request, body: dict = Body(...)):
-    """Show Bible references (one or several, as in the row's field) on the
-    screens of this row's Desktop keys, and as a lower third in OBS where a
-    key has its OBS output on."""
+    """One of a row's references (its key under the Bibel field) live: the
+    page of the Bible overlay (OBS shows it with "Bibel Cam N") and the same
+    page on the screens of the row's picture Desktop keys."""
     reference = body.get("reference") if isinstance(body, dict) else None
     if not isinstance(reference, str) or not reference.strip():
         return fail("reference is required", 400)
+    service = getattr(request.app.state, "bible", None)
+    if service is None:
+        return fail("Bibelanzeige nicht verfügbar", 503)
     item = await request.app.state.program_items.get(item_id)
     if item is None:
         return fail("unknown program item", 404)
-    profiles = request.app.state.cfg.desktop_display.profiles
-    profile_ids = []
-    for step in item.get("desktop") or []:
-        profile_id = _bible_step_profile(request, step)
-        if profile_id and profile_id not in profile_ids:
-            profile_ids.append(profile_id)
-    if not profile_ids:
-        return fail("In diesem Programmpunkt ist keine Desktop-Taste für die Anzeige ausgewählt", 400)
     try:
-        title, text = combined(await fetch_verses_async(reference.strip()))
+        await service.show(reference.strip(), item_id)
     except BibleError as exc:
         return fail(str(exc), 400)
-    failures = []
-    destinations = []
-    for profile_id in profile_ids:
-        result, status_code = await _show_bible(request, profiles[profile_id], title, text)
-        if status_code == 200 and result.get("ok") is not False:
-            destinations.append(profile_id)
-        else:
-            failures.append(f"{profiles[profile_id].title}: {result.get('reason') or 'HTTP ' + str(status_code)}")
+    service.screens = _bible_screens(request, item)
+    failures = await send_screens(request)
+    live = service.live()
     if failures:
-        return fail("; ".join(failures), 503, reference=title, destinations=destinations)
-    return {"ok": True, "reference": title, "text": text, "destinations": destinations}
+        return fail("; ".join(failures), 503, **live)
+    return {"ok": True, **live}
 
 
 def _bible_step_profile(request: Request, step) -> Optional[str]:
-    """The Desktop key a row step shows its Bible verses through: a plain key
+    """The Desktop key a row step shows its Bible passage through: a plain key
     that shows a picture (not a sound, not a key with another file)."""
     profile = request.app.state.cfg.desktop_display.profiles.get(step) if isinstance(step, str) else None
     return step if profile is not None and profile.kind != "audio" else None
 
 
-# Used when the song settings cannot be read: the agent takes only #rrggbb colours.
-_BIBLE_STYLE = {"font": "Segoe UI", "font_size": 72, "text_color": "#FFFFFF", "background_color": "#000000"}
+def _bible_screens(request: Request, item: dict) -> list:
+    """The row's Desktop keys that show its passage instead of their own picture."""
+    return list(dict.fromkeys(step for step in item.get("desktop") or [] if _bible_step_profile(request, step)))
 
 
-def _bible_style(request: Request) -> dict:
-    """The look of the song lyrics (Lieder settings), so verses and songs match."""
-    settings = getattr(getattr(request.app.state, "songs", None), "settings", None)
-    if settings is None:
-        return dict(_BIBLE_STYLE)
-    style = {"font": settings.font, "font_size": settings.font_size,
-             "text_color": settings.text_color, "background_color": settings.background_color}
-    if settings.text_align != "center":  # "align" only when needed: an older agent does not take it
-        style["align"] = settings.text_align
-    return style
+# The "Bibel Cam N" keys (app/companion_buttons.py): "@bible" uses the one
+# whose camera scene is on air.
+BIBLE_KEYS = ("native-obs-bible-cam1", "native-obs-bible-cam2")
 
 
-async def _show_bible(request: Request, profile, title: str, text: str):
-    """The verses in the agent's song window on the key's PC and monitor, then
-    (OBS output on) as the lower third in OBS."""
-    state = request.app.state
-    payload = {
-        "action": "show", "monitor": profile.monitor, "fullscreen": profile.fullscreen,
-        "style": _bible_style(request), "text": text, "title": title, "copyright": "",
-    }
+async def _bible_on_air(request: Request):
+    """Row step "Bibel einblenden": the Bible overlay shown in the camera
+    scene that is on air (that scene's "Bibel Cam N" key, set to shown, so
+    the beamer hides as with the key). Another scene on air: refused, never
+    a cut to a camera the operator did not choose."""
     try:
-        answer = await display_agent.call(state.cfg.desktop_display, profile.target_ip, "/song", payload,
-                                          timeout=display_agent.AUDIO_TIMEOUT_SECONDS)
-    except display_agent.AgentError as exc:
-        return {"ok": False, "reason": f"Bibelanzeige: {exc}"}, 503
-    if profile.obs_output and profile.obs_lower_third_source:
-        result, status_code = await _set_lower_third(request, profile.obs_lower_third_source, f"{title}\n{text}")
-        if status_code != 200:
-            return {"ok": False, "reason": f"Bild gezeigt, Lower Third: {result.get('reason')}"}, status_code
-    return {**answer, "ok": True}, 200
-
-
-async def _set_lower_third(request: Request, source: str, text: str):
-    return await press_native(request, "lower-third-live", {"type": "obs-text-set", "source": source, "text": text})
+        answer = await asyncio.to_thread(native_controls._obs_request, native_controls.OBS_HOST, native_controls.OBS_PORT,
+                                         "GetCurrentProgramScene")
+    except NativeControlError as exc:
+        return {"ok": False, "reason": f"OBS not reachable: {exc}"}, 503
+    scene = answer.get("currentProgramSceneName")
+    for button_id in BIBLE_KEYS:
+        action = COMPANION_BUTTONS_BY_ID[button_id]["native_action"]
+        if action.get("scene") == scene:
+            return await press_native(request, button_id, {**action, "set": True})
+    return {"ok": False, "reason": f"Bibel einblenden: „{scene}“ ist keine Kamera-Szene mit Bibel-Taste"}, 409
 
 
 @router.get("/program/status")
@@ -540,6 +510,17 @@ async def _play(item_id: str, request: Request):
         return await _run_steps(request, item, summary, started)
 
 
+async def _stored_faders(state, group: str) -> Optional[dict]:
+    """{channel: fader_hex} saved for the group's channels (app/group_presets.py);
+    None when the store is not available."""
+    presets = getattr(state, "group_presets", None)
+    channels = await state.groups.get(group)
+    if presets is None or channels is None:
+        return None if presets is None else {}
+    entries = (await presets.view({group: channels})).get(group, {})
+    return {int(channel): entry["fader_hex"] for channel, entry in entries.items() if entry.get("fader_hex")}
+
+
 async def _run_steps(request: Request, item: dict, summary: dict, started=None):
     """Run what a program row or shortcut does, best effort per area.
 
@@ -576,11 +557,45 @@ async def _run_steps(request: Request, item: dict, summary: dict, started=None):
             done(area, False, f"internal error: {exc}")
 
     # -- the mixer ------------------------------------------------------------
+    # First the group's stored fader values ("Use" in Mute Gruppen, unless the
+    # row says "Fader übernehmen" off) for the channels this row opens, i.e.
+    # those observed muted now, while they are still muted: nothing is heard
+    # at an old level (e.g. a video's channel opened with its fader still at
+    # -inf, or loud). A channel already open keeps its level (one raised by
+    # hand never jumps back); always-on channels and main L/R are never
+    # moved. All or nothing (controller group_recall_faders); a blocked fader
+    # part is reported and the group still unmutes as before. A group
+    # without stored values: mutes only.
     group_result = None
+    fader_result = None
+    if item.get("group") and item.get("group_faders") is not False and "mixer" not in problems:
+        async def faders():
+            nonlocal fader_result
+            stored = await _stored_faders(state, item["group"])
+            if stored is None:
+                done("faders", False, "stored fader values unavailable")
+                return
+            if not stored:
+                return  # nothing saved for this group: the mutes only, as before
+            fader_result = await state.controller.group_recall_faders(item["group"], stored)
+            if fader_result.get("ok"):
+                done("faders", True)
+            else:
+                done("faders", False, fader_result.get("reason", "faders could not be set"),
+                     details=fader_result.get("details"), sent=fader_result.get("sent", 0))
+        await guarded("faders", faders)
     if item.get("group"):
         async def mixer():
             nonlocal group_result
-            group_result = await state.controller.group_set(item["group"], False)
+            # Music the row's start fades out keeps its mixer channels open
+            # until the fade is over (app/fade_mutes.py). If working that out
+            # fails, the mutes go out at once as before: the group still unmutes.
+            try:
+                hold = hold_for_row(state, item)
+            except Exception:  # noqa: BLE001 - never costs the group unmute
+                log.exception("Program row: fade-out channels could not be worked out; muting at once")
+                hold = None
+            group_result = await state.controller.group_set(item["group"], False, hold=hold)
             if group_result.get("ok"):
                 done("mixer", True)
             else:
@@ -590,6 +605,7 @@ async def _run_steps(request: Request, item: dict, summary: dict, started=None):
     if started is not None:
         summary.update(await started())
     summary["group_result"] = group_result
+    summary["fader_result"] = fader_result
 
     # -- the light --------------------------------------------------------------
     async def light():
@@ -638,15 +654,13 @@ async def _run_steps(request: Request, item: dict, summary: dict, started=None):
 # there ("shown": true, from agents that draw documents themselves).
 # Pictures on other PCs do not wait for it.
 SETTLE_SECONDS = 2.0
-_PSEUDO_TITLES = {STEP_FREEZE: "Beamer einfrieren", STEP_UNFREEZE: "Beamer auftauen", STEP_SONG: "Liedtext"}
+_PSEUDO_TITLES = {STEP_FREEZE: "Beamer einfrieren", STEP_UNFREEZE: "Beamer auftauen", STEP_SONG: "Liedtext",
+                  STEP_BIBLE: "Bibel einblenden"}
 
 
 def _step_title(request: Request, step: str) -> str:
     """The step as the operator knows it (for the toast and the log)."""
     profiles = request.app.state.cfg.desktop_display.profiles
-    if step.startswith(LOWER_THIRD_PREFIX):
-        profile = profiles.get(step.removeprefix(LOWER_THIRD_PREFIX))
-        return f"Lower Third live · {profile.title}" if profile is not None else "Lower Third live"
     if step in _PSEUDO_TITLES:
         return _PSEUDO_TITLES[step]
     if is_file_action(step) or is_via(step):
@@ -662,9 +676,8 @@ def _step_title(request: Request, step: str) -> str:
 def _step_pcs(request: Request, item: dict, step: str) -> set:
     """The PCs a step shows something on."""
     profiles = request.app.state.cfg.desktop_display.profiles
-    if step.startswith(LOWER_THIRD_PREFIX):
-        profile = profiles.get(step.removeprefix(LOWER_THIRD_PREFIX))
-        return {profile.target_ip} if profile is not None else set()
+    if step == STEP_BIBLE:
+        return set()   # OBS, on no PC's screen: waits for nothing, holds up nothing
     if step == STEP_SONG:
         settings = getattr(getattr(request.app.state, "songs", None), "settings", None)
         return {target.ip for target in settings.targets} if settings is not None else set()
@@ -677,7 +690,7 @@ def _step_pcs(request: Request, item: dict, step: str) -> set:
 def _step_shows(request: Request, step: str) -> bool:
     """Whether a step puts a picture on a screen (not audio, not a key)."""
     profiles = request.app.state.cfg.desktop_display.profiles
-    if step.startswith(LOWER_THIRD_PREFIX):
+    if step == STEP_BIBLE:
         return False
     if step == STEP_SONG:
         return True
@@ -715,37 +728,52 @@ async def _run_content(request, item, problems, guarded, done, linked_actions, r
         done("song", ok, None if ok else str(result.get("reason") or f"HTTP {status_code}"))
 
     bible: dict = {}
+    service = getattr(state, "bible", None)
 
-    async def bible_verses():
-        """The row's verses as (reference, text), looked up once per start."""
+    async def bible_live():
+        """The row's passage live, once per start: the overlay's first page,
+        and the page for the row's picture Desktop keys."""
         if "task" not in bible:
-            bible["task"] = asyncio.ensure_future(fetch_verses_async(item["bible"]))
-        return combined(await bible["task"])
+            if service is None:
+                raise BibleError("Bibelanzeige nicht verfügbar")
+
+            async def show():
+                await service.show(item["bible"], item.get("id"))
+                service.screens = _bible_screens(request, item)
+            bible["task"] = asyncio.ensure_future(show())
+        await bible["task"]
+
+    async def load_bible():
+        try:
+            await bible_live()
+        except BibleError as exc:
+            done("bible", False, str(exc))
+            return
+        done("bible", True)
+
+    # A row with a passage puts it live at its start (the operator then shows
+    # it with "Bibel Cam N" or the step "@bible"); its picture keys show it.
+    # A row without one leaves the passage, but no longer on the last row's screens.
+    bible_task = asyncio.ensure_future(guarded("bible", load_bible)) if item.get("bible") else None
+    if bible_task is None and service is not None and service.source_row not in (None, item.get("id")):
+        service.screens = []
 
     async def run_step(step: str):
-        if step.startswith(LOWER_THIRD_PREFIX):
-            profile = state.cfg.desktop_display.profiles.get(step.removeprefix(LOWER_THIRD_PREFIX))
-            if profile is None:
-                return {"ok": False, "reason": "unknown desktop profile"}, 404
-            if not profile.obs_output or not profile.obs_lower_third_source:
-                return {"ok": False, "reason": "Lower Third: OBS-Ausgabe an der Desktop-Taste nicht gewählt"}, 400
+        if step == STEP_BIBLE:
             if item.get("bible"):
                 try:
-                    reference, text = await bible_verses()
+                    await bible_live()
                 except BibleError as exc:
                     return {"ok": False, "reason": str(exc)}, 400
-                return await _set_lower_third(request, profile.obs_lower_third_source, f"{reference}\n{text}")
-            return await press_native(request, "lower-third-live", {
-                "type": "obs-text-toggle", "source": profile.obs_lower_third_source,
-            })
+            return await _bible_on_air(request)
         if item.get("bible") and _bible_step_profile(request, step):
-            # A row with Bible verses shows them through its Desktop keys
-            # (instead of the key's own file); sound keys still play.
+            # A row with a Bible passage shows it through its picture Desktop
+            # keys (instead of the key's own file); sound keys still play.
             try:
-                reference, text = await bible_verses()
+                await bible_live()
             except BibleError as exc:
                 return {"ok": False, "reason": str(exc)}, 400
-            return await _show_bible(request, state.cfg.desktop_display.profiles[step], reference, text)
+            return await show_on_screen(request, state.cfg.desktop_display.profiles[step], service.current())
         if is_via(step):
             return await run_via(request, step)
         if is_file_action(step):
@@ -859,6 +887,8 @@ async def _run_content(request, item, problems, guarded, done, linked_actions, r
                 last_on[pc] = task
         tasks.append(task)
     await asyncio.gather(*tasks)
+    if bible_task is not None:
+        await bible_task
     if failures or ran[0]:
         done("desktop", not failures, "; ".join(failures) or None,
              **({"partial": True} if failures and ran[0] else {}))

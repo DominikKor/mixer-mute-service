@@ -160,7 +160,58 @@ miniatures, and **Standard** restores the original one.
   does, Play / hide / "⋮"); tapping the line opens its fields for editing
   (one row at a time, Esc or another tap closes it).
   Play activates the group first, then runs
-  the rest **best effort per area**: the light, the cameras and the content
+  the rest **best effort per area**. **Musik ausfaden lassen:** an audio
+  Desktop key with Ein-/Ausfaden can name **Mischpult-Kanal(e) dieser
+  Audioquelle** (profile editor; `mixer_channels` in config.yaml; set by
+  hand, never guessed). When "Weiter" stops that music with its fade and the
+  next row's group would mute those channels (exclusive unmute), the group
+  is set at once as before (its speakers are live at once, all other
+  channels muted at once), only those channels stay open until the fade is
+  over (fade + 1.5 s, at most 35 s; GET /state `held_mutes`). Then they are
+  muted through the normal path and checks; nothing is sent when a newer
+  command for the channel replaced it (a group or channel key; a newer row
+  that mutes it too keeps the time, one that opens it drops it), panic, a
+  lost or renewed connection, an unknown fader / mute / solo, or the channel
+  is already muted. The check and the send happen under both locks, and
+  every mute/unmute of a channel counts up its command number: a held mute
+  never goes out after a newer command, even one queued in between. Every
+  step is logged (`HELD`, once per hold). The key's own stop and a step's
+  stop key with a fade let a held mute wait for that fade (still on the
+  connection it was decided on). A held mute cancelled by panic or not sent
+  when due (reconnect, unknown state, failed send) leaves the channel
+  possibly **open**: GET /state `held_open`, and the page shows „Kanal 3
+  noch offen (Ausblenden abgebrochen …)“ with **Jetzt stummschalten**
+  (`POST /channels/3/mute`, the normal guarded path). The service tries the
+  mute once more by itself only if it could not go out because the link was
+  stale or the send failed, and only while the channel is exactly as observed when it was held
+  (same connection, fader, mute and solo, no change seen in between, even
+  one put back) and no newer command came, within 120 s. Panic, a lost or
+  renewed connection, or any change at the console (or through the
+  service) cancels that for good („Am Pult geändert, nicht
+  stummgeschaltet.“); the warning goes
+  when the channel is seen muted or a newer command for it was sent. If
+  working out the fading channels fails, the row mutes at once as before.
+  `mixer_channels` in config.yaml are checked at start: invalid entries
+  and a non-audio key's channels are logged and ignored. Without
+  channels: muted at once with the group, as before (app/fade_mutes.py).
+  **Fader übernehmen** (key under the
+  row's mute group, on unless switched off; the summary chip then says
+  "· ohne Fader"): before the group unmutes, the channels it opens (those
+  observed **muted** now) with a stored fader value (Mute Gruppen, **Use**)
+  are set to it, the same commands as the Use key, while they are still
+  muted (so a video's channel never opens at −∞ or at an old level); then
+  the group unmutes at the new values. A channel that is already open keeps
+  its fader (a level raised by hand during the sermon never jumps back), as
+  does one that is opened by hand in between (checked again at sending);
+  always-on channels and main L/R are never moved.
+  The fader part is all or nothing on its own (area `faders`): every
+  channel with a stored value must have its fader, mute and solo observed
+  on the current connection (no panic, a live link), the value must be a
+  real position (0..1000); one unknown or unsafe channel blocks all of the
+  fader part with a reason ("unsafe group operation" + `details`) and
+  nothing of it is sent. The group still unmutes as before and the rest of
+  the row runs. A group without stored values: only the mutes, as before,
+  and no message. Then: the light, the cameras and the content
   (beamer, the file / key fields, the desktop profiles, the song) side by
   side, each on its own, so a light that does not answer or a mixer that is
   not connected costs only that part (steps on the same PC keep their
@@ -328,7 +379,8 @@ second, and while OBS does not answer no key is coloured and OBS is asked
 only every 5 s.
 
 "Bibel Cam1 Beamer" / "Bibel Cam2 Beamer" (Companion page 7) show or hide
-the Bible text (OBS source "BibleShow") in the camera's scene and put that
+the Bible text (`@bibel`: our overlay "Bibel (Mixer)", or "BibleShow" while
+no translation is installed, see "Bibel") in the camera's scene and put that
 camera on air, then the other camera in the preview (studio mode). While the
 text shows, the projector is hidden; hiding the text brings the projector
 back (Companion ran its "Beamer hide" script on every press). The key is red
@@ -388,8 +440,19 @@ The connection closes when the service stops.
 | POST | `/shortcuts/{id}/duplicate`, `/shortcuts/{id}/play` | copy ("… (Kopie)") / run now |
 | GET  | `/program/obs-scenes` | OBS's scenes for a row's OBS scene (503 if OBS is not reachable) |
 | GET  | `/program/status` | `current_id` (started last today), `next_id` (hidden rows skipped), `live_seconds` (how long the current row runs; `null` without a start today), `weiter` (what the next Weiter does: `step` `slide`/`blank`/`row`/`end` and `key`) |
-| GET  | `/bible/verse?reference=...` | look up Bible verses (see "Bibelverse im Programm") |
-| POST | `/program/items/{item_id}/bible/show` | `{"reference": "Johannes 3,16"}`: show it now through the row's Desktop keys |
+| GET  | `/bible/status` | translation, settings, overlay source in use, hint, live state |
+| PUT  | `/bible/settings` | `{translation, overlay: mixer\|bibleshow, layout: lower\|full, numbers}` |
+| GET  | `/bible/lookup?ref=...` | preview: the pages of a reference (nothing goes live) |
+| POST | `/bible/show` | `{"ref": "Joh 3,16-18"}`: live at its first page |
+| POST | `/bible/page` | `{"delta": 1}` / `{"delta": -1}` / `{"index": n}` |
+| POST | `/bible/clear` | no passage (the overlay is empty) |
+| GET  | `/bible/live?after=<version>` | live page; with `after` waits (up to 8 s) for a change (the overlay page) |
+| GET  | `/bible/translations` | installed translations (by name; Schlachter 2000 is the default) |
+| POST | `/bible/translations/import?filename=[&id=&name=&abbreviation=&license=]` | the file as body: .json or a .zip of them (all installed), or .zip/.usfm/.xml/.txt text with `id`; only from the service PC (403 otherwise) |
+| DELETE | `/bible/translations/{id}` | remove a translation (only from the service PC) |
+| GET  | `/bible/obs-setup` | what "OBS einrichten" would do (nothing changes) |
+| POST | `/bible/obs-setup` | create / repair the browser source "Bibel (Mixer)" in Cam 1 and Cam 2 |
+| POST | `/program/items/{item_id}/bible/show` | `{"reference": "Johannes 3,16"}`: live, and on the row's picture keys |
 | POST | `/program/next` | Weiter: in the running row's song (on screen) its next slide, after the last one black; otherwise start the next row (409 `program finished` at the end). `{"expected_step": key}` (from `/program/status` `weiter`) or `{"expected_next_id": id}`: 409 `program moved on` if that already happened |
 | POST | `/program/reset` | forget all start times and delays |
 | GET  | `/groups` | list all groups and their channels |
@@ -992,11 +1055,17 @@ wie bisher die Standard-App. Eine `.url`, die nicht auf http(s) zeigt (z. B. auf
 eine Datei oder ein Programm), öffnet der Agent nie.
 
 **Eigene Uhr:** Der Pfad `clock:` (im Profil-Editor: „Eigene Uhr“) zeigt im
-Fenster des Display-Agenten eine Uhr: schwarzer Hintergrund, große weiße
-Uhrzeit mit Sekunden (HH:MM:SS) in der Mitte, ohne Bedienelemente, auf dem
-eingestellten Monitor im Vollbild (oben, wie die Liedanzeige) oder als Fenster.
-Sie springt genau zur vollen Sekunde um, blendet kurz ein und schließt wie ein
-Bild. Eine `.url`, die auf lifeofriley.de zeigt (das bisherige „Uhrzeit“-Profil),
+Fenster des Display-Agenten eine Uhr, die genau wie lifeofriley.de aussieht
+(dort ausgemessen, Darstellung „Dunkel“, mit Sekunden, ohne Datum): Hintergrund
+#0d1117, Uhrzeit HH:MM:SS in #e6edf3, Systemschrift fett (unter Windows Segoe
+UI), Zeichenabstand 0,05 em, jede Ziffer so breit wie die breiteste (nichts
+springt), mittig und wie dort ein wenig über der Mitte. Größer als die Seite
+selbst (sie lief immer vergrößert): die Zeile HH:MM:SS ist halb so breit wie
+das Fenster, links und rechts je ein Viertel frei (Full-HD: 234 px Schrift);
+bei sehr breiten Fenstern höchstens 60 % der Fensterhöhe hoch;
+ohne Bedienelemente und ohne Auswahl der Darstellung. Auf dem eingestellten
+Monitor im Vollbild (oben, wie die Liedanzeige) oder als Fenster. Sie springt
+genau zur vollen Sekunde um und schließt wie ein Bild. Eine `.url`, die auf lifeofriley.de zeigt (das bisherige „Uhrzeit“-Profil),
 zeigt der Agent ebenfalls als eigene Uhr; beim ersten Öffnen stellt der Dienst
 das Profil dann auf `clock:` um (PC, Monitor und Vollbild bleiben, Log-Zeile
 „switched to the own clock“). Uhr und Links gehen nur an einen Display Service,
@@ -1102,35 +1171,100 @@ nicht gestartet), erscheint stattdessen die eingebaute Ordnerliste
 beidem ab (403); dort wird der Pfad eingetippt. Für den Windows-Dialog muss
 der Desktop-Agent auf dem Streaming-PC aktuell sein.
 
-## Bibelverse im Programm
+## Bibel
 
-Ein Programmpunkt hat das Feld **Bibelverse**: eine Stelle pro Zeile (oder mit
-`;` getrennt), höchstens 20, je höchstens 120 Zeichen. Beim Start des Punkts
-holt der Dienst die Verse einmal (`app/bible.py`) und zeigt sie **statt der
-Datei** über jede Desktop-Taste des Punkts, die ein Bild zeigt (Bild, Datei,
-Programm): im Liedtext-Fenster des Agenten auf deren PC und Monitor, im Aussehen
-der Lieder (Einstellungen der Liedanzeige). Audio-Tasten spielen weiter, Tasten
-mit anderer Datei (`via:`) laufen wie immer. Unter dem Feld steht pro Vers eine
-Taste: sie zeigt diesen Vers sofort über dieselben Tasten (erst nach dem Speichern).
+Der Dienst zeigt Bibelstellen selbst an (`app/bible/`), ohne BibleShow und
+ohne Internet: eine Übersetzung liegt als Datei auf dem Dienst, die
+Einblendung ist eine Seite des Dienstes, die OBS als Browserquelle zeigt.
 
-**OBS Lower Third:** Im Desktop-Profil schaltet die Taste **OBS** neben den
-Monitoren die OBS-Ausgabe ein (`obs_output: true`); dazu gehört der Name der
-OBS-Textquelle (`obs_lower_third_source`, z. B. `Bibeltext`). Verse, die über
-diese Taste gezeigt werden, kommen dann auch in diese Textquelle, und die
-Quelle wird in der Live-Szene eingeblendet. Der Desktop-Schritt
-„Lower Third live · <Taste>“ (`lower-third:<id>`) setzt den Text der Verse des
-Punkts und blendet ein, ohne Verse schaltet er die Quelle ein bzw. aus. Beide
-Felder bleiben im Dienst, der Agent bekommt sie nie.
+**Übersetzungen:** liegen als `bibles/<id>.json` neben `config.yaml`, nur auf
+dem PC des Dienstes: Bibeltexte sind lizenziert und das Repository ist
+öffentlich, deshalb kommt **nie** ein Bibeltext, eine `.bib` oder eine
+umgewandelte Datei ins Repository oder ins Release (`.gitignore`,
+`tests/test_no_bible_data.py`). Installieren: **Bibel → Einstellungen… →
+Übersetzung importieren…** am Dienst-PC selbst (von anderen Geräten nur
+auswählen): `.json` (auch mehrere oder alle in einem `.zip`), oder eine Datei
+von eBible.org bzw. Zefania (`.zip` mit USFM/VPL, `.usfm`, `.xml`, `.txt`).
+Oder die `.json`-Dateien einfach in den Ordner `bibles` kopieren (wird sofort
+erkannt). Ist nichts gewählt, gilt **Schlachter 2000** (`sch2000`), sonst die
+erste; gewählt wird mit dem Feld neben der Eingabe oder in den Einstellungen.
+Ohne Übersetzung arbeiten die Bibel-Tasten wie bisher mit BibleShow, und der
+Bereich sagt: „Keine Übersetzung installiert – BibleShow wird verwendet“.
 
-**Bibel-API:** Standard ist `https://bible-api.com/{reference}`. Eine andere
-Quelle stellt die Umgebungsvariable `BIBLE_API_URL` des Dienstes ein, mit dem
-Platzhalter `{reference}` oder ohne (dann wird `?reference=...` angehängt);
-nur `http`/`https`. Die Antwort ist JSON mit `text` (und optional
-`reference`). Jede Anfrage hat 6 s Zeit, alle Verse eines Punkts zusammen 20 s;
-ein gefundener Vers wird 6 Stunden gemerkt. Ein Fehler (API nicht erreichbar,
-Vers unbekannt, Text länger als 8000 Zeichen) wird als Grund des Schritts
-gemeldet, die anderen Schritte laufen weiter. Verse gehören zum Programmpunkt:
-ein daraus gespeicherter Shortcut übernimmt sie nicht.
+**BibleShow-Übersetzungen umwandeln** (einmal, auf einem Mac oder PC mit
+Python; der Dienst liest nie Access, nichts muss installiert werden):
+
+```bash
+python -m tools.convert_bibleshow ~/Bibles --out ~/bibles-converted
+```
+
+Eine `.bib` ist eine Access-2000-Datenbank (Tabellen `Bible(Book, Chapter,
+Verse, Scripture)` und `Info`); `tools/jet_reader.py` liest sie. Jede wird
+`<id>.json` (`SCH2000.bib` → `sch2000`, `NGÜ2011.bib` → `ngue2011`), dazu
+`bibles-bundle.zip` mit allen (ein Import installiert alle) und `report.txt`:
+übersprungene Bücher (Apokryphen), Verse ohne Text und die Verszahlen gegenüber
+KJV1769. Entfernt werden HTML, Fußnotenzeichen (`*`, `|ba`) und die Zeichen um
+ergänzte Wörter der NGÜ (´Diener`); NLB-Anführungen `…´ werden ›…‹, eckige
+Klammern (ergänzte Wörter) bleiben. Die Buchnummern 1–66 werden an bekannten
+Kapitelzahlen geprüft; passt die Nummerierung nicht, wird die Datei abgelehnt.
+`--out` muss außerhalb des Repositorys liegen.
+
+Zusammengezogene Verse (Hoffnung für alle: Text von „2–3“ bei Vers 2) findet
+die Stelle „1 Mo 2,3“ trotzdem; Verse, die moderne Übersetzungen auslassen
+(Apg 8,37, Mt 23,14 …), werden mit Grund abgelehnt („steht nicht in …“).
+
+**Stellen** werden wie gewohnt geschrieben: `Joh 3,16-18`, `Johannes 3,16–4,2`,
+`Röm 8,28.31-39`, `Mk 16,8f`, `Mt 5,3ff`, `Ps 23`, `Ps 23-24`, `1. Kor 13`,
+`1Kor 13:13`, `I Kor 13`, `Hohes Lied 2,1`, `Jud 3`, auch `joh 3 16`; mehrere
+mit `;` oder je Zeile, eine Stelle ohne Buch gehört zum Buch davor
+(`Joh 3,16; 4,1`). Alle 66 Bücher mit Namen, Lutherkürzel und gängigen
+Varianten (Umlaute auch als ae/oe/ue). Unklares wird mit Grund abgelehnt
+(„Jo“ ist nicht eindeutig: Josua, Hiob, Joel, Jona, Johannes; Johannes hat
+21 Kapitel; Bereich rückwärts …).
+
+**Seiten:** Eine Stelle wird in Seiten geteilt, die in die Einblendung passen
+(Bauchbinde etwa 230 Zeichen, ganzes Bild etwa 520), so wenige wie möglich und
+gleich lang; geteilt wird zwischen Versen, ein zu langer Vers nach einem Satz.
+Jede Seite trägt ihre Verse als Titel („Psalm 23,3–4 · 2/4“).
+
+**Bereich Bibel:** Stelle eintippen; die Vorschau links zeigt sie genau so, wie
+OBS sie zeigt (oder den Grund, warum sie nicht geht). **Live** (oder Enter)
+schaltet sie live, **◀ Zurück / Weiter ▶** und die Seitentasten blättern,
+**Cam 1 / Cam 2** sind die Tasten „Bibel Cam N“ (einblenden / ausblenden,
+mit Live-Farben), **Leeren** nimmt die Stelle weg. Darüber die Stellen des
+laufenden Programmpunkts und die zuletzt gezeigten. Mehrere iPads und PCs
+sehen dasselbe sofort (Long-Poll auf `GET /bible/live`).
+
+**OBS:** **Einstellungen… → OBS einrichten…** zeigt zuerst, was angelegt
+wird, und legt es erst nach **Jetzt einrichten** an: die Browserquelle
+„Bibel (Mixer)“ (`http://127.0.0.1:<port>/overlay/bible.html`, 1920 × 1080),
+ausgeblendet in Cam 1 und Cam 2. Eine Quelle mit falscher Adresse wird
+korrigiert. Die Tasten „Bibel Cam N“ blenden dann diese Quelle ein; ohne
+gewählte Stelle lehnen sie ab („Erst eine Bibelstelle wählen“), damit nie eine
+leere Bauchbinde auf Sendung geht. In den Einstellungen lässt sich auch
+BibleShow wieder wählen, die Form (Bauchbinde / ganzes Bild) und die
+Versnummern.
+
+**Im Programm:** Ein Programmpunkt hat das Feld **Bibelverse** (eine Stelle
+pro Zeile oder mit `;`, höchstens 20, je höchstens 120 Zeichen). Beim Start
+des Punkts wird die Stelle live (erste Seite), und jede Desktop-Taste des
+Punkts, die ein Bild zeigt, zeigt **statt ihrer Datei** dieselbe Seite im
+Liedtext-Fenster des Agenten (Aussehen der Lieder); Blättern und Leeren folgen
+dort. Audio-Tasten spielen weiter. Der Desktop-Schritt **Bibel einblenden**
+(`@bible`) blendet die Einblendung in der Kamera-Szene ein, die gerade auf
+Sendung ist (eine andere Szene: abgelehnt, es wird nie auf eine Kamera
+geschnitten). Unter dem Feld steht pro Stelle eine Taste, die sie sofort live
+schaltet. Ein daraus gespeicherter Shortcut übernimmt die Stellen nicht.
+
+Die frühere Lower-Third-Textquelle je Desktop-Taste ist entfallen: ein
+Schritt `lower-third:<id>` wird beim Start, beim Speichern und beim Import zu
+`@bible` (mit Logzeile), `obs_output` / `obs_lower_third_source` einer Taste
+werden ignoriert (Logzeile).
+
+**Web-API (nur ohne Übersetzung):** Ist `BIBLE_API_URL` gesetzt (http/https,
+mit Platzhalter `{reference}` oder ohne, dann `?reference=...`), holt der
+Dienst den Text dort, solange keine Übersetzung installiert ist. Antwort JSON
+mit `text`; 6 s je Anfrage, 10 s je Stelle, 6 Stunden gemerkt.
 
 ## Lieder (FoilPresenter) im Programm
 

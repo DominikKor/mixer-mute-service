@@ -23,6 +23,7 @@ on an older service.
 
 from __future__ import annotations
 
+import logging
 import re
 from typing import List, Optional, Tuple
 
@@ -32,10 +33,14 @@ from .actions import DESKTOP_PREFIX, PROGRAM_ACTION_FIELDS, pressable_button
 from .camera_program import CAMERAS
 from .companion_buttons import CATALOG_ONLY_IDS, COMPANION_BUTTONS_BY_ID, _saved_preset_key, is_overall_id, label_key
 from .file_actions import is_file_action
-from .row_files import KEY_PREFIX, LOWER_THIRD_PREFIX, PSEUDO_STEPS, STEP_FREEZE, STEP_SONG, STEP_UNFREEZE, is_via, parse_via, via_value
+from .row_files import (KEY_PREFIX, PSEUDO_STEPS, STEP_BIBLE, STEP_FREEZE, STEP_SONG, STEP_UNFREEZE, fold_lower_third,
+                        is_via, parse_via, via_value)
+
+log = logging.getLogger("mixer.program_file")
 
 # Names of the Desktop steps that are no key (app/row_files.py).
-STEP_NAMES = {STEP_FREEZE: "Beamer einfrieren", STEP_UNFREEZE: "Beamer auftauen", STEP_SONG: "Liedtext"}
+STEP_NAMES = {STEP_FREEZE: "Beamer einfrieren", STEP_UNFREEZE: "Beamer auftauen", STEP_SONG: "Liedtext",
+              STEP_BIBLE: "Bibel einblenden"}
 
 _KEY_FIELDS = PROGRAM_ACTION_FIELDS  # playback, translation, lyrics: a key or "desktop:<profile>"
 
@@ -110,8 +115,6 @@ class Names:
                 return None
         if step.startswith(KEY_PREFIX):
             return self.buttons.get(step.removeprefix(KEY_PREFIX))
-        if step.startswith(LOWER_THIRD_PREFIX):  # the Desktop key whose OBS text source it shows
-            return self.profiles.get(step.removeprefix(LOWER_THIRD_PREFIX))
         return self.profiles.get(step)
 
     def find_key(self, name: str) -> List[str]:
@@ -298,7 +301,9 @@ async def resolve(row: dict, names: Names) -> Tuple[dict, List[dict]]:
         row[field] = found
         if problem:
             drop(field, kind, name, problem)
-    steps = row.get("desktop")
+    steps, notes = fold_lower_third(row.get("desktop"))
+    for note in notes:
+        log.info("Program file: Desktop step %s", note)
     if isinstance(steps, list):
         titles = row.get("desktop_names") if isinstance(row.get("desktop_names"), list) else []
         kept = []
@@ -322,10 +327,7 @@ async def resolve(row: dict, names: Names) -> Tuple[dict, List[dict]]:
                     drop("desktop", "Taste", name, problem)
                 continue
             path = None
-            lower_third = step.startswith(LOWER_THIRD_PREFIX)
-            if lower_third:  # the Desktop key by its name, like any key
-                profile_id = step.removeprefix(LOWER_THIRD_PREFIX)
-            elif is_via(step):  # a file through a Desktop key: the key by its name, the path stays
+            if is_via(step):  # a file through a Desktop key: the key by its name, the path stays
                 try:
                     profile_id, path = parse_via(step)
                 except ValueError:
@@ -339,8 +341,7 @@ async def resolve(row: dict, names: Names) -> Tuple[dict, List[dict]]:
             found, problem, name = _lookup(profile_id, title,
                                            lambda n: [i for i, t in names.profiles.items() if _same(t, n)])
             if found:
-                kept.append(LOWER_THIRD_PREFIX + found if lower_third
-                            else via_value(found, path) if path is not None else found)
+                kept.append(via_value(found, path) if path is not None else found)
             else:
                 drop("desktop", "Desktop-Taste", name, problem)
         row["desktop"] = kept

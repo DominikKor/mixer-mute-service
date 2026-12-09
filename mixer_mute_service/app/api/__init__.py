@@ -18,7 +18,7 @@ from ..program_pdf import router as program_pdf_router
 from ..program_templates import router as program_templates_router
 from ..songs import router as songs_router
 from ..updater import router as updater_router
-from . import cameras, controls, desktop, groups, lights, mixer, names, power, program
+from . import bible, cameras, controls, desktop, groups, lights, mixer, names, power, program
 
 router = APIRouter()
 for _sub in (
@@ -26,6 +26,7 @@ for _sub in (
     mixer.router,
     groups.router,
     program.router,
+    bible.router,
     desktop.router,
     power.router,
     cameras.router,

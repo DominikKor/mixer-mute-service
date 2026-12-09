@@ -54,3 +54,13 @@ mixer_mute_service/captures/
 *.zip
 /mixer_mute_service 2/
 /MixerMuteService-src-*/
+
+# Bible texts are licensed for the service PC only and the repository is
+# PUBLIC: never commit a translation, a BibleShow .bib or a converted file
+# (tests/test_no_bible_data.py checks this).
+*.bib
+mixer_mute_service/bibles/
+mixer_mute_service/bible_settings.json
+bibles/
+bibles-*/
+*.bible.json

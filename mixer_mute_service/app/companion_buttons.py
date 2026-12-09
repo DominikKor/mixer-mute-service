@@ -125,8 +125,8 @@ NATIVE_BUTTONS.extend([
     {"id": "native-obs-cam1-presentation", "label": "Cam 1 & Präsi", "kind": "native", "category_id": "obs", "native_action": {"type": "obs-scene", "scene": "Cam 1 & Droidcam"}},
     {"id": "native-obs-cam2-presentation", "label": "Cam 2 & Präsi", "kind": "native", "category_id": "obs", "native_action": {"type": "obs-scene", "scene": "Cam 2 & Droidcam"}},
     {"id": "native-obs-picture", "label": "Bild", "kind": "native", "category_id": "obs", "native_action": {"type": "obs-scene", "scene": "Bild / Gebet"}},
-    {"id": "native-obs-bible-cam1", "label": "Bibel Cam1 Beamer", "kind": "native", "category_id": "obs", "native_action": {"type": "obs-overlay-toggle", "scene": "Cam 1", "source": "BibleShow", "hide_beamer_while_shown": True, "preview_after": "Cam 2"}},
-    {"id": "native-obs-bible-cam2", "label": "Bibel Cam2 Beamer", "kind": "native", "category_id": "obs", "native_action": {"type": "obs-overlay-toggle", "scene": "Cam 2", "source": "BibleShow", "hide_beamer_while_shown": True, "preview_after": "Cam 1"}},
+    {"id": "native-obs-bible-cam1", "label": "Bibel Cam1 Beamer", "kind": "native", "category_id": "obs", "native_action": {"type": "obs-overlay-toggle", "scene": "Cam 1", "source": "@bibel", "hide_beamer_while_shown": True, "preview_after": "Cam 2"}},
+    {"id": "native-obs-bible-cam2", "label": "Bibel Cam2 Beamer", "kind": "native", "category_id": "obs", "native_action": {"type": "obs-overlay-toggle", "scene": "Cam 2", "source": "@bibel", "hide_beamer_while_shown": True, "preview_after": "Cam 1"}},
     # v10: Companion's "Übergang Langsam/Schneller": OBS's transition time.
     {"id": "native-obs-transition-slower", "label": "Übergang Langsamer", "kind": "native", "category_id": "obs", "native_action": {"type": "obs-transition-adjust", "delta": 50}},
     {"id": "native-obs-transition-faster", "label": "Übergang Schneller", "kind": "native", "category_id": "obs", "native_action": {"type": "obs-transition-adjust", "delta": -50}},
@@ -254,8 +254,10 @@ def _stored_label(value) -> bool:
 # Companion keys (Overall Ende, OBS scenes, Bibel). v10 drops the duplicate
 # OBS keys (BUTTON_ALIASES) and adds the transition time keys. v11: the
 # Bibel keys put the other camera in the OBS preview, as in Companion. v12
-# removes the Overall keys (_remove_overall_keys).
-_NATIVE_CATALOG_VERSION = 12
+# removes the Overall keys (_remove_overall_keys). v13: the Bibel keys switch
+# "@bibel", our own Bible overlay (BibleShow until a translation is installed,
+# app/bible/service.py).
+_NATIVE_CATALOG_VERSION = 13
 _NATIVE_CATALOG_V3_IDS = {
     "native-artnet-start-up", "native-artnet-start-down",
     "native-artnet-steps-up", "native-artnet-steps-down",
@@ -711,7 +713,8 @@ class CompanionButtonStore:
 
 
 # The overlay sources the Bibel keys switch, for their live state in GET
-# /obs/status: (scene, source) pairs.
+# /obs/status: (scene, source) pairs; "@bibel" is resolved when OBS is asked
+# (app/obs_status.py).
 OVERLAY_SOURCES = sorted({
     (button["native_action"]["scene"], button["native_action"]["source"])
     for button in COMPANION_BUTTONS if button.get("native_action", {}).get("type") == "obs-overlay-toggle"

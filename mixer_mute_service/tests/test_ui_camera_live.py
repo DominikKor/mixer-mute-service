@@ -74,7 +74,7 @@ class CatalogTests(unittest.TestCase):
             live = COMPANION_BUTTONS_BY_ID[f"native-obs-{cam}-live"]["native_action"]
             bible = COMPANION_BUTTONS_BY_ID[f"native-obs-bible-{cam}"]["native_action"]
             self.assertEqual((live["type"], live["scene"]), ("obs-live", scene))
-            self.assertEqual((bible["type"], bible["scene"], bible["source"]), ("obs-overlay-toggle", scene, "BibleShow"))
+            self.assertEqual((bible["type"], bible["scene"], bible["source"]), ("obs-overlay-toggle", scene, "@bibel"))
             self.assertNotIn(f"native-obs-{cam}-live", NOT_IN_STEUERUNG_IDS)
             self.assertNotIn(f"native-obs-bible-{cam}", NOT_IN_STEUERUNG_IDS)
 
@@ -119,7 +119,7 @@ class CameraObsKeyTests(unittest.TestCase):
         self.assertEqual(self.value('cameraObsKeys("cam1")'), [
             {"kind": "live", "id": "native-obs-cam1-live", "label": "Cam 1 Live", "scene": "Cam 1", "overlay": None},
             {"kind": "bible", "id": "native-obs-bible-cam1", "label": "Bibel Cam1 Beamer", "scene": None,
-             "overlay": {"scene": "Cam 1", "source": "BibleShow"}},
+             "overlay": {"scene": "Cam 1", "source": "@bibel"}},
         ])
         self.assertEqual([k["id"] for k in self.value('cameraObsKeys("cam2")')],
                          ["native-obs-cam2-live", "native-obs-bible-cam2"])
@@ -146,7 +146,7 @@ class CameraObsKeyTests(unittest.TestCase):
         self.assertIn('data-camera-obs-press="native-obs-cam1-live"', live)
         self.assertIn('data-obs-scene="Cam 1"', live)
         self.assertIn('data-camera-obs-press="native-obs-bible-cam1"', bible)
-        self.assertIn('data-obs-overlay-scene="Cam 1" data-obs-overlay-source="BibleShow"', bible)
+        self.assertIn('data-obs-overlay-scene="Cam 1" data-obs-overlay-source="@bibel"', bible)
         self.assertNotIn("data-obs-scene", bible)
 
     def test_press_uses_the_steuerung_route(self):
@@ -184,8 +184,8 @@ class CameraObsKeyTests(unittest.TestCase):
           k.classes["obs-program"] ? "red" : k.classes["obs-preview"] ? "green" : "-"]; })"""))
 
     def test_live_colours_come_from_the_obs_status(self):
-        overlays = [{"scene": "Cam 1", "source": "BibleShow", "shown": False},
-                    {"scene": "Cam 2", "source": "BibleShow", "shown": True}]
+        overlays = [{"scene": "Cam 1", "source": "@bibel", "shown": False},
+                    {"scene": "Cam 2", "source": "@bibel", "shown": True}]
         self.assertEqual(self.colours({"ok": True, "program": "Cam 1", "preview": "Cam 2", "overlays": overlays}), {
             "native-obs-cam1-live": "red", "native-obs-cam2-live": "green",
             "native-obs-bible-cam1": "-", "native-obs-bible-cam2": "green",   # shown, scene not on air

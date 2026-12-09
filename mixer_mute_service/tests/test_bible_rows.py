@@ -1,17 +1,20 @@
-"""Bible verses in program rows (app/bible.py, app/api/program.py).
+"""Bible passages in program rows (app/api/program.py, app/api/bible.py,
+app/row_files.py) and the web API fallback (app/bible/online.py).
 
-Verifies: the verse API is asked with a timeout, off the event loop, only
-over http(s), its answer bounded and cached; errors become a clear reason. A
-row's verses are looked up once per start and shown through the row's
-picture keys in the agent's song window (in a form the agent takes: the song
-look, #rrggbb colours), sound keys still play; with "OBS output" on a key the
-verses also go into its OBS text source, and the step "lower-third:<key>"
-sets or toggles that source. The verse keys of an open row show one verse
-now. Rows refuse more than 20 references, shortcuts never carry verses, the
-program file names a lower-third step's key; the OBS fields of a key are
-checked on save and never reach the display agent.
+Verifies: a row with a Bibelverse field puts its passage live when it starts
+(the overlay's first page) and shows that page through its picture keys in
+the agent's song window (in a form the agent takes), sound keys still play;
+turning the page or clearing follows on those screens; a row without a
+passage no longer drives them. The step "@bible" shows the overlay in the
+camera scene on air (refused for any other scene). The keys under an open
+row's field put one reference live. Rows check their references, shortcuts
+carry none. The old Lower Third path is gone: its steps become "@bible"
+(stored, from the API, from a program file) and the OBS fields of a Desktop
+key are ignored with a log line. The web API is used only when configured,
+over http(s), with a timeout, bounded and cached.
 
-The verse API, the display agents and OBS are faked; nothing leaves the process.
+The display agents, OBS, the projector and the web API are faked; nothing
+leaves the process.
 """
 
 import asyncio
@@ -23,10 +26,15 @@ import unittest
 import urllib.error
 from unittest.mock import AsyncMock, patch
 
+from tests.bible_fixture import translation
 from tests.helpers import app_client
+from tests.test_bible_overlay import FakeObs
 
-from app import bible
 from app.api import program as program_api
+from app.bible import online
+from app.bible.errors import BibleError
+from app.bible.service import MIXER_SOURCE
+from app.row_files import fold_legacy, fold_lower_third
 
 BEAMER_PC, STREAMING_PC = "192.168.188.11", "192.168.188.20"
 PROFILES = (
@@ -40,7 +48,6 @@ PROFILES = (
     f"      target_ip: {STREAMING_PC}\n"
 )
 ENV = {"DESKTOP_AGENT_TOKEN": "test-token"}
-VERSES = {"Johannes 1,1": "Am Anfang war das Wort.", "Johannes 3,16": "Denn also hat Gott die Welt geliebt."}
 
 try:  # the agent's own check of a /song request (the agent needs tkinter)
     from desktop_agent.show_image_agent import _valid_song_request
@@ -52,119 +59,41 @@ def row(title, **extra):
     return {"time": "10:00", "title": title, "person": "", "group": "", **extra}
 
 
-class FakeResponse(io.BytesIO):
-    def __enter__(self):
-        return self
-
-    def __exit__(self, *exc):
-        self.close()
-
-
-class BibleApiTests(unittest.TestCase):
-    def setUp(self):
-        bible._cache.clear()
-        self.addCleanup(bible._cache.clear)
-        self.calls = []
-
-    def urlopen(self, answer=None, error=None):
-        def opened(request, timeout):
-            self.calls.append((request.full_url, timeout))
-            if error is not None:
-                raise error
-            return FakeResponse(answer if isinstance(answer, bytes) else json.dumps(answer).encode())
-        return patch("app.bible.urllib.request.urlopen", side_effect=opened)
-
-    def test_default_url_timeout_and_cache(self):
-        with patch.dict(os.environ, {"BIBLE_API_URL": ""}), \
-                self.urlopen({"reference": "John 3:16", "text": "  For God\n so loved  "}):
-            verse = bible.fetch_verse("Johannes 3,16")
-            again = bible.fetch_verse("Johannes 3,16")
-        self.assertEqual(verse, {"reference": "John 3:16", "text": "For God so loved"})
-        self.assertEqual(again, verse)
-        self.assertEqual(self.calls, [("https://bible-api.com/Johannes%203%2C16", bible.REQUEST_TIMEOUT_SECONDS)])
-
-    def test_configured_url_with_and_without_placeholder(self):
-        with self.urlopen({"text": "Vers"}):
-            with patch.dict(os.environ, {"BIBLE_API_URL": "http://bibel.example/api?v=lut&q={reference}"}):
-                self.assertEqual(bible.fetch_verse("Röm 8,28")["reference"], "Röm 8,28")  # none in the answer
-            with patch.dict(os.environ, {"BIBLE_API_URL": "https://bibel.example/api?v=lut"}):
-                bible.fetch_verse("Ps 23")
-        self.assertEqual([url for url, _ in self.calls], [
-            "http://bibel.example/api?v=lut&q=R%C3%B6m%208%2C28",
-            "https://bibel.example/api?v=lut&reference=Ps%2023",
-        ])
-
-    def test_only_http_urls(self):
-        for url in ("file:///C:/bibel.json", "ftp://bibel.example/{reference}", "bibel.example/{reference}"):
-            with self.subTest(url=url), patch.dict(os.environ, {"BIBLE_API_URL": url}), self.urlopen({"text": "x"}):
-                with self.assertRaisesRegex(bible.BibleError, "http"):
-                    bible.fetch_verse("Ps 23")
-        self.assertEqual(self.calls, [])
-
-    def test_errors_become_a_reason(self):
-        cases = [
-            (dict(error=urllib.error.URLError("timed out")), "nicht erreichbar"),
-            (dict(answer=b"<html>"), "nicht erreichbar"),
-            (dict(answer={"error": "not found"}), "keinen Vers"),
-            (dict(answer=b" " * (bible.MAX_RESPONSE_BYTES + 1)), "zu groß"),
-        ]
-        for kwargs, reason in cases:
-            with self.subTest(reason=reason), self.urlopen(**kwargs):
-                with self.assertRaisesRegex(bible.BibleError, reason):
-                    bible.fetch_verse("Ps 23")
-        self.assertEqual(bible._cache, {})  # nothing wrong is kept
-
-    def test_references_and_length(self):
-        with self.assertRaises(bible.BibleError):
-            bible.check_references(" ;\n ")
-        with self.assertRaises(bible.BibleError):
-            bible.check_references("x" * (bible.MAX_REFERENCE_LENGTH + 1))
-        self.assertEqual(len(bible.check_references("\n".join(["Ps 23", ""] * 20))), 20)  # blank lines don't count
-        with self.assertRaisesRegex(bible.BibleError, "zu lang"):
-            bible.combined([{"reference": "Ps 119", "text": "x" * (bible.MAX_TEXT_LENGTH + 1)}])
-
-    def test_async_lookup_has_a_deadline(self):
-        def slow(_value):
-            time.sleep(0.5)
-            return []
-        with patch.object(bible, "TOTAL_TIMEOUT_SECONDS", 0.05), patch.object(bible, "fetch_verses", slow):
-            with self.assertRaisesRegex(bible.BibleError, "antwortet nicht"):
-                asyncio.run(bible.fetch_verses_async("Ps 23"))
-
-
 class Fixture:
-    def __init__(self, test):
+    def __init__(self, test, install=True):
         self.test = test
+        self.install = install
         self.agent = []         # (pc, path, payload)
-        self.lookups = []
+        self.obs = FakeObs()
 
-    def post(self, url, _token, payload, timeout):
+    def post_agent(self, url, _token, payload, timeout):
         pc, path = url.removeprefix("http://").split(":", 1)
         self.agent.append((pc, "/" + path.split("/", 1)[1], payload))
         return {"ok": True}
 
-    def fetch(self, reference):
-        self.lookups.append(reference)
-        if reference not in VERSES:
-            raise bible.BibleError(f"Bibel-API lieferte keinen Vers für {reference}")
-        return {"reference": reference, "text": VERSES[reference]}
-
     def __enter__(self):
+        self.logs = self.test.assertLogs("mixer.config", "INFO")
+        self.config_log = self.logs.__enter__()
         self.ctx = app_client(PROFILES, env=ENV)
         self.client, self.folder = self.ctx.__enter__()
-        self.obs = AsyncMock(return_value={"ok": True, "shown": True})
-        self.patches = [patch("app.display_agent._post", self.post),
-                        patch("app.bible.fetch_verse", self.fetch),
+        self.state = self.client.app.state
+        self.patches = [patch("app.display_agent._post", self.post_agent),
                         patch.object(program_api, "SETTLE_SECONDS", 0.0),
-                        patch.object(self.client.app.state.native_controls, "press", self.obs)]
+                        patch("app.native_controls._obs_request", self.obs.request),
+                        patch("app.native_controls._obs_batch", self.obs.batch),
+                        patch.object(self.state.native_controls, "_set_beamer_mode", AsyncMock())]
         for p in self.patches:
             p.start()
+        if self.install:
+            self.state.bible.library.save(translation())
         return self
 
     def __exit__(self, *exc):
         for p in reversed(self.patches):
             p.stop()
-        return self.ctx.__exit__(*exc)
+        result = self.ctx.__exit__(*exc)
+        self.logs.__exit__(None, None, None)
+        return result
 
     def create(self, **fields):
         r = self.client.post("/program/items", json=row("Lesung", **fields))
@@ -177,89 +106,101 @@ class Fixture:
     def sent(self, path):
         return [(pc, payload) for pc, p, payload in self.agent if p == path]
 
+    def live(self):
+        return self.client.get("/bible/live").json()
+
 
 class BibleRowTests(unittest.TestCase):
-    def test_a_row_shows_its_verses_through_its_picture_keys(self):
+    def test_a_row_puts_its_passage_live_and_on_its_picture_keys(self):
         with Fixture(self) as f:
-            item = f.create(bible="Johannes 1,1\nJohannes 3,16", desktop=["monitor1", "musik", "beamer2"])
+            item = f.create(bible="Ps 23", desktop=["monitor1", "musik", "beamer2"])
             answer = f.play(item)
             self.assertTrue(answer["ok"], answer)
-            self.assertEqual(f.lookups, ["Johannes 1,1", "Johannes 3,16"])  # once per start, not per key
+            self.assertEqual(answer["areas"]["bible"], {"ok": True})
+            live = f.live()
+            self.assertEqual((live["value"], live["row"], live["page"], live["screens"]),
+                             ("Ps 23", item["id"], 0, ["monitor1", "beamer2"]))
             shown = f.sent("/song")
-            self.assertEqual([(pc, payload["monitor"], payload["fullscreen"]) for pc, payload in shown],
+            self.assertEqual([(pc, p["monitor"], p["fullscreen"]) for pc, p in shown],
                              [(BEAMER_PC, 1, False), (BEAMER_PC, 2, True)])
             payload = shown[0][1]
-            self.assertEqual(payload["title"], "Johannes 1,1; Johannes 3,16")
-            self.assertEqual(payload["text"], "Am Anfang war das Wort.\nDenn also hat Gott die Welt geliebt.")
+            self.assertEqual(payload["title"], "Psalm 23,1–2")
+            self.assertTrue(payload["text"].startswith("1 Ein Psalm Davids. Der HERR ist mein Hirte"))
+            self.assertEqual(payload["copyright"], "TEST")
             if _valid_song_request is not None:
                 self.assertTrue(_valid_song_request(payload), payload)  # the agent takes it
             self.assertEqual(f.sent("/display"), [])                      # instead of the keys' own files
             self.assertEqual([p["path"] for _, p in f.sent("/audio")], ["C:\\Musik\\bg.mp3"])  # sound still plays
-            # beamer2 has its OBS output on: the verses also go into its text source
-            f.obs.assert_awaited_once_with({"type": "obs-text-set", "source": "Bibeltext",
-                                            "text": f"{payload['title']}\n{payload['text']}"})
+            self.assertEqual(f.obs.sent("SetSceneItemEnabled"), [], "going live is not showing it in OBS")
 
-    def test_a_row_without_verses_runs_its_keys_as_before(self):
+            # The next page follows on those screens, clearing hides them
+            f.agent.clear()
+            self.assertEqual(f.client.post("/bible/page", json={"delta": 1}).status_code, 200)
+            self.assertEqual([p["title"] for _, p in f.sent("/song")], ["Psalm 23,3–4"] * 2)
+            f.agent.clear()
+            f.client.post("/bible/clear")
+            self.assertEqual([p for _, p in f.sent("/song")], [{"action": "hide"}] * 2)
+
+    def test_a_row_without_a_passage_runs_its_keys_and_leaves_the_screens(self):
         with Fixture(self) as f:
+            f.play(f.create(bible="Joh 3,16", desktop=["monitor1"]))
+            f.agent.clear()
             self.assertTrue(f.play(f.create(desktop=["monitor1"]))["ok"])
-            self.assertEqual(len(f.sent("/display")), 1)
-            self.assertEqual((f.sent("/song"), f.lookups), ([], []))
+            self.assertEqual((len(f.sent("/display")), f.sent("/song")), (1, []))
+            live = f.live()
+            self.assertEqual((live["value"], live["screens"]), ("Joh 3,16", []), "the passage stays for the keys")
+            f.client.post("/bible/page", json={"index": 0})
+            self.assertEqual(f.sent("/song"), [], "the last row's screens are not driven any more")
 
-    def test_a_failed_lookup_is_reported_and_the_other_steps_run(self):
+    def test_a_wrong_reference_is_reported_and_the_other_steps_run(self):
         with Fixture(self) as f:
-            answer = f.play(f.create(bible="Unbekannt 99", desktop=["monitor1", "musik"]))
+            answer = f.play(f.create(bible="Joh 22,1", desktop=["monitor1", "musik"]))
             self.assertFalse(answer["ok"])
-            self.assertIn("keinen Vers für Unbekannt 99", json.dumps(answer, ensure_ascii=False))
+            self.assertIn("Johannes hat 21 Kapitel", json.dumps(answer, ensure_ascii=False))
             self.assertEqual(f.sent("/song"), [])
             self.assertEqual(len(f.sent("/audio")), 1)
 
-    def test_lower_third_step(self):
+    def test_bible_step_shows_the_overlay_in_the_camera_on_air(self):
         with Fixture(self) as f:
-            plain = f.create(desktop=["lower-third:beamer2"])
-            self.assertTrue(f.play(plain)["ok"])
-            f.obs.assert_awaited_once_with({"type": "obs-text-toggle", "source": "Bibeltext"})
-            f.obs.reset_mock()
-            with_verse = f.create(bible="Johannes 3,16", desktop=["lower-third:beamer2"])
-            self.assertTrue(f.play(with_verse)["ok"])
-            f.obs.assert_awaited_once_with({"type": "obs-text-set", "source": "Bibeltext",
-                                            "text": "Johannes 3,16\nDenn also hat Gott die Welt geliebt."})
-            self.assertEqual(f.sent("/song"), [])
-            # A key without OBS output: refused with a reason, nothing sent
-            f.obs.reset_mock()
-            answer = f.play(f.create(desktop=["lower-third:monitor1"]))
+            with patch("app.api.bible._from_this_pc", return_value=True):
+                plan = f.client.get("/bible/obs-setup").json()["id"]
+                self.assertEqual(f.client.post("/bible/obs-setup", json={"plan": plan}).status_code, 200)
+            f.obs.program = "Cam 2"
+            answer = f.play(f.create(bible="Joh 3,16", desktop=["@bible"]))
+            self.assertTrue(answer["ok"], answer)
+            self.assertEqual((f.obs.shown("Cam 2", MIXER_SOURCE), f.obs.shown("Cam 1", MIXER_SOURCE)), (True, False))
+            self.assertEqual(f.live()["current"]["label"], "Johannes 3,16")
+            # Shown already: stays shown (a step never hides it)
+            self.assertTrue(f.play(f.create(bible="Röm 8,28", desktop=["@bible"]))["ok"])
+            self.assertTrue(f.obs.shown("Cam 2", MIXER_SOURCE))
+            # Another scene on air: no cut to a camera nobody chose
+            f.obs.program = "PC2"
+            answer = f.play(f.create(bible="Joh 3,16", desktop=["@bible"]))
             self.assertFalse(answer["ok"])
-            self.assertIn("OBS-Ausgabe", json.dumps(answer, ensure_ascii=False))
-            f.obs.assert_not_awaited()
-            r = f.client.post("/program/items", json=row("x", desktop=["lower-third:weg"]))
-            self.assertEqual(r.status_code, 400)
+            self.assertIn("keine Kamera-Szene", answer["reason"])
+            self.assertEqual(f.obs.program, "PC2")
 
-    def test_verse_key_of_an_open_row(self):
+    def test_key_under_an_open_rows_field(self):
         with Fixture(self) as f:
-            item = f.create(bible="Johannes 1,1\nJohannes 3,16", desktop=["monitor1", "musik"])
-            r = f.client.post(f"/program/items/{item['id']}/bible/show", json={"reference": "Johannes 3,16"})
+            item = f.create(bible="Joh 1,1\nJoh 3,16", desktop=["monitor1", "musik"])
+            r = f.client.post(f"/program/items/{item['id']}/bible/show", json={"reference": "Joh 3,16"})
             self.assertEqual(r.status_code, 200, r.text)
-            self.assertEqual(r.json()["destinations"], ["monitor1"])
+            self.assertEqual((r.json()["current"]["label"], r.json()["screens"]), ("Johannes 3,16", ["monitor1"]))
             (pc, payload), = f.sent("/song")
             self.assertEqual((pc, payload["title"]), (BEAMER_PC, "Johannes 3,16"))
-            f.obs.assert_not_awaited()  # monitor1 has no OBS output
             self.assertEqual(f.client.post("/program/items/nix/bible/show", json={"reference": "Ps 23"}).status_code, 404)
             self.assertEqual(f.client.post(f"/program/items/{item['id']}/bible/show", json={}).status_code, 400)
             sound = f.create(bible="Ps 23", desktop=["musik"])
-            r = f.client.post(f"/program/items/{sound['id']}/bible/show", json={"reference": "Johannes 1,1"})
-            self.assertEqual(r.status_code, 400)
-            self.assertIn("Desktop-Taste", r.json()["reason"])
-
-    def test_verse_lookup_route(self):
-        with Fixture(self) as f:
-            r = f.client.get("/bible/verse", params={"reference": "Johannes 1,1; Johannes 3,16"})
-            self.assertEqual(r.status_code, 200)
-            self.assertEqual(r.json()["reference"], "Johannes 1,1; Johannes 3,16")
-            self.assertEqual(f.client.get("/bible/verse", params={"reference": "Nix 1"}).status_code, 400)
+            r = f.client.post(f"/program/items/{sound['id']}/bible/show", json={"reference": "Ps 23"})
+            self.assertEqual((r.status_code, r.json()["screens"]), (200, []), "the overlay only")
 
     def test_rows_and_shortcuts(self):
         with Fixture(self) as f:
             many = "\n".join(f"Johannes 1,{n}" for n in range(1, 22))
             self.assertEqual(f.client.post("/program/items", json=row("x", bible=many)).status_code, 400)
+            r = f.client.post("/program/items", json=row("x", bible="Xyz 1"))
+            self.assertEqual(r.status_code, 400)
+            self.assertIn("Unbekanntes Buch", r.json()["reason"])
             item = f.create(bible="  Johannes 3,16\n", desktop=["monitor1"])
             self.assertEqual(item["bible"], "Johannes 3,16")
             self.assertIsNone(f.create(bible="  ")["bible"])
@@ -267,40 +208,125 @@ class BibleRowTests(unittest.TestCase):
             self.assertEqual(r.status_code, 200, r.text)
             self.assertNotIn("bible", r.json()["shortcut"])  # a reading belongs to its row
 
-    def test_program_file_names_the_lower_third_key(self):
+
+class LowerThirdMigrationTests(unittest.TestCase):
+    def test_steps_become_the_bible_step(self):
+        self.assertEqual(fold_lower_third(["monitor1", "lower-third:beamer2", "@song"])[0], ["monitor1", "@bible", "@song"])
+        self.assertEqual(fold_lower_third(["lower-third:a", "lower-third:b", "@bible"])[0], ["@bible"])
+        stored = {"desktop": ["lower-third:beamer2", "monitor1"]}
+        notes = fold_legacy(stored, {})
+        self.assertEqual(stored["desktop"], ["@bible", "monitor1"])
+        self.assertIn("'lower-third:beamer2' -> '@bible'", notes[0])
+        self.assertEqual(fold_legacy(stored, {}), [], "once")
+
+    def test_api_and_program_file(self):
         with Fixture(self) as f:
-            f.create(bible="Johannes 3,16", desktop=["monitor1", "lower-third:beamer2"])
+            item = f.create(bible="Joh 3,16", desktop=["monitor1", "lower-third:beamer2"])
+            self.assertEqual(item["desktop"], ["monitor1", "@bible"])
             payload = f.client.get("/program/export").json()
-            exported = payload["items"][0]
-            self.assertEqual(exported["bible"], "Johannes 3,16")
-            self.assertEqual(exported["desktop_names"], ["Anzeige Monitor 1", "Beamer Folie"])
-            # A file from a PC whose key has another ID: found by its name
-            exported["desktop"] = ["monitor1", "lower-third:anders"]
-            r = f.client.post("/program/import", json=payload)
+            self.assertEqual(payload["items"][0]["desktop_names"], ["Anzeige Monitor 1", "Bibel einblenden"])
+            payload["items"][0]["desktop"] = ["monitor1", "lower-third:beamer2"]   # a file from v1.2
+            with self.assertLogs("mixer.program_file", "INFO") as logs:
+                r = f.client.post("/program/import", json=payload)
             self.assertEqual(r.status_code, 200, r.text)
             self.assertEqual(r.json()["warnings"], [])
+            self.assertIn("'@bible'", "\n".join(logs.output))
             now = f.client.get("/program/items").json()[0]
-            self.assertEqual((now["desktop"], now["bible"]), (["monitor1", "lower-third:beamer2"], "Johannes 3,16"))
+            self.assertEqual((now["desktop"], now["bible"]), (["monitor1", "@bible"], "Joh 3,16"))
 
-
-class ProfileObsFieldTests(unittest.TestCase):
-    def test_obs_output_needs_a_source_and_stays_in_the_service(self):
-        base = {"title": "Lesung", "path": "C:\\Bilder\\hg.png", "target_ip": BEAMER_PC}
+    def test_obs_fields_of_a_desktop_key_are_ignored_with_a_log_line(self):
         with Fixture(self) as f:
-            r = f.client.post("/desktop/profiles", json={"id": "lesung", **base, "obs_output": True})
-            self.assertEqual(r.status_code, 400)
-            self.assertIn("OBS", r.json()["reason"])
-            r = f.client.post("/desktop/profiles", json={"id": "lesung", **base, "obs_output": True,
-                                                         "obs_lower_third_source": "Bibeltext"})
-            self.assertEqual(r.status_code, 200, r.text)
+            self.assertTrue(any("obs_lower_third_source ignored" in line and "Beamer Folie" in line
+                                for line in f.config_log.output), f.config_log.output)
             listed = {p["id"]: p for p in f.client.get("/desktop/profiles").json()["profiles"]}
-            self.assertEqual((listed["lesung"]["obs_output"], listed["lesung"]["obs_lower_third_source"]),
-                             (True, "Bibeltext"))
-            self.assertIn("obs_lower_third_source: Bibeltext", (f.folder / "config.yaml").read_text(encoding="utf-8")
-                          .replace('"', ""))
+            self.assertFalse({"obs_output", "obs_lower_third_source"} & set(listed["beamer2"]))
+            base = {"title": "Lesung", "path": "C:\\Bilder\\hg.png", "target_ip": BEAMER_PC}
+            r = f.client.post("/desktop/profiles", json={"id": "lesung", **base, "obs_output": True})
+            self.assertEqual(r.status_code, 200, r.text)
             self.assertEqual(f.client.post("/desktop/lesung/open").status_code, 200)
             (_pc, payload), = f.sent("/display")
             self.assertFalse({"obs_output", "obs_lower_third_source"} & set(payload))  # an agent refuses unknown keys
+
+
+class FakeResponse(io.BytesIO):
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        self.close()
+
+
+class OnlineTests(unittest.TestCase):
+    def setUp(self):
+        online._cache.clear()
+        self.addCleanup(online._cache.clear)
+        self.calls = []
+
+    def urlopen(self, answer=None, error=None):
+        def opened(request, timeout):
+            self.calls.append((request.full_url, timeout))
+            if error is not None:
+                raise error
+            return FakeResponse(answer if isinstance(answer, bytes) else json.dumps(answer).encode())
+        return patch("app.bible.online.urllib.request.urlopen", side_effect=opened)
+
+    def test_only_when_configured(self):
+        with patch.dict(os.environ, {"BIBLE_API_URL": ""}), self.urlopen({"text": "x"}):
+            self.assertFalse(online.configured())
+            with self.assertRaisesRegex(BibleError, "BIBLE_API_URL"):
+                online.fetch_verse("Ps 23")
+        self.assertEqual(self.calls, [])
+
+    def test_configured_url_timeout_and_cache(self):
+        with self.urlopen({"text": "  Vers\n eins  "}):
+            with patch.dict(os.environ, {"BIBLE_API_URL": "http://bibel.example/api?v=lut&q={reference}"}):
+                self.assertEqual(online.fetch_verse("Römer 8,28"), {"reference": "Römer 8,28", "text": "Vers eins"})
+                online.fetch_verse("Römer 8,28")
+            with patch.dict(os.environ, {"BIBLE_API_URL": "https://bibel.example/api?v=lut"}):
+                online.fetch_verse("Psalm 23")
+        self.assertEqual(self.calls, [
+            ("http://bibel.example/api?v=lut&q=R%C3%B6mer%208%2C28", online.REQUEST_TIMEOUT_SECONDS),
+            ("https://bibel.example/api?v=lut&reference=Psalm%2023", online.REQUEST_TIMEOUT_SECONDS),
+        ])
+
+    def test_only_http_urls(self):
+        for url in ("file:///C:/bibel.json", "ftp://bibel.example/{reference}", "bibel.example/{reference}"):
+            with self.subTest(url=url), patch.dict(os.environ, {"BIBLE_API_URL": url}), self.urlopen({"text": "x"}):
+                with self.assertRaisesRegex(BibleError, "http"):
+                    online.fetch_verse("Ps 23")
+        self.assertEqual(self.calls, [])
+
+    def test_errors_become_a_reason(self):
+        cases = [
+            (dict(error=urllib.error.URLError("timed out")), "nicht erreichbar"),
+            (dict(answer=b"<html>"), "nicht erreichbar"),
+            (dict(answer={"error": "not found"}), "keinen Vers"),
+            (dict(answer=b" " * (online.MAX_RESPONSE_BYTES + 1)), "zu groß"),
+        ]
+        with patch.dict(os.environ, {"BIBLE_API_URL": "https://bibel.example/{reference}"}):
+            for kwargs, reason in cases:
+                with self.subTest(reason=reason), self.urlopen(**kwargs):
+                    with self.assertRaisesRegex(BibleError, reason):
+                        online.fetch_verse("Ps 23")
+        self.assertEqual(online._cache, {})  # nothing wrong is kept
+
+    def test_deadline(self):
+        def slow(_reference):
+            time.sleep(0.5)
+            return {"reference": "x", "text": "x"}
+        with patch.object(online, "TOTAL_TIMEOUT_SECONDS", 0.05), patch.object(online, "fetch_verse", slow):
+            with self.assertRaisesRegex(BibleError, "antwortet nicht"):
+                asyncio.run(online.fetch_verse_async("Ps 23"))
+
+    def test_used_without_a_translation(self):
+        with Fixture(self, install=False) as f, \
+                patch.dict(os.environ, {"BIBLE_API_URL": "https://bibel.example/{reference}"}), \
+                patch.object(online, "fetch_verse", lambda ref: {"reference": ref, "text": f"Text von {ref}"}):
+            status = f.client.get("/bible/status").json()
+            self.assertEqual((status["online"], status["hint"], status["overlay_source"]), (True, None, MIXER_SOURCE))
+            live = f.client.post("/bible/show", json={"ref": "joh 3,16-18"}).json()
+            self.assertEqual((live["current"]["label"], live["translation"]), ("Johannes 3,16–18", "Online"))
+            self.assertEqual(live["current"]["verses"][0]["text"], "Text von Johannes 3,16–18")
 
 
 if __name__ == "__main__":

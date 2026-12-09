@@ -1,5 +1,6 @@
 """The Bibel keys (Companion page 7, "Bibel Cam1/Cam2 Beamer"): toggle the
-Bible text ("BibleShow") in the camera's OBS scene, hide the projector while
+Bible text ("@bibel": BibleShow while no translation is installed, see
+tests/test_bible_overlay.py for our own overlay) in the camera's OBS scene, hide the projector while
 it shows, put that camera on air and the other one in the preview; their
 live state comes from GET /obs/status. OBS and the projector are faked."""
 
@@ -13,6 +14,7 @@ from unittest.mock import AsyncMock, patch
 from app.companion_buttons import (
     COMPANION_BUTTONS, COMPANION_BUTTONS_BY_ID, DEFAULT_CATEGORIES, OVERLAY_SOURCES, CompanionButtonStore,
 )
+from app import obs_status
 from app.native_controls import NativeControlService, obs_status_blocking
 
 
@@ -105,11 +107,12 @@ class BibleKeyTests(unittest.IsolatedAsyncioTestCase):
         obs = FakeObs()
         obs.bible["Cam 2"] = True
         with patch("app.native_controls._obs_batch", side_effect=obs.batch):
-            status = obs_status_blocking(OVERLAY_SOURCES)
+            status = obs_status._fetch()   # no translation installed: "@bibel" is BibleShow
             missing = obs_status_blocking([("Titel", "BibleShow")])
-        self.assertEqual(OVERLAY_SOURCES, [("Cam 1", "BibleShow"), ("Cam 2", "BibleShow")])
-        self.assertEqual(status["overlays"], [{"scene": "Cam 1", "source": "BibleShow", "shown": False},
-                                              {"scene": "Cam 2", "source": "BibleShow", "shown": True}])
+        self.assertEqual(OVERLAY_SOURCES, [("Cam 1", "@bibel"), ("Cam 2", "@bibel")])
+        self.assertEqual(status["overlays"], [
+            {"scene": "Cam 1", "source": "@bibel", "obs_source": "BibleShow", "shown": False},
+            {"scene": "Cam 2", "source": "@bibel", "obs_source": "BibleShow", "shown": True}])
         self.assertEqual(status["program"], "Cam 2")
         self.assertEqual(missing["overlays"], [{"scene": "Titel", "source": "BibleShow", "shown": None}])
 
@@ -129,7 +132,7 @@ class CatalogV11Tests(unittest.TestCase):
             CompanionButtonStore(path, COMPANION_BUTTONS)
             migrated = json.loads(path.read_text(encoding="utf-8"))
         by_id = {b["id"]: b for b in migrated["buttons"]}
-        self.assertEqual(migrated["native_catalog_version"], 12)
+        self.assertEqual(migrated["native_catalog_version"], 13)
         self.assertEqual(by_id["native-obs-bible-cam1"]["native_action"]["preview_after"], "Cam 2")
         self.assertEqual((by_id["native-obs-bible-cam1"]["label"], by_id["native-obs-bible-cam1"]["category_id"]),
                          ("Bibeltext anzeigen", "category-gd"))

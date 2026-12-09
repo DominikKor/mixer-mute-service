@@ -22,6 +22,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from .bible.service import BibleService, install as install_bible
 from .buses import BusRegistry
 from .channel_settings import ChannelSettingsCache, ChannelSettingsStore
 from .camera_program import device_camera_program
@@ -159,6 +160,11 @@ async def lifespan(app: FastAPI):
     app.state.program_items = _optional(
         app, "program", lambda: ProgramItemStore(data_dir / "program_items.json", shortcuts_by_id))
     app.state.songs = _optional(app, "songs", lambda: SongService(data_dir))
+    app.state.bible = _optional(app, "bible", lambda: BibleService(data_dir))
+    install_bible(app.state.bible)
+    if app.state.bible is not None:   # translation files are large: read them once, off the event loop
+        bible = app.state.bible
+        asyncio.get_running_loop().run_in_executor(None, lambda: (bible.library.list(), bible.translation()))
     app.state.program_templates = _optional(
         app, "program templates", lambda: ProgramTemplateStore(data_dir / "program_templates.json", shortcuts_by_id))
     app.state.program_pdf = _optional(

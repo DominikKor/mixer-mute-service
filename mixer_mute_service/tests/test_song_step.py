@@ -174,7 +174,7 @@ class SongStepTests(unittest.TestCase):
         for line in FILES.splitlines():
             if line.startswith(("function isFileAction", "function isViaAction")):
                 self.js.eval(line)
-        for name in ("ICON_CLEAR", "ICON_SONG", "ICON_EARLIER", "STEP_FREEZE", "LOWER_THIRD_PREFIX",
+        for name in ("ICON_CLEAR", "ICON_SONG", "ICON_EARLIER", "STEP_FREEZE",
                      "ICON_PATH_RESET", "STEP_PSEUDO"):
             self.js.eval(const_line(PROGRAM, name))
         self.js.eval(STUBS)

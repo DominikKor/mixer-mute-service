@@ -19,6 +19,7 @@ from urllib.error import URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from .bible import service as bible_service
 from .jsonstore import read_json, write_json_atomic
 from .obs_client import ObsClient, ObsError
 
@@ -903,31 +904,6 @@ class NativeControlService:
 
     async def _press(self, action: dict) -> dict:
         action_type = action.get("type")
-        if action_type in {"obs-text-set", "obs-text-toggle"}:
-            source = action.get("source")
-            text = action.get("text")
-            if not isinstance(source, str) or not source:
-                raise NativeControlError("invalid OBS text action")
-            if action_type == "obs-text-set" and (not isinstance(text, str) or not text):
-                raise NativeControlError("invalid OBS text action")
-            scene_answer = await asyncio.to_thread(_obs_request, OBS_HOST, OBS_PORT, "GetCurrentProgramScene")
-            scene = scene_answer.get("currentProgramSceneName")
-            if not isinstance(scene, str) or not scene:
-                raise NativeControlError("OBS did not name its live scene")
-            if action_type == "obs-text-set":
-                await asyncio.to_thread(_obs_request, OBS_HOST, OBS_PORT, "SetInputSettings", {
-                    "inputName": source, "inputSettings": {"text": text}, "overlay": True,
-                })
-            data = await asyncio.to_thread(_obs_request, OBS_HOST, OBS_PORT, "GetSceneItemList", {"sceneName": scene})
-            item = next((entry for entry in data.get("sceneItems", []) if entry.get("sourceName") == source), None)
-            if item is None:
-                raise NativeControlError(f"OBS source not found: {source}")
-            enabled = action_type == "obs-text-set" or not bool(item.get("sceneItemEnabled"))
-            await asyncio.to_thread(_obs_request, OBS_HOST, OBS_PORT, "SetSceneItemEnabled", {
-                "sceneName": scene, "sceneItemId": item["sceneItemId"], "sceneItemEnabled": enabled,
-            })
-            return {"ok": True, "shown": enabled}
-
         if action_type in {"shelly-toggle", "shelly-set"}:
             host = SHELLY_HOSTS.get(action.get("target"))
             if host is None:
@@ -1119,14 +1095,23 @@ class NativeControlService:
         scene, source = action.get("scene"), action.get("source")
         if not isinstance(scene, str) or not scene or not isinstance(source, str) or not source:
             raise NativeControlError("invalid OBS overlay action")
+        # "@bibel": our Bible overlay, or BibleShow before a translation is
+        # installed / when chosen in the Bibel panel (app/bible/service.py).
+        source = bible_service.resolve_source(source)
         data = await asyncio.to_thread(_obs_request, OBS_HOST, OBS_PORT, "GetSceneItemList", {"sceneName": scene})
         item = next((entry for entry in data.get("sceneItems", []) if entry.get("sourceName") == source), None)
         if item is None:
-            raise NativeControlError(f"OBS source not found: {source}")
-        shown = not bool(item.get("sceneItemEnabled"))
-        await asyncio.to_thread(_obs_request, OBS_HOST, OBS_PORT, "SetSceneItemEnabled", {
-            "sceneName": scene, "sceneItemId": item["sceneItemId"], "sceneItemEnabled": shown,
-        })
+            hint = " (Bibel → OBS einrichten)" if source == bible_service.MIXER_SOURCE else ""
+            raise NativeControlError(f"OBS source not found: {source}{hint}")
+        # "set": show / hide (a program step); without it the key toggles.
+        wanted = action.get("set")
+        shown = wanted if isinstance(wanted, bool) else not bool(item.get("sceneItemEnabled"))
+        if shown and source == bible_service.MIXER_SOURCE and bible_service.overlay_empty():
+            raise NativeControlError("Erst eine Bibelstelle wählen (Bibel)")
+        if shown != bool(item.get("sceneItemEnabled")):
+            await asyncio.to_thread(_obs_request, OBS_HOST, OBS_PORT, "SetSceneItemEnabled", {
+                "sceneName": scene, "sceneItemId": item["sceneItemId"], "sceneItemEnabled": shown,
+            })
         beamer_error = None
         if action.get("hide_beamer_while_shown"):
             try:

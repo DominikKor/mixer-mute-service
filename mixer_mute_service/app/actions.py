@@ -22,7 +22,7 @@ from typing import Optional
 
 from fastapi import Request
 
-from . import agent_features, display_agent, documents, media
+from . import agent_features, display_agent, documents, fade_mutes, media
 from .companion_buttons import CATALOG_ONLY_IDS, COMPANION_BUTTONS_BY_ID, resolve_alias
 from .display_agent import AgentError
 from .file_actions import (PLAYER_FAILURE_PREFIX, is_file_action, no_file_reason, run_file_action,
@@ -39,7 +39,7 @@ DESKTOP_PREFIX = "desktop:"
 PROGRAM_ACTION_FIELDS = ("playback", "translation", "lyrics")
 # Profile fields the agent's /display endpoint does not take (it refuses
 # unknown keys).
-_AGENT_EXCLUDED_FIELDS = {"target_ip", "fade", "fade_seconds", "monitors", "mission_spotlight", "obs_output", "obs_lower_third_source"}
+_AGENT_EXCLUDED_FIELDS = {"target_ip", "fade", "fade_seconds", "mixer_channels", "monitors", "mission_spotlight"}
 AUDIO_FADE_FULL_DB = 0.0  # audio fades always go up to full player volume
 # Catalog actions that change what OBS has on air.
 _OBS_PROGRAM_ACTIONS = {"obs-scene", "obs-live", "obs-overlay-toggle"}
@@ -330,6 +330,9 @@ async def control_audio(request: Request, profile_id: str, action: str) -> Resul
     shown = _shown_profiles(request)
     if shown is not None and action == "stop" and answer.get("ok") is not False:
         shown.audio_stopped(profile.target_ip)
+    if action == "stop" and answer.get("ok") is not False:
+        # A mute still held for its channels waits for this fade (app/fade_mutes.py).
+        fade_mutes.stopping_profile(request.app.state, profile_id)
     return answer, 200
 
 

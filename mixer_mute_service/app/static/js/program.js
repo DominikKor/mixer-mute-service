@@ -34,7 +34,7 @@ const PROGRAM_RESAVE = new Set();   // another edit arrived meanwhile
 const ICON_EYE = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>`;
 const ICON_EYE_OFF = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7c2 0 3.8.7 5.2 1.6M22 12s-3.6 7-10 7c-2 0-3.8-.7-5.2-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2M3 3l18 18"/></svg>`;
 const PROGRAM_FIELDS = [
-  "time", "title", "person", "group", "playback", "translation", "lyrics", "song", "light",
+  "time", "title", "person", "group", "group_faders", "playback", "translation", "lyrics", "song", "light",
   "cam1_preset", "cam2_preset", "camera_wait_seconds", "cam1_scene", "cam2_scene", "desktop", "beamer", "bible",
 ];
 const NO_PROGRAM_BEAMER = "Beamer bleibt";
@@ -118,6 +118,53 @@ function setSelectOptions(select, options, placeholder, value) {
     }));
   }
   select.value = value || "";
+}
+
+// "Fader übernehmen" (on unless switched off): when the row starts, the
+// group's stored fader values ("Use" in Mute Gruppen) are set for the
+// channels it opens (muted ones; open, always-on and main L/R never move)
+// before the group unmutes (app/api/program.py). A hidden field keeps
+// "true"/"false".
+function buildProgramGroup(item) {
+  const box = document.createElement("div");
+  box.className = "program-group-box";
+  box.appendChild(programSelect("group", "Mute Gruppe", item.group, programGroupOptions(), NO_PROGRAM_GROUP));
+  const flag = document.createElement("input");
+  flag.type = "hidden";
+  flag.dataset.programField = "group_faders";
+  flag.value = item.group_faders === false ? "false" : "true";
+  const key = document.createElement("button");
+  key.type = "button";
+  key.className = "program-group-faders";
+  key.innerHTML = `<span class="pgf-box" aria-hidden="true"></span><span>Fader übernehmen</span>`;
+  key.setAttribute("aria-label", "Fader übernehmen");
+  key.title = "Gespeicherte Fader (Use) für die Kanäle setzen, die diese Zeile öffnet; offene Kanäle bleiben, wie sie sind";
+  box.append(flag, key);
+  syncGroupFaders(box);
+  return box;
+}
+
+function syncGroupFaders(box) {
+  const flag = box.querySelector('[data-program-field="group_faders"]');
+  const key = box.querySelector(".program-group-faders");
+  const group = box.querySelector('[data-program-field="group"]');
+  if (!flag || !key) return;
+  const on = flag.value !== "false";
+  key.setAttribute("aria-pressed", String(on));
+  key.disabled = !(group && group.value);
+  key.title = !(group && group.value)
+    ? "Erst eine Mute Gruppe wählen"
+    : on ? "Beim Start die gespeicherten Faderwerte der Gruppe setzen (wie „Use“), dann entmuten – antippen: nur Mutes"
+      : "Nur die Mutes der Gruppe schalten – antippen: auch die gespeicherten Faderwerte setzen";
+}
+
+function toggleGroupFaders(key) {
+  const box = key.closest(".program-group-box");
+  const flag = box && box.querySelector('[data-program-field="group_faders"]');
+  if (!flag || key.disabled) return;
+  flag.value = flag.value === "false" ? "true" : "false";
+  syncGroupFaders(box);
+  flag.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
 function programSelect(field, label, value, options, placeholder) {
@@ -250,14 +297,14 @@ const ICON_EARLIER = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none
 // Steuerung key ("key:<id>"). The hidden field holds the list as JSON (paths
 // may contain commas).
 
-const STEP_FREEZE = "@freeze", STEP_UNFREEZE = "@unfreeze", STEP_SONG = "@song";
-const LOWER_THIRD_PREFIX = "lower-third:";
+const STEP_FREEZE = "@freeze", STEP_UNFREEZE = "@unfreeze", STEP_SONG = "@song", STEP_BIBLE = "@bible";
 // "Pfad zurücksetzen" (an arrow back), unlike the ✕ that removes the step.
 const ICON_PATH_RESET = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4h4"/></svg>`;
 const STEP_PSEUDO = {
   [STEP_FREEZE]: "Beamer einfrieren",
   [STEP_UNFREEZE]: "Beamer auftauen",
   [STEP_SONG]: "Liedtext",
+  [STEP_BIBLE]: "Bibel einblenden",
 };
 
 function readSteps(control) {
@@ -275,14 +322,13 @@ function writeSteps(control, steps) { control.value = JSON.stringify(steps); }
 
 // The Desktop key a step runs through, else "".
 function stepProfileId(step) {
-  if (step.startsWith(LOWER_THIRD_PREFIX)) return "";
   if (isViaAction(step)) return parseViaAction(step).profile;
   if (STEP_PSEUDO[step] || isFileAction(step) || step.startsWith("key:")) return "";
   return step;
 }
 
 function stepProfile(step) {
-  const id = step.startsWith(LOWER_THIRD_PREFIX) ? step.slice(LOWER_THIRD_PREFIX.length) : stepProfileId(step);
+  const id = stepProfileId(step);
   return id ? PROGRAM_DESKTOP_PROFILES.find(p => p.id === id) || null : null;
 }
 
@@ -293,10 +339,6 @@ function programStepLabel(step, song) {
     // Empty: the step waits for its song (a new row has one; it runs nothing until then).
     return song ? { text: `Liedtext · ${known ? songLabel(known) : song.replace(/\.(foil|pptx)$/i, "")}`, kind: "pseudo" }
       : { text: "Liedtext · Lied wählen…", kind: "pseudo song-empty" };
-  }
-  if (step.startsWith(LOWER_THIRD_PREFIX)) {
-    const profile = stepProfile(step);
-    return { text: `Lower Third live · ${profile ? profile.title : "Desktop-Taste fehlt"}`, kind: profile ? "pseudo" : "missing" };
   }
   if (STEP_PSEUDO[step]) return { text: STEP_PSEUDO[step], kind: "pseudo" };
   if (isFileAction(step)) return { text: `${fileBaseName(parseFileAction(step).path)} · Desktop-Taste wählen`, kind: "warn" };
@@ -447,9 +489,7 @@ function syncProgramDesktop(box) {
       ...profiles.map(profile => ({ step: profile.id, text: profile.title, kind: "" })),
       { step: STEP_FREEZE, text: STEP_PSEUDO[STEP_FREEZE], kind: "pseudo" },
       { step: STEP_UNFREEZE, text: STEP_PSEUDO[STEP_UNFREEZE], kind: "pseudo" },
-      ...profiles.filter(profile => profile.obs_output && profile.obs_lower_third_source).map(profile => ({
-        step: `${LOWER_THIRD_PREFIX}${profile.id}`, text: `Lower Third live · ${profile.title}`, kind: "pseudo",
-      })),
+      ...(steps.includes(STEP_BIBLE) ? [] : [{ step: STEP_BIBLE, text: STEP_PSEUDO[STEP_BIBLE], kind: "pseudo" }]),
       ...(steps.includes(STEP_SONG) ? [] : [{ step: STEP_SONG, text: "Liedtext", kind: "pseudo" }]),
     ];
     pick.replaceChildren(...choices.map(choice => {
@@ -588,7 +628,7 @@ function pickStepSong(button) {
 // file is left out (a song or a file, not both).
 
 const SHORTCUT_FIELDS = [
-  "group", "playback", "translation", "lyrics", "light", "cam1_preset", "cam2_preset",
+  "group", "group_faders", "playback", "translation", "lyrics", "light", "cam1_preset", "cam2_preset",
   "camera_wait_seconds", "desktop", "cam1_scene", "cam2_scene", "beamer",
 ];
 // The row the picker fills: its id, or "" for the new-row draft. Found again
@@ -729,7 +769,7 @@ function buildProgramRow(item, draft = false, kind = draft ? "draft" : "program"
   if (!shortcut) edit("Uhrzeit", programInput("time", "Uhrzeit", item.time, "text", 5), "time");
   edit(shortcut ? "Name" : "Titel", programInput("title", "Titel", item.title, "text", 120), "title");
   if (!shortcut) edit("Person", programInput("person", "Person", item.person, "text", 80), "person");
-  edit("Mute Gruppe", programSelect("group", "Mute Gruppe", item.group, programGroupOptions(), NO_PROGRAM_GROUP), "group");
+  edit("Mute Gruppe", buildProgramGroup(item), "group");
   edit("Licht", programSelect("light", "Licht-Preset", item.light, programLightOptions(item.light), NO_PROGRAM_LIGHT), "light");
 
   if (!shortcut) {
@@ -840,7 +880,7 @@ function programChips(item, running = null) {
     if (started) chip.stop = started.start;
     chips.push(chip);
   };
-  if (item.group) add("group", "Gruppe", item.group);
+  if (item.group) add("group", "Gruppe", item.group_faders === false ? `${item.group} · ohne Fader` : item.group);
   if (item.light) add("light", "Licht", (PROGRAM_LIGHT_SCENES.find(scene => scene.id === item.light) || {}).name || "Gelöschtes Preset");
   if (item.bible) {
     item.bible.replace(/\r/g, "").split("\n").flatMap(line => line.split(";")).map(reference => reference.trim()).filter(Boolean).forEach(reference => {
@@ -988,6 +1028,7 @@ function fillProgramFields(row, item, force = false) {
   row.querySelectorAll(".program-bible-box").forEach(syncProgramBibleChips);
   row.querySelectorAll(".program-desktop").forEach(syncProgramDesktop);
   row.querySelectorAll("select[data-program-field]").forEach(syncSingleChoice);
+  row.querySelectorAll(".program-group-box").forEach(syncGroupFaders);
 }
 
 // How long the running row has been live ("0:04:12"), counted on between
@@ -1406,7 +1447,7 @@ function syncProgramBibleChips(box) {
     chip.dataset.bibleReference = reference;
     chip.textContent = reference;
     chip.disabled = !saved;
-    chip.title = saved ? `${reference} jetzt über die Desktop-Tasten dieser Zeile zeigen` : "Erst speichern, dann anzeigen";
+    chip.title = saved ? `${reference} live schalten (Bibel-Einblendung und Bild-Tasten dieser Zeile)` : "Erst speichern, dann anzeigen";
     return chip;
   }));
 }
@@ -1428,6 +1469,7 @@ function readProgramRow(row) {
     result[`${cam}_preset`] = result[`${cam}_preset`] ? Number(result[`${cam}_preset`]) : null;
   }
   result.camera_wait_seconds ||= null;  // empty: the service's default
+  result.group_faders = result.group_faders !== "false";  // on unless switched off
   return result;
 }
 
@@ -1534,6 +1576,7 @@ async function deleteProgramItem(itemId, button) {
 const PROGRAM_AREA_LABELS = {
   mixer: "Mischpult", light: "Licht", beamer: "Beamer", playback: "Playback", translation: "Übersetzung",
   lyrics: "Liedtext", desktop: "Desktop", song: "Lied", cameras: "Kameras", freeze: "Beamer freeze",
+  faders: "Fader",
 };
 const PROGRAM_AREA_REASONS = [
   [/no mixer connection|not connected/i, "nicht verbunden"],
@@ -1557,6 +1600,14 @@ function programReasonText(reason) {
 
 // "Desktop: Logo: keine Antwort" – the desktop area names its profiles.
 function programAreaText(area, entry) {
+  // "Fader übernehmen": the group's stored fader values were not set (the
+  // mutes have their own area, "Mischpult").
+  if (area === "faders") {
+    const channels = (entry.details || []).map(detail => detail.channel).filter(ch => ch !== undefined);
+    const which = channels.length ? ` (Kanal ${channels.join(", ")} unsicher)` : "";
+    return `Fader nicht gesetzt: ${programReasonText(String(entry.reason || "fehlgeschlagen"))
+      .replace(/^unsafe group operation$/i, "Wert unbekannt")}${which}`;
+  }
   const parts = String(entry.reason || "fehlgeschlagen").split("; ").map(part => {
     const named = area === "desktop" && /^(.+?): (.+)$/.exec(part);
     return named ? `${named[1]}: ${programReasonText(named[2])}` : programReasonText(part);
@@ -1808,7 +1859,8 @@ async function showBibleReference(itemId, reference, element) {
   const result = await api("POST", `/program/items/${encodeURIComponent(itemId)}/bible/show`, { reference });
   element.removeAttribute("aria-busy");
   if (!result.ok || result.data.ok === false) toast(result.data.reason || "Bibelvers konnte nicht angezeigt werden", false);
-  else toast(`${reference} angezeigt`, true);
+  else toast(`${(result.data.current && result.data.current.label) || reference} live · mit „Bibel Cam“ einblenden`, true);
+  if (typeof applyBibleLive === "function" && result.data && result.data.version !== undefined) applyBibleLive(result.data);
 }
 
 $("program-items").addEventListener("click", event => {
@@ -1874,7 +1926,9 @@ onProgramEditors("click", event => {
     return;
   }
   const single = event.target.closest(".program-single");
-  if (single) toggleSingleChoice(single);
+  if (single) return toggleSingleChoice(single);
+  const faders = event.target.closest(".program-group-faders");
+  if (faders) toggleGroupFaders(faders);
 });
 onProgramEditors("input", event => {
   const bible = event.target.closest('[data-program-field="bible"]');
@@ -1882,6 +1936,8 @@ onProgramEditors("input", event => {
 });
 
 onProgramEditors("change", event => {
+  const groupBox = event.target.closest(".program-group-box");
+  if (groupBox) syncGroupFaders(groupBox);
   const stepProfile = event.target.closest("[data-step-profile]");
   if (stepProfile) return chooseStepProfile(stepProfile);
 });
