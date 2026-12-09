@@ -19,7 +19,7 @@ import asyncio
 import logging
 import struct
 from dataclasses import dataclass, field
-from typing import Dict, Optional
+from typing import Dict, Optional, Set
 
 from app.protocol import decode_fields
 
@@ -75,6 +75,11 @@ class Strip:
 class MixerState:
     inputs: Dict[int, Strip] = field(default_factory=dict)
     buses: Dict[int, Strip] = field(default_factory=dict)
+    # Faults for browser checks (tools/run_local_test.py, /_fake/...):
+    offline: bool = False    # every connection is closed at once, as a console that is off
+    silent: bool = False     # connected, but no dump answers: the service's link goes stale
+    strange: Set[int] = field(default_factory=set)  # inputs whose section carries an unknown field
+    clients: list = field(default_factory=list)     # open writers, to drop them
 
     @classmethod
     def default(cls) -> "MixerState":
@@ -96,7 +101,9 @@ class MixerState:
         if ch == 1:
             out += varint(2 << 3 | 5) + CH1_FIXED
         out += (fv(3, 1) if s.solo else b"") + (fv(4, 1) if s.muted else b"")
-        return out + (ff(5, s.fader) if s.fader > 0 else b"")
+        out += ff(5, s.fader) if s.fader > 0 else b""
+        # A field the service does not know: it must make the channel unknown.
+        return out + (fv(9, 1) if ch in self.strange else b"")
 
     def bus_section(self, ident: int) -> bytes:
         s = self.buses[ident]
@@ -140,6 +147,15 @@ class MixerState:
         return f"{'input' if ftype == TYPE_INPUT_CMD else 'bus'} {ch}: muted={strip.muted} fader={fader:.1f} solo={strip.solo}"
 
 
+def drop_clients(state: MixerState) -> int:
+    """Close every open connection (call in the fake mixer's loop)."""
+    count = len(state.clients)
+    for writer in list(state.clients):
+        writer.close()
+    state.clients.clear()
+    return count
+
+
 def frame(ftype: int, msg: bytes) -> bytes:
     body = varint(len(msg)) + msg
     return MAGIC + struct.pack(">II", ftype, len(body)) + body
@@ -149,7 +165,12 @@ async def serve(host: str = "127.0.0.1", port: int = 16500, state: Optional[Mixe
     state = state or MixerState.default()
 
     async def handle(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+        if state.offline:
+            log.info("client refused (fake console off)")
+            writer.close()
+            return
         log.info("client connected")
+        state.clients.append(writer)
         buf = b""
         try:
             while data := await reader.read(65536):
@@ -164,7 +185,7 @@ async def serve(host: str = "127.0.0.1", port: int = 16500, state: Optional[Mixe
                     ftype, length = struct.unpack(">II", buf[start + 6:start + 14])
                     if length == 0:  # the subscribe handshake: no message at all
                         buf = buf[start + 14:]
-                        if ftype == TYPE_DUMP:
+                        if ftype == TYPE_DUMP and not state.silent:
                             writer.write(frame(TYPE_DUMP, state.dump_message()))
                             await writer.drain()
                         continue
@@ -182,8 +203,9 @@ async def serve(host: str = "127.0.0.1", port: int = 16500, state: Optional[Mixe
                         break
                     msg, buf = buf[pos:pos + msg_len], buf[pos + msg_len:]
                     if ftype == TYPE_DUMP:
-                        writer.write(frame(TYPE_DUMP, state.dump_message()))
-                        await writer.drain()
+                        if not state.silent:
+                            writer.write(frame(TYPE_DUMP, state.dump_message()))
+                            await writer.drain()
                         continue
                     note = state.apply(ftype, msg)
                     if note:
@@ -192,6 +214,8 @@ async def serve(host: str = "127.0.0.1", port: int = 16500, state: Optional[Mixe
             pass
         finally:
             log.info("client gone")
+            if writer in state.clients:
+                state.clients.remove(writer)
             writer.close()
 
     server = await asyncio.start_server(handle, host, port)

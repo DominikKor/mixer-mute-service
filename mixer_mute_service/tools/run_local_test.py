@@ -37,6 +37,20 @@ section shows its cards, PTZ keys and presets. Their addresses are in
 10.255.0.0/24, not in the mixer LAN; the network guard blocks them anyway,
 the relay is not started and the VISCA calls are fakes. The pictures stay
 empty.
+
+Faults can be switched on and off while it runs (local test only, for the
+blocked and offline states of the page), e.g. with curl:
+
+    curl -X POST 127.0.0.1:8770/_fake/mixer/off       # console off: connection lost
+    curl -X POST 127.0.0.1:8770/_fake/mixer/on        # and back (the service reconnects)
+    curl -X POST 127.0.0.1:8770/_fake/mixer/blip      # one dropped connection: a reconnect
+    curl -X POST 127.0.0.1:8770/_fake/mixer/silent    # connected, no dumps: the link goes stale
+    curl -X POST 127.0.0.1:8770/_fake/mixer/talk      # dumps again
+    curl -X POST "127.0.0.1:8770/_fake/mixer/strange?ch=3"    # unknown field: channel 3 unknown
+    curl -X POST "127.0.0.1:8770/_fake/mixer/normal?ch=3"     # and clean again
+    curl -X POST "127.0.0.1:8770/_fake/mixer/console?ch=3&muted=1&fader=500"  # someone at the console
+    curl -X POST 127.0.0.1:8770/_fake/device/obs/off  # also beamer, cameras; .../on brings it back
+    curl 127.0.0.1:8770/_fake                         # what is switched off
 """
 
 from __future__ import annotations
@@ -50,6 +64,7 @@ import sys
 import threading
 import time
 from pathlib import Path
+from typing import Optional
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -137,6 +152,11 @@ class FakeDevices:
         self.artnet_frames = 0
         self.artnet_last = [0] * 16
         self.scenes = ["Willkommen (neu)", "Cam 1", "Cam 2", "PC2", "BeamerVonVorne", "Ende (neu)", "Preview Scene"]
+        self.down = set()        # devices switched off with /_fake/device/<name>/off
+
+    def _check_up(self, device, what):
+        if device in self.down:
+            raise self.native.NativeControlError(f"{what} unreachable (fake: switched off)")
 
     def shelly_rpc(self, host, method, params):
         if host in self.dead_hosts:
@@ -175,12 +195,15 @@ class FakeDevices:
                 "outputs": [{"sending_dmx": self.artnet_frames > 0, "merging": False, "merge_mode": "HTP"}]}
 
     def beamer_form(self, field, value):
+        self._check_up("beamer", "Beamer")
         log.info("FAKE beamer %s=%s", field, value)
 
     def visca(self, host, port, payload):
+        self._check_up("cameras", f"VISCA camera {host}")
         log.info("FAKE VISCA %s %s", host, payload.hex())
 
     def obs(self, host, port, request_type, request_data=None):
+        self._check_up("obs", "OBS")
         data = request_data or {}
         if request_type == "GetCurrentProgramScene":
             return {"currentProgramSceneName": self.scene, "sceneName": self.scene}
@@ -437,17 +460,94 @@ def install_fakes() -> FakeDevices:
     return fakes
 
 
-def start_fake_mixer(port: int) -> None:
-    from tools.fake_mixer import serve
+def start_fake_mixer(port: int):
+    """-> (its event loop, its MixerState), for the /_fake controls."""
+    from tools.fake_mixer import MixerState, serve
 
     loop = asyncio.new_event_loop()
+    state = MixerState.default()
 
     def run():
         asyncio.set_event_loop(loop)
-        loop.run_until_complete(serve(port=port))
+        loop.run_until_complete(serve(port=port, state=state))
         loop.run_forever()
 
     threading.Thread(target=run, name="fake-mixer", daemon=True).start()
+    return loop, state
+
+
+FAKE_DEVICES = ("obs", "beamer", "cameras")
+
+
+def mount_fake_router(app, router) -> None:
+    """Add the /_fake routes in front of the page's static files (mounted at /)."""
+    app.include_router(router)
+    static = [r for r in app.router.routes if getattr(r, "name", None) == "ui"]
+    for route in static:
+        app.router.routes.remove(route)
+        app.router.routes.append(route)
+
+
+def fake_router(fakes: FakeDevices, loop, mixer):
+    """/_fake/...: switch faults of the fake mixer and fake devices on and off
+    while the local test runs (see the module doc). Only this runner mounts it."""
+    from fastapi import APIRouter, HTTPException
+
+    from tools.fake_mixer import drop_clients
+
+    router = APIRouter(prefix="/_fake", include_in_schema=False)
+
+    def drop():
+        loop.call_soon_threadsafe(drop_clients, mixer)
+
+    def strip(ch):
+        if ch not in mixer.inputs:
+            raise HTTPException(400, f"no input {ch}")
+        return mixer.inputs[ch]
+
+    @router.get("")
+    def status():
+        return {"mixer": {"offline": mixer.offline, "silent": mixer.silent, "strange": sorted(mixer.strange)},
+                "down": sorted(fakes.down)}
+
+    @router.post("/mixer/{action}")
+    def mixer_fault(action: str, ch: int = 0, muted: Optional[int] = None, fader: Optional[float] = None):
+        if action == "off":
+            mixer.offline = True
+            drop()
+        elif action == "on":
+            mixer.offline = False
+        elif action == "blip":
+            drop()
+        elif action == "silent":
+            mixer.silent = True
+        elif action == "talk":
+            mixer.silent = False
+        elif action == "strange":
+            strip(ch)
+            mixer.strange.add(ch)
+        elif action == "normal":
+            mixer.strange.discard(ch)
+        elif action == "console":
+            s = strip(ch)
+            if muted is not None:
+                s.muted = bool(muted)
+            if fader is not None:
+                s.fader = max(0.0, min(1000.0, fader))
+        else:
+            raise HTTPException(404, f"unknown action {action}")
+        log.info("FAKE mixer fault %s ch=%s", action, ch or "-")
+        return status()
+
+    @router.post("/device/{name}/{action}")
+    def device_fault(name: str, action: str):
+        if name not in FAKE_DEVICES or action not in ("on", "off"):
+            raise HTTPException(404, f"devices: {', '.join(FAKE_DEVICES)}; actions: on, off")
+        (fakes.down.add if action == "off" else fakes.down.discard)(name)
+        log.info("FAKE device %s %s", name, action)
+        return status()
+
+    return router
 
 
 def main() -> None:
@@ -502,10 +602,12 @@ def main() -> None:
     fakes.flaky_rate = min(1.0, max(0.0, args.flaky_rate))
     fakes.dead_agents = set(args.dead_agent)
     fakes.old_agents = set(args.old_agent)
-    start_fake_mixer(args.mixer_port)
+    loop, mixer = start_fake_mixer(args.mixer_port)
 
     import uvicorn
     from app.main import app
+
+    mount_fake_router(app, fake_router(fakes, loop, mixer))
 
     log.info("local test service: http://127.0.0.1:%s (data in %s)", args.port, args.data)
     uvicorn.run(app, host="127.0.0.1", port=args.port, log_level="info")
