@@ -22,7 +22,7 @@ from typing import Optional
 
 from fastapi import Request
 
-from . import display_agent, documents
+from . import agent_features, display_agent, documents
 from .companion_buttons import CATALOG_ONLY_IDS, COMPANION_BUTTONS_BY_ID, resolve_alias
 from .display_agent import AgentError
 from .file_actions import (PLAYER_FAILURE_PREFIX, is_file_action, no_file_reason, run_file_action,
@@ -159,6 +159,12 @@ async def show_profile(request: Request, profile_id: str) -> Result:
         return {"ok": False, "reason": "audio profiles use the audio endpoint"}, 400
     if network_program(profile.kind, profile.path):
         return {"ok": False, "reason": "programs must be on the target PC, not on a network share"}, 400
+    # The clock and web links only to an agent that knows them (app/agent_features.py).
+    feature = agent_features.needed(profile.path)
+    if feature:
+        reason = await agent_features.missing_reason(request, profile.target_ip, feature)
+        if reason:
+            return {"ok": False, "reason": reason, "update_agent": True}, 409
     cfg = request.app.state.cfg.desktop_display
     # Exactly the keys the agent expects (it rejects any other).
     payload = {"id": profile_id, **profile.model_dump(exclude=_AGENT_EXCLUDED_FIELDS),
@@ -198,7 +204,30 @@ async def show_profile(request: Request, profile_id: str) -> Result:
     if document and answer.get("ok") is not False:
         # Shown page by page by the agent: paging goes there (app/documents.py).
         documents.note_shown(request.app.state, profile.target_ip, profile_id)
+    if answer.get("clock") is True and profile.kind == "file":
+        # Its .url points to the clock page: from now on the agent's own clock.
+        await _switch_to_clock(request, profile_id, profile)
     return answer, 200
+
+
+async def _switch_to_clock(request: Request, profile_id: str, profile) -> bool:
+    """The profile becomes the agent's own clock ("clock:", an image profile),
+    keeping its PC, monitor and full screen. The agent said its .url points
+    to the clock page (it showed the clock instead). True when saved."""
+    from .api.desktop import _edit_config  # api imports this module
+    from .desktop_profiles import update_profile
+    from .profile_kind import CLOCK_PATH
+
+    clock = profile.model_copy(update={"path": CLOCK_PATH, "kind": "image", "monitors": []})
+    failed = await _edit_config(request, profile_id, update_profile, clock)
+    if failed is not None:
+        log.warning("Desktop profile %s (%s) not switched to the own clock: %s", profile_id, profile.path,
+                    getattr(failed, "body", failed))
+        return False
+    log.info("Desktop profile %s: %s points to the clock page; switched to the own clock (%s), PC %s, "
+             "monitor %s, full screen %s", profile_id, profile.path, CLOCK_PATH, profile.target_ip, profile.monitor,
+             profile.fullscreen)
+    return True
 
 
 def _shown_profiles(request: Request):
@@ -309,6 +338,11 @@ async def run_via(request: Request, value: str) -> Result:
     kind = path_kind(path)
     if network_program(kind, path):
         return {"ok": False, "reason": "programs must be on the target PC, not on a network share"}, 400
+    feature = agent_features.needed(path)
+    if feature:
+        reason = await agent_features.missing_reason(request, profile.target_ip, feature)
+        if reason:
+            return {"ok": False, "reason": reason, "update_agent": True, "profile": profile_id}, 409
     cfg = request.app.state.cfg.desktop_display
     start = start_id(profile_id, path)
     name = PureWindowsPath(path).name

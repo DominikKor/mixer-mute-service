@@ -47,6 +47,10 @@ CASES = [
     (r"D:\Folien\Predigt.pptx", False, "file"),
     (r"D:\Ablauf.pdf", False, "file"),
     (r"C:\Links\Stream.url", False, "file"),
+    ("clock:", False, "image"),                      # the display agent's own clock
+    ("CLOCK:", False, "image"),
+    ("https://www.lifeofriley.de/", False, "file"),  # a web page in the agent's browser window
+    ("http://example.org/seite?x=1", False, "file"),
     (r"D:\Daten\unbekannt.xyz", False, "file"),
     (r"I:\Mission Spotlight", True, None),          # a folder: a new profile becomes a file
     (r"I:\Mission Spotlight\.hidden", True, None),
@@ -103,11 +107,12 @@ class PageAgreesTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         source = DESKTOP_JS.read_text(encoding="utf-8")
-        consts = ("YOUTUBE_URL_RE", "PROFILE_IMAGE_EXT", "PROFILE_AUDIO_EXT", "PROFILE_PROGRAM_EXT",
-                  "PROFILE_FILE_LABELS", "PROFILE_KIND_LABELS")
+        consts = ("YOUTUBE_URL_RE", "PROFILE_CLOCK_PATH", "WEB_URL_RE", "PROFILE_IMAGE_EXT", "PROFILE_AUDIO_EXT",
+                  "PROFILE_PROGRAM_EXT", "PROFILE_FILE_LABELS", "PROFILE_KIND_LABELS")
         parts = [re.search(rf"(?ms)^const {name} = .*?;$", source).group(0) for name in consts]
         parts += [re.search(rf"(?ms)^function {name}\(.*?\n\}}\n", source).group(0)
-                  for name in ("isYoutubeUrl", "normalizeYoutubeUrl", "profileKindOf", "profileKindFor")]
+                  for name in ("isClockPath", "isWebUrl", "isYoutubeUrl", "normalizeYoutubeUrl", "profileKindOf",
+                               "profileKindFor")]
         cls.js = quickjs.Context()
         cls.js.eval("\n".join(parts))
 

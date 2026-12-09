@@ -167,6 +167,8 @@ async def lifespan(app: FastAPI):
     app.state.shown_profiles = ShownProfiles()
     # The PC that showed a document last: paging goes there (app/documents.py).
     app.state.document_shown = None
+    # What each display agent can show besides files (app/agent_features.py).
+    app.state.agent_features = {}
     app.state.native_controls = _optional(
         app, "native controls", lambda: NativeControlService(data_dir / "native_control_state.json"))
     camera_program = None

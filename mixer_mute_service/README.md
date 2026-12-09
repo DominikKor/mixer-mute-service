@@ -947,6 +947,31 @@ wie sie sind; `desktop_names` nennt jeden Schritt nur zum Lesen. Der Import
 sucht eine unbekannte Taste über ihren Namen (benannte Tasten zuerst), dann
 über den Namen daneben.
 
+**Webseiten und Links als Vollbild:** Ein Desktop-Profil (oder ein Schritt
+über eine Desktop-Taste) mit einem http(s)-Link als Pfad oder einer
+`.url`-Verknüpfung öffnet der Display-Agent nicht als Tab im Browser des
+Benutzers, sondern in einem eigenen Edge-Fenster (sonst Chrome) mit eigenem
+Profilordner (`%LOCALAPPDATA%\MixerMuteDisplayAgent\browser\<profil>`): auf
+dem eingestellten Monitor (dieselbe Nummerierung wie bei Bildern), im Vollbild
+als Kiosk, sonst als Fenster in Monitorgröße. Landet das Fenster auf einem
+anderen Monitor, schiebt der Agent es hinüber. Prozess und Fenster merkt er
+sich wie bei Videos: Weiter im Programm und Schließen beenden es, ein neuer
+Start ersetzt das alte Fenster. Ein Vollbild steht oben; den Tastaturfokus
+nimmt es nur, wenn sonst niemand am PC arbeitet. Ohne Edge und Chrome öffnet
+wie bisher die Standard-App.
+
+**Eigene Uhr:** Der Pfad `clock:` (im Profil-Editor: „Eigene Uhr“) zeigt im
+Fenster des Display-Agenten eine Uhr: schwarzer Hintergrund, große weiße
+Uhrzeit mit Sekunden (HH:MM:SS) in der Mitte, ohne Bedienelemente, auf dem
+eingestellten Monitor im Vollbild (oben, wie die Liedanzeige) oder als Fenster.
+Sie springt genau zur vollen Sekunde um, blendet kurz ein und schließt wie ein
+Bild. Eine `.url`, die auf lifeofriley.de zeigt (das bisherige „Uhrzeit“-Profil),
+zeigt der Agent ebenfalls als eigene Uhr; beim ersten Öffnen stellt der Dienst
+das Profil dann auf `clock:` um (PC, Monitor und Vollbild bleiben, Log-Zeile
+„switched to the own clock“). Uhr und Links gehen nur an einen Display Service,
+der sie kennt (`/info` meldet `features`); ein älterer bekommt nichts, die
+Meldung sagt „bitte über UPDATE aktualisieren“.
+
 **Dokumente (PDF, PowerPoint, Word) als Vollbild:** Zeigt ein Schritt eine
 `.pdf`, `.ppt/.pptx/.pps/.ppsx/.odp` oder `.doc/.docx/.odt/.rtf` (die Datei
 einer Desktop-Taste oder eine andere Datei über **Pfad…**), öffnet der
