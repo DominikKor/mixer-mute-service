@@ -197,13 +197,66 @@ async function act(method, path, body, label, options) {
   return ok;
 }
 
+// Toasts: a message on the console display, bottom right. A tap takes it away
+// (it may sit over a key); an error stays longer than a confirmation, a long
+// text longer than a short one; the same message again counts up instead of
+// piling up; at most TOAST_MAX at once.
+const TOAST_MAX = 4;
+function toastLifetime(msg, ok) {
+  return (ok ? 3500 : 7000) + (String(msg).length > 80 ? 3000 : 0);
+}
+
+// The toasts sit in the browser's top layer (popover), so that one made while a
+// modal window is open (a settings dialog, the Hilfe) is not hidden under its
+// backdrop. Shown again with every new toast to lie above a window opened
+// since; without popover support they simply stay on the page.
+function raiseToasts(wrap) {
+  if (!wrap.showPopover) return;
+  try {
+    if (wrap.matches(":popover-open")) wrap.hidePopover();
+    if (wrap.children.length) wrap.showPopover();
+  } catch (_) { /* no popover: the toasts stay where they are */ }
+}
+
+function dismissToast(el) {
+  clearTimeout(el._timer);
+  const wrap = el.parentElement;
+  el.remove();
+  if (wrap && !wrap.children.length && wrap.showPopover) {
+    try { wrap.hidePopover(); } catch (_) {}
+  }
+}
+
 function toast(msg, ok = true) {
-  const el = document.createElement("div");
-  el.className = "toast " + (ok ? "ok" : "err");
-  el.textContent = msg;
-  placeToasts();  // js/dialogs.js: above an open modal dialog too
-  $("toasts").appendChild(el);
-  setTimeout(() => el.remove(), 4000);
+  placeToasts();  // js/dialogs.js: inside an open modal dialog too (browsers without popover)
+  const wrap = $("toasts");
+  const kind = ok ? "ok" : "err";
+  const same = [...wrap.children].find(el => el.dataset.msg === msg && el.classList.contains(kind));
+  const el = same || document.createElement("div");
+  if (same) {
+    const count = (Number(el.dataset.count) || 1) + 1;
+    el.dataset.count = String(count);
+    el.querySelector(".toast-count").textContent = `×${count}`;
+    el.querySelector(".toast-count").hidden = false;
+    clearTimeout(el._timer);
+  } else {
+    el.className = "toast " + kind;
+    el.dataset.msg = msg;
+    el.setAttribute("role", ok ? "status" : "alert");
+    el.title = "Antippen zum Schließen";
+    const text = document.createElement("span");
+    text.className = "toast-text";
+    text.textContent = msg;
+    const count = document.createElement("span");
+    count.className = "toast-count";
+    count.hidden = true;
+    el.append(text, count);
+    el.addEventListener("click", () => dismissToast(el));
+    wrap.appendChild(el);
+    while (wrap.children.length > TOAST_MAX) dismissToast(wrap.firstElementChild);
+  }
+  el._timer = setTimeout(() => dismissToast(el), toastLifetime(msg, ok));
+  raiseToasts(wrap);
 }
 
 function escapeHtml(s) { return s.replace(/[&<>"']/g, m => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[m])); }

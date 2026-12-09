@@ -11,10 +11,12 @@
 <link rel="stylesheet" href="css/media-dock.css?v=__BUILD_ID__" />
 <link rel="stylesheet" href="css/bible.css?v=__BUILD_ID__" />
 <link rel="stylesheet" href="css/program-live.css?v=__BUILD_ID__" />
+<link rel="stylesheet" href="css/shell.css?v=__BUILD_ID__" />
 </head>
 <body>
 <header>
-  <h1 title="Mixer Mute Service"><span class="brand-m" aria-hidden="true">M</span><span class="sr-only">Mixer Mute Service</span></h1>
+  <!-- The "M" is the Hilfe key too: shortcuts, colours, brightness (js/shell.js) -->
+  <h1 title="Mixer Mute Service"><button id="help-btn" type="button" class="brand-m" aria-haspopup="dialog" aria-label="Mixer Mute Service: Hilfe mit Tastenkürzeln, Farben und Helligkeit" title="Hilfe: Tastenkürzel, Farben, Helligkeit (Taste ?)">M</button></h1>
   <label class="compact-switch stage-switch" title="Stage: ein Bereich bildschirmfüllend, die anderen als Vorschau links">
     <input id="stage-toggle" type="checkbox" /><span class="track"></span>Stage
   </label>
@@ -37,13 +39,15 @@
   <div class="status">
     <button id="update-btn" class="update-key" hidden title="Mixer Service und Display Service dieses PCs aktualisieren">Update</button>
     <div class="status-display">
-      <span class="pill"><span id="dot-conn" class="dot"></span><span id="txt-conn">Mixer …</span></span>
+      <span class="pill"><span id="dot-conn" class="dot"></span><span id="txt-conn">Mixer…</span></span>
       <span class="pill"><span id="dot-en" class="dot"></span><span id="txt-en">…</span></span>
       <span class="pill opt status-meta"><span id="txt-age" class="muted-text">Pult-Daten: —</span><span id="txt-build" class="muted-text">Stand: —</span></span>
     </div>
     <span class="panic-guard"><button id="panic-btn" class="danger" title="Panic: sofort jedes Senden an das Pult sperren">Panic</button></span>
   </div>
 </header>
+<!-- Connection notice: only shown when something is wrong (js/shell.js) -->
+<div id="conn-banner" class="conn-banner" role="status" aria-live="polite" hidden></div>
 <div class="page">
 <!-- Left column: only the Programm, its rows scroll in their own box (js/program-follow.js). -->
 <div id="col-program" class="col col-program">
@@ -80,7 +84,7 @@
           <col style="width:13%"><col style="width:10%"><col style="width:10%"><col style="width:14%"><col style="width:16%"><col>
         </colgroup>
         <thead><tr>
-          <th>Uhrzeit</th><th>Verzögerung</th><th>Titel</th><th>Person</th><th>Mutegruppe</th><th>Licht</th>
+          <th>Uhrzeit</th><th>Verzögerung</th><th>Titel</th><th>Person</th><th>Mute Gruppe</th><th>Licht</th>
           <th>Playback</th><th>Übersetzung</th><th>Liedtext</th><th>Kamera</th><th>Action Buttons</th><th>Beamer</th><th>Programmpunkt-Vorlage</th><th>Aktion</th>
         </tr></thead>
         <tbody id="program-items"></tbody>
@@ -897,14 +901,37 @@
 <div id="program-head-menu" class="tile-menu panel-menu" role="menu" hidden>
   <button type="button" role="menuitem" id="program-export-btn" title="Programmpunkte als bearbeitbare JSON-Datei exportieren"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14"/></svg><span>JSON exportieren</span></button>
   <button type="button" role="menuitem" id="program-import-btn" title="Programmpunkte aus einer JSON-Datei importieren (ersetzt das Programm)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M5 19h14"/></svg><span>JSON importieren…</span></button>
-  <button type="button" role="menuitem" id="program-mic-sheet-btn" title="Programm als eine PDF-Seite für die Mikrofon-Helfer: Zeit, Punkt, Person, Liednummer, Mutegruppe und Mikrofone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/><path d="M10 13h6M10 17h6"/></svg><span>PDF für Mikrohelfer</span></button>
+  <button type="button" role="menuitem" id="program-mic-sheet-btn" title="Programm als eine PDF-Seite für die Mikrofon-Helfer: Zeit, Punkt, Person, Liednummer, Mute Gruppe und Mikrofone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/><path d="M10 13h6M10 17h6"/></svg><span>PDF für Mikrohelfer</span></button>
   <button type="button" role="menuitem" id="program-keys-btn" title="Presenter- und Tastaturtasten für Weiter, Zurück, Schwarz und Beamer (Taste ?)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h1M10 10h1M14 10h1M18 10h0M7 14h10"/></svg><span>Tasten…</span></button>
   <div class="menu-sep" role="separator"></div>
   <button type="button" role="menuitem" id="program-reset-btn" class="danger" title="Startzeiten und Verzögerungen vergessen (neuer Gottesdienst, Probe)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 13a8 8 0 1 0 2.3-5.7"/><path d="M4 4v7h7"/></svg><span>Ablauf zurücksetzen…</span></button>
 </div>
 
 
-<div id="toasts" class="toast-wrap"></div>
+<!-- Hilfe: opened by the "M" in the header or the ? key (js/shell.js) -->
+<dialog id="help-dialog" class="update-dialog help-dialog" aria-labelledby="help-title">
+  <div class="update-body">
+    <h3 id="help-title">Hilfe</h3>
+    <section class="help-block" aria-labelledby="help-keys-title">
+      <h4 id="help-keys-title">Tastenkürzel</h4>
+      <p class="help-note">Mit einer Tastatur am Rechner oder am iPad. Sie gelten nicht, solange ein Feld oder ein Fenster offen ist.</p>
+      <dl id="help-keys" class="help-keys"></dl>
+    </section>
+    <section class="help-block" aria-labelledby="help-colors-title">
+      <h4 id="help-colors-title">Was die Farben bedeuten</h4>
+      <ul id="help-colors" class="help-colors"></ul>
+    </section>
+    <section class="help-block" aria-labelledby="help-dim-title">
+      <h4 id="help-dim-title">Helligkeit dieser Seite</h4>
+      <p class="help-note">Für einen dunklen Raum: dunkelt nur diese Seite ab, nicht den Bildschirm. Gilt für dieses Gerät.</p>
+      <div id="help-dim" class="help-dim" role="radiogroup" aria-label="Helligkeit dieser Seite"></div>
+    </section>
+    <div class="update-actions">
+      <button type="button" id="help-close" class="primary">Schließen</button>
+    </div>
+  </div>
+</dialog>
+<div id="toasts" class="toast-wrap" aria-live="polite" popover="manual"></div>
 <div id="reload-banner" class="reload-banner" role="status" hidden>
   <span>Eine neue Version ist installiert.</span>
   <button type="button" class="primary" onclick="location.reload()">Neu laden</button>
@@ -918,6 +945,7 @@
 <script src="js/channels.js?v=__BUILD_ID__"></script>
 <script src="js/groups.js?v=__BUILD_ID__"></script>
 <script src="js/dialogs.js?v=__BUILD_ID__"></script>
+<script src="js/shell.js?v=__BUILD_ID__"></script>
 <script src="js/rename.js?v=__BUILD_ID__"></script>
 <script src="js/cameras.js?v=__BUILD_ID__"></script>
 <script src="js/desktop.js?v=__BUILD_ID__"></script>

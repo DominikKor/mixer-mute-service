@@ -5,7 +5,7 @@
   /* Console surfaces shared by strips, master section, editor and toasts */
   --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
   --lcd-bg: linear-gradient(to bottom, #0a1316, #0e1a1f);
-  --lcd-text: #d4eef5; --lcd-dim: #5f8590; --lcd-glow: 0 0 6px rgba(120,220,255,.3);
+  --lcd-text: #d4eef5; --lcd-dim: #7ca3af; --lcd-glow: 0 0 6px rgba(120,220,255,.3);
   --lcd-shadow: inset 0 2px 6px rgba(0,0,0,.9), 0 1px 0 rgba(255,255,255,.06);
   --panel-bg: linear-gradient(to bottom, #2b2f36, #1f2228 30%, #1a1d22);
   --panel-shadow: inset 1px 0 0 rgba(255,255,255,.05), inset -1px 0 0 rgba(0,0,0,.45),
@@ -20,7 +20,7 @@
   --r-key: 7px;              /* keys */
   --r-row: 8px;              /* program rows */
   --title: #9aa3b2;          /* card titles (engraved, upper case) */
-  --label: #7d8594;          /* field labels */
+  --label: #8c94a3;          /* field labels */
   --sel-border: #0a2550;     /* chosen / pressed: blue */
   --sel-bg: linear-gradient(to bottom, #4386d6, #2f68b0 55%, #275896);
   --sel-glow: 0 0 12px rgba(79,156,255,.32);
@@ -556,7 +556,7 @@ button.display-key {
   font-size: 12px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.display-key-meta { font: 600 10px/1 var(--mono); color: #7f8b98; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.display-key-meta { font: 600 10px/1 var(--mono); color: var(--label); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Profile key plus a "⋮" menu key in the top-right corner. Edit, duplicate
    and delete live in the menu, so nothing covers the title. */
 .display-tile { position: relative; display: inline-flex; max-width: 100%; }
@@ -603,7 +603,7 @@ dialog.profile-dialog { width: min(640px, calc(100vw - 32px)); max-height: calc(
 .pf-field { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
 #profile-form [hidden] { display: none; }
 .pf-label, .pf-field > span:first-child, .pf-field > label:first-child {
-  font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: #7d8594;
+  font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--label);
 }
 /* Target PC: a choice of the two configured PCs, "PCs…" opens their settings */
 .pc-select-row { display: flex; gap: 8px; min-width: 0; }
@@ -805,7 +805,7 @@ button.cv-move { width: 44px; min-height: 44px; padding: 0; flex-shrink: 0; font
    sits left of it, so the track never moves. */
 .view-switch {
   display: inline-flex; align-items: center; gap: 6px;
-  font-size: 11px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: #7d8594;
+  font-size: 11px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--label);
 }
 .view-switch-label { min-width: 74px; text-align: right; }
 .view-switch-control { position: relative; display: grid; grid-template-columns: repeat(3, 44px); height: 44px; }
@@ -987,7 +987,7 @@ button.program-hide[aria-pressed="true"] { color: #ffbf4d; border-color: #4a3410
 .program-table td { display: flex; flex-direction: column; gap: 5px; min-width: 0; padding: 0; }
 .program-table td::before {
   content: attr(data-label); font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase;
-  color: #7d8594; text-shadow: 0 1px 0 #000;
+  color: var(--label); text-shadow: 0 1px 0 #000;
 }
 .program-table td.program-summary-cell::before, .program-table td.program-actions-cell::before { content: none; }
 .program-table tr:not(.program-open) td.program-edit-cell { display: none; }
@@ -1031,7 +1031,7 @@ dialog.shortcut-dialog { width: min(1000px, calc(100vw - 32px)); }
 .program-table button.program-summary:disabled { opacity: 1; cursor: default; }
 .program-table button.program-summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .program-sum-when { display: grid; gap: 3px; justify-items: start; }
-.program-sum-state { font-size: 9px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: #7d8594; white-space: nowrap; }
+.program-sum-state { font-size: 9px; font-weight: 800; letter-spacing: .12em; text-transform: uppercase; color: var(--label); white-space: nowrap; }
 .program-sum-time { font: 700 19px/1 var(--mono); color: var(--lcd-text); text-shadow: var(--lcd-glow); letter-spacing: .04em; }
 .program-summary .program-delay { min-height: 0; padding: 2px 6px; font-size: 11px; box-shadow: none; }
 .program-sum-main { display: grid; gap: 5px; min-width: 0; }
@@ -1061,7 +1061,7 @@ button.program-bible-stop[aria-busy="true"] { opacity: .6; cursor: progress; }
   font-size: 11px; font-weight: 600; color: var(--lcd-text); background: #0b1418; border: 1px solid #000;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
-.program-chip b { font-size: 9px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: #7d8594; }
+.program-chip b { font-size: 9px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; color: var(--label); }
 /* A step of the running row that still plays or shows: its stop key, the
    red stop of the Desktop music keys, small; the tap area is 44 x 44 px */
 .program-chip.has-stop { align-items: center; padding: 0 0 0 8px; overflow: visible; }
@@ -1273,7 +1273,7 @@ button.shortcut-load-item {
 }
 .song-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .song-head { display: flex; align-items: center; gap: 10px; min-height: 44px; }
-.song-head-label { font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: #7d8594; }
+.song-head-label { font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--label); }
 .song-live-title { flex: 1; min-width: 0; font-weight: 700; color: var(--lcd-text); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .song-live-pos { font: 700 12px/1 var(--mono); color: #8d96a3; }
 .song-controls { display: grid; grid-template-columns: 1fr 1.6fr 1fr 0.8fr; gap: 8px; }
@@ -1357,7 +1357,7 @@ dialog.template-dialog { width: min(980px, calc(100vw - 32px)); max-height: calc
   display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 4px 10px;
   min-height: 52px; padding: 4px 4px 4px 10px; border-radius: 6px; background: rgba(0,0,0,.2);
 }
-.tp-match .tp-no { font: 800 12px/1 var(--mono); color: #7d8594; text-align: right; }
+.tp-match .tp-no { font: 800 12px/1 var(--mono); color: var(--label); text-align: right; }
 .tp-match .tp-texts { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .tp-match .tp-line { font-size: 11px; color: #8d96a3; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .tp-match .tp-song { font-size: 14px; font-weight: 700; color: #7ff0a8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1398,7 +1398,7 @@ dialog.template-dialog { width: min(980px, calc(100vw - 32px)); max-height: calc
   background: none; border: none; box-shadow: none; border-radius: 5px; font-size: 13px;
 }
 .song-search-list button:hover, .song-search-list button.active { background: rgba(79,156,255,.14); filter: none; }
-.song-search-list .books { flex-shrink: 0; font: 600 11px/1.3 var(--mono); color: #7d8594; }
+.song-search-list .books { flex-shrink: 0; font: 600 11px/1.3 var(--mono); color: var(--label); }
 .song-search-empty { padding: 10px; color: #8d96a3; font-size: 13px; }
 .sg-switches { display: flex; gap: 18px; flex-wrap: wrap; }
 input.pf-color { width: 100%; height: 44px; padding: 2px; border-radius: 5px; border: 1px solid #000; background: #0b1418; }
@@ -1648,7 +1648,7 @@ button.person-edit-done { margin-left: auto; }
 .fader-tick.unity::before, .fader-tick.unity::after { background: #8b93a1; width: 11px; }
 .fader-tick span {
   position: absolute; left: 0; width: 19px; transform: translateY(-50%); text-align: right;
-  font: 600 9px/1 var(--mono); color: #6c7482;
+  font: 600 9px/1 var(--mono); color: #8791a1;
 }
 .fader-tick.unity span { color: var(--text); }
 .fader-slot {
@@ -1760,7 +1760,7 @@ label.power-off-target:has(input:checked) .power-off-state {
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .power-off-meta {
-  grid-column: 2; min-width: 0; margin-top: 2px; font: 600 10px/1.2 var(--mono); color: #7f8b98;
+  grid-column: 2; min-width: 0; margin-top: 2px; font: 600 10px/1.2 var(--mono); color: var(--label);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 label.power-off-target:has(input:checked) .power-off-meta { color: #d9a7a0; }

@@ -69,6 +69,12 @@ async function refresh({ light = false } = {}) {
   }
   $("txt-age").textContent = "Pult-Daten: " + fmtAge(h.last_update_age_seconds);
   renderPanic();
+  renderConnectionNotice({
+    reachable: health.ok || stateOk,
+    mixerConnected: health.ok ? !!h.mixer_connected : !!LAST_STATE.mixer_connected,
+    enabled: SERVICE_ENABLED,
+    ageSeconds: health.ok ? (h.last_update_age_seconds ?? null) : null,
+  });
   if (health.ok) noticeNewBuild(h.build_id);
   if (desktop.ok) renderDesktopProfiles(desktop.data);
   if (cameras.ok) renderCameraStreams(cameras.data);

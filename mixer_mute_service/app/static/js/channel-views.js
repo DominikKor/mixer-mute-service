@@ -279,7 +279,7 @@ async function saveChannelViewDialog(event) {
     : await api("POST", "/channel-views", body);
   if (r.status === 409 && /another device/.test(r.data.reason || "")) {
     $("cv-reload").hidden = false;
-    return fail("Diese Ansicht wurde inzwischen auf einem anderen Gerät geändert. „Neu laden“ zeigt den neuen Stand (deine Auswahl hier geht dabei verloren).");
+    return fail("Diese Ansicht wurde inzwischen auf einem anderen Gerät geändert. „Neu laden“ zeigt den neuen Stand (die Auswahl hier geht dabei verloren).");
   }
   if (!r.ok || r.data.ok === false) return fail("Nicht gespeichert: " + (r.data.reason || `HTTP ${r.status}`));
   $("channel-view-dialog").close();

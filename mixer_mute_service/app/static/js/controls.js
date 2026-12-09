@@ -407,7 +407,7 @@ function updateCompanionButtonForm() {
   } else {
     options = Object.keys(COMPANION_GROUPS).map(group => ({ value: group, label: group }));
   }
-  replaceSelectOptions($("companion-button-target"), options, "Ziel wählen …");
+  replaceSelectOptions($("companion-button-target"), options, "Ziel wählen…");
   $("companion-button-operation-field").hidden = kind === "companion";
 }
 
@@ -520,7 +520,7 @@ function openCompanionCategoryDialog() {
 }
 
 function openCompanionButtonDialog(categoryId = "") {
-  replaceSelectOptions($("companion-button-category"), COMPANION_DATA.categories.map(category => ({ value: category.id, label: category.name })), "Kategorie wählen …");
+  replaceSelectOptions($("companion-button-category"), COMPANION_DATA.categories.map(category => ({ value: category.id, label: category.name })), "Kategorie wählen…");
   if (categoryId) $("companion-button-category").value = categoryId;
   $("companion-button-kind").value = "companion";
   $("companion-button-name").value = "";

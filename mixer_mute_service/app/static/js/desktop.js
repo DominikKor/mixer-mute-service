@@ -29,11 +29,11 @@ const PROFILE_TYPE_INFO = {
 const MAX_MONITORS = 5;
 const KIND_INFO = {
   image: { placeholder: "I:\\Bilder\\GemeindegabenQR.png",
-           hint: "Bilddatei (PNG, JPG …) auf dem Ziel-PC. Der Desktop-Agent zeigt sie an; Esc blendet sie aus." },
+           hint: "Bilddatei (PNG, JPG…) auf dem Ziel-PC. Der Desktop-Agent zeigt sie an; Esc blendet sie aus." },
   program: { placeholder: "C:\\Program Files\\App\\app.exe",
              hint: "Pfad zur .exe auf dem Ziel-PC (ein unbekannter Teil mit *, aber mit Endung: obs64*.exe). Argumente werden einzeln und ohne Shell übergeben." },
   file: { placeholder: "D:\\Folien\\Predigt.pptx",
-          hint: "Beliebige Datei auf dem Ziel-PC – Windows öffnet sie mit der Standard-App (PowerPoint, PDF …)." },
+          hint: "Beliebige Datei auf dem Ziel-PC – Windows öffnet sie mit der Standard-App (PowerPoint, PDF…)." },
   audio: { placeholder: "I:\\Musik\\Lied.mp3 oder https://youtu.be/…",
            hint: "Audiodatei auf dem Ziel-PC oder ein YouTube-Link (wird erkannt). mpv muss dort installiert und über PATH oder MPV_PATH erreichbar sein, für YouTube zusätzlich yt-dlp." },
 };
