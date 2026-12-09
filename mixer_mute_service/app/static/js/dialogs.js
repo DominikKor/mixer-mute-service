@@ -217,3 +217,26 @@ function placeToasts() {
   if (wrap.parentElement !== target) target.appendChild(wrap);
 }
 window.addEventListener("close", placeToasts, true);
+
+// ---- The on-screen keyboard (iPad) ---------------------------------------------
+// Safari does not shrink the page for the keyboard: a field near the bottom
+// of a window or of an open program row stays under it. When a field takes
+// the focus and the keyboard covers it, it is scrolled into the middle of what
+// is left. Desktop browsers have no such keyboard: nothing happens there.
+function fieldUnderKeyboard(rect, viewport) {
+  if (!viewport) return false;
+  const margin = 12;
+  return rect.bottom > viewport.offsetTop + viewport.height - margin || rect.top < viewport.offsetTop + margin;
+}
+
+document.addEventListener("focusin", event => {
+  const field = event.target;
+  const viewport = window.visualViewport;
+  if (!viewport || !field.matches || !field.matches("input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select")) return;
+  // the keyboard needs a moment to come up
+  setTimeout(() => {
+    if (!field.isConnected || document.activeElement !== field) return;
+    if (innerHeight - viewport.height < 120) return;  // no keyboard
+    if (fieldUnderKeyboard(field.getBoundingClientRect(), viewport)) field.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, 350);
+});

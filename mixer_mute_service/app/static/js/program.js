@@ -2065,6 +2065,20 @@ function renderProgramAddRow() {
   $("program-empty").hidden = true;
 }
 
+// A new row that has something typed in is not thrown away by one tap on the
+// cross (right beside the save key): the same question as for a delete.
+function programDraftTyped(data) {
+  return !!(data.title || data.person || data.bible || data.song || (data.desktop || []).some(step => step !== STEP_SONG));
+}
+
+async function cancelProgramDraft(button) {
+  const row = button.closest("tr");
+  if (row && programDraftTyped(readProgramRow(row))
+      && !(await confirmDelete(button, "Neuen Programmpunkt verwerfen? Das Eingegebene geht verloren.", "Verwerfen"))) return;
+  PROGRAM_DRAFT = false;
+  renderProgramItems();
+}
+
 function startProgramDraft() {
   PROGRAM_DRAFT = true;
   renderProgramItems();
@@ -2113,7 +2127,7 @@ $("program-items").addEventListener("click", event => {
     return;
   }
   if (action === "create") return createProgramItem(button.closest("tr"));
-  if (action === "cancel") { PROGRAM_DRAFT = false; renderProgramItems(); return; }
+  if (action === "cancel") return cancelProgramDraft(button);
   if (action === "menu") return toggleActionMenu(button, () => programMenuItems(button.dataset.programId));
   if (action === "hide") return toggleProgramHidden(button.dataset.programId, button);
   if (action === "load-shortcut") return openShortcutLoad(button.closest("tr"));
@@ -2181,6 +2195,12 @@ $("program-items").addEventListener("keydown", event => {
     event.preventDefault();
     event.stopPropagation();
     stopProgramStep(stepStop);
+    return;
+  }
+  // Return in a field of the new row saves it (not in the Bibelverse box, where it starts the next line).
+  if (event.key === "Enter" && !event.isComposing && event.target.matches('tr.program-draft-row input[data-program-field]')) {
+    event.preventDefault();
+    createProgramItem(event.target.closest("tr"));
     return;
   }
   if (event.key !== "Escape" || SONG_SEARCH || OPEN_MENU) return;

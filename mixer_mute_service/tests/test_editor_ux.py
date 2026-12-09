@@ -45,7 +45,7 @@ class HelperTest(unittest.TestCase):
         cls.js.eval("""
             let DESKTOP_PROFILES = [], PROGRAM_ITEMS = [], SONG_LIST = [];
             const isViaAction = () => false, parseViaAction = () => ({}), STEP_PSEUDO = { "@song": 1, "@bible": 1 };
-            const isFileAction = () => false;
+            const isFileAction = () => false, STEP_SONG = "@song";
             const YOUTUBE_URL_RE = /^https:\\/\\/(?:www\\.)?(?:youtube\\.com|youtu\\.be)\\//;
         """)
         cls.js.eval(const_block(SRC["dialogs"], "REASON_TEXTS"))
@@ -61,6 +61,8 @@ class HelperTest(unittest.TestCase):
         cls.js.eval(function_body(SRC["songs"], "songWithTitle"))
         cls.js.eval(function_body(SRC["program"], "programPersonNames"))
         cls.js.eval(function_body(SRC["controls"], "companionButtonProblem"))
+        cls.js.eval(function_body(SRC["dialogs"], "fieldUnderKeyboard"))
+        cls.js.eval(function_body(SRC["program"], "programDraftTyped"))
 
     def call(self, expression: str):
         return json.loads(self.js.eval(f"JSON.stringify({expression})"))
@@ -166,6 +168,28 @@ class HelperTest(unittest.TestCase):
         self.assertEqual((problem["field"], problem["message"]), ("companion-button-target", "Bitte einen Kanal wählen."))
         self.assertIn("Mute Gruppe", self.call('companionButtonProblem({label: "x", category_id: "c"}, "group", "").message'))
 
+    def test_field_under_the_keyboard(self):
+        keyboard = {"offsetTop": 0, "height": 500}  # 500 px of 1032 left above the keyboard
+        for rect, hidden in (({"top": 100, "bottom": 140}, False), ({"top": 480, "bottom": 520}, True),
+                             ({"top": 700, "bottom": 740}, True), ({"top": 440, "bottom": 485}, False),
+                             ({"top": -30, "bottom": 10}, True)):
+            with self.subTest(rect=rect):
+                self.assertEqual(self.call(f"fieldUnderKeyboard({json.dumps(rect)}, {json.dumps(keyboard)})"), hidden)
+        self.assertFalse(self.call("fieldUnderKeyboard({top: 900, bottom: 940}, null)"))
+        panned = {"offsetTop": 200, "height": 500}  # the page was panned down
+        self.assertFalse(self.call(f"fieldUnderKeyboard({{top: 300, bottom: 340}}, {json.dumps(panned)})"))
+        self.assertTrue(self.call(f"fieldUnderKeyboard({{top: 120, bottom: 160}}, {json.dumps(panned)})"))
+
+    def test_draft_with_content_is_not_thrown_away_silently(self):
+        for data, typed in (({"title": "", "person": "", "desktop": ["@song"]}, False),
+                            ({"title": "Predigt", "desktop": ["@song"]}, True),
+                            ({"title": "", "person": "Anna", "desktop": []}, True),
+                            ({"title": "", "bible": "Joh 3,16", "desktop": []}, True),
+                            ({"title": "", "desktop": ["qr"]}, True),
+                            ({"title": "", "song": "a.foil", "desktop": ["@song"]}, True)):
+            with self.subTest(data=data):
+                self.assertEqual(self.call(f"programDraftTyped({json.dumps(data)})"), typed)
+
     def test_person_names_once_each(self):
         items = [{"person": "Anna"}, {"person": "anna"}, {"person": "Ben, Clara"}, {"person": "Dora und Emil"},
                  {"person": ""}, {}, {"person": "Zoe / Alex"}]
@@ -216,6 +240,14 @@ class WiringTest(unittest.TestCase):
         create = function_body(songs, "openNewSongDialog")
         self.assertIn("prefillTitle", create)
         self.assertIn("NEW_SONG.onCreated", songs)
+
+    def test_new_row_keys(self):
+        program = SRC["program"]
+        self.assertIn("return cancelProgramDraft(button);", program)
+        self.assertIn("confirmDelete(button, \"Neuen Programmpunkt verwerfen?", function_body(program, "cancelProgramDraft"))
+        # Return in a field saves; the Bibelverse box (a textarea) is not an input and keeps its line break
+        self.assertIn("tr.program-draft-row input[data-program-field]", program)
+        self.assertIn("createProgramItem(event.target.closest(\"tr\"));", program)
 
     def test_toasts_appear_above_modal_dialogs(self):
         self.assertIn("placeToasts();", function_body(SRC["core"], "toast"))
