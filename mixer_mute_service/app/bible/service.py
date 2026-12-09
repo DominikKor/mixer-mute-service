@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from ..jsonstore import read_json, write_json_atomic
-from . import online
+from . import online, outputs as bible_outputs
 from .books import BOOKS, GENRES, genre_of, grid_label, testament_of
 from .errors import BibleError
 from .pages import BUDGETS, paginate
@@ -42,12 +42,23 @@ class BibleService:
     def __init__(self, data_dir: Path) -> None:
         self.library = Library(data_dir / "bibles")
         self._settings_path = data_dir / "bible_settings.json"
-        self.settings = {"translation": None, "overlay": "mixer", "layout": "lower", "numbers": True}
+        self.settings = {"translation": None, "overlay": "mixer", "layout": "lower", "numbers": True,
+                         "outputs": bible_outputs.default_outputs()}
+        stored = {}
         try:
             stored = read_json(self._settings_path, dict) if self._settings_path.exists() else {}
-            self.settings.update({k: v for k, v in stored.items() if k in self.settings})
+            self.settings.update({k: v for k, v in stored.items() if k in self.settings and k != "outputs"})
         except Exception as exc:  # noqa: BLE001 - defaults rather than no Bible display
             log.error("Bible settings unreadable, defaults used: %s", exc)
+        if self.settings["layout"] not in LAYOUTS:
+            self.settings["layout"] = "lower"
+        # Settings from before outputs: OBS in the form they had ("layout").
+        self.settings["outputs"] = bible_outputs.default_outputs(self.settings["layout"])
+        if isinstance(stored, dict) and "outputs" in stored:
+            try:
+                self.settings["outputs"] = bible_outputs.clean(stored["outputs"])
+            except BibleError as exc:
+                log.error("Bible outputs unreadable, OBS only: %s", exc)
         self.version = 0
         self.value = ""           # what was typed / the row's references
         self.pages: List[dict] = []
@@ -55,6 +66,10 @@ class BibleService:
         self.setup = 0
         self.translation_name = ""
         self.screens: List[str] = []   # Desktop keys showing the page on a display agent
+        # "Bibeltext live" is on: the outputs show the passage (OBS also
+        # tells by itself, app/api/bible.py set_live).
+        self.on_air = False
+        self.agent_shown: dict = {}    # PC -> how its Bible windows were shown ("bible" / "song")
         self.source_row: Optional[str] = None
         self._changed = asyncio.Event()
 
@@ -71,10 +86,17 @@ class BibleService:
             if changes["overlay"] not in OVERLAY_MODES:
                 raise BibleError("overlay: mixer oder bibleshow")
             new["overlay"] = changes["overlay"]
-        if "layout" in changes:
+        if "outputs" in changes:
+            new["outputs"] = bible_outputs.clean(changes["outputs"])
+            obs = bible_outputs.obs_output(new["outputs"])
+            if obs is not None:
+                new["layout"] = obs["mode"]
+        if "layout" in changes:   # an older page: the OBS output's form
             if changes["layout"] not in LAYOUTS:
                 raise BibleError("layout: lower oder full")
             new["layout"] = changes["layout"]
+            new["outputs"] = [{**output, "mode": changes["layout"]} if output["kind"] == bible_outputs.OBS else output
+                              for output in new["outputs"]]
         if "numbers" in changes:
             if not isinstance(changes["numbers"], bool):
                 raise BibleError("numbers: true oder false")
@@ -121,6 +143,24 @@ class BibleService:
                         self.library.folder)
         return "bibleshow"
 
+    def outputs(self) -> List[dict]:
+        return list(self.settings["outputs"])
+
+    def page_layout(self) -> str:
+        return bible_outputs.page_layout(self.settings["outputs"])
+
+    def retarget(self, moves: dict) -> bool:
+        """A PC's address changed (Ziel-PCs): its Bible monitors move with it."""
+        moved = bible_outputs.retarget(self.settings["outputs"], moves)
+        if moved == self.settings["outputs"]:
+            return False
+        new = {**self.settings, "outputs": moved}
+        write_json_atomic(self._settings_path, new)
+        self.settings = new
+        self.setup += 1
+        self._bump()
+        return True
+
     def overlay_source(self) -> str:
         return MIXER_SOURCE if self.overlay_mode() == "mixer" else LEGACY_SOURCE
 
@@ -150,7 +190,7 @@ class BibleService:
             name = "Online"
         else:
             raise BibleError("Keine Übersetzung installiert (Bibel → Übersetzung importieren)")
-        pages = paginate(passages, layout or self.settings["layout"])
+        pages = paginate(passages, layout or self.page_layout())
         return {"value": value.strip(), "references": [ref.label for ref, _ in passages],
                 "pages": pages, "translation": name}
 
@@ -173,8 +213,14 @@ class BibleService:
         self._bump()
         return self.live()
 
+    def set_on_air(self, shown: bool) -> None:
+        if shown != self.on_air:
+            self.on_air = shown
+            self._bump()
+
     def clear(self) -> dict:
         self.value, self.pages, self.page, self.screens, self.source_row = "", [], 0, [], None
+        self.on_air = False
         self._bump()
         return self.live()
 
@@ -205,7 +251,7 @@ class BibleService:
             "version": self.version, "value": self.value, "page": self.page, "pages": len(self.pages),
             "current": page, "next": self.pages[self.page + 1] if self.page + 1 < len(self.pages) else None,
             "labels": [p["label"] for p in self.pages], "translation": self.translation_name,
-            "layout": self.settings["layout"], "numbers": self.settings["numbers"],
+            "layout": self.settings["layout"], "numbers": self.settings["numbers"], "on_air": self.on_air,
             "setup": self.setup,   # settings or translations changed: panels read /bible/status again
             "screens": list(self.screens), "row": self.source_row,
         }

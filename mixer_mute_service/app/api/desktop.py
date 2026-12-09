@@ -276,6 +276,12 @@ async def _move_targets(request: Request, moves: dict) -> dict:
             await relayout_live(request)
     if state.power_control is not None:
         result["power"] = await state.power_control.retarget(moves)
+    bible = getattr(state, "bible", None)
+    if bible is not None:
+        try:
+            result["bible"] = await asyncio.to_thread(bible.retarget, moves)
+        except OSError as exc:
+            result["problems"].append(f"Bibel: {exc}")
     if state.program_items is not None:
         result["program_rows"] = await state.program_items.retarget_files(moves)
     if getattr(state, "shortcuts", None) is not None:

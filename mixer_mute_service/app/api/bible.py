@@ -6,16 +6,17 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from typing import List, Optional
+from typing import Dict, Iterable, List, Optional
 
 from fastapi import APIRouter, Body, Request
 
 from .. import display_agent
 from ..bible import obs_setup
+from ..bible import outputs as bible_outputs
 from ..bible.errors import BibleError
 from ..bible.pages import page_text
 from ..bible.store import MAX_IMPORT_BYTES, TRANSLATION_ID_RE, import_file, import_translations
-from ..companion_buttons import COMPANION_BUTTONS
+from ..companion_buttons import BIBLE_LIVE_ID, COMPANION_BUTTONS, COMPANION_BUTTONS_BY_ID
 from ..file_actions import _from_this_pc
 from .. import native_controls
 from ..native_controls import NativeControlError
@@ -51,6 +52,7 @@ async def bible_settings(request: Request, body: dict = Body(...)):
     service = _service(request)
     if service is None:
         return _unavailable()
+    before = {o["ip"] for o in bible_outputs.screens(service.outputs())}
     try:
         status = await asyncio.to_thread(service.save_settings, body if isinstance(body, dict) else {})
     except BibleError as exc:
@@ -63,7 +65,9 @@ async def bible_settings(request: Request, body: dict = Body(...)):
             await service.show(service.value, service.source_row)
         except BibleError:
             pass
-    return {"ok": True, **status}
+    # Monitors added or taken away while the text is live: they follow.
+    problems = _problems(await push_screens(request.app.state, hide=before)) if service.on_air else []
+    return {"ok": True, **status, **({"screen_failures": problems} if problems else {})}
 
 
 @router.get("/bible/lookup")
@@ -134,10 +138,18 @@ async def bible_clear(request: Request):
     service = _service(request)
     if service is None:
         return _unavailable()
-    screens = list(service.screens)
-    live = service.clear()
-    await send_screens(request, screens, hide=True)
-    return {"ok": True, **live}
+    state = request.app.state
+    problems: List[str] = []
+    profiles = state.cfg.desktop_display.profiles
+    hide = [profiles[p].target_ip for p in service.screens if p in profiles]   # the Bibeltext keys' PCs
+    if service.on_air:   # off on every output (OBS too: the key turns grey, the projector comes back)
+        answer, _status = await set_live(state, BIBLE_LIVE_ID, {**_live_action(), "set": False})
+        problems += [answer["reason"]] if not answer.get("ok") else ([answer["warning"]] if answer.get("warning") else [])
+    else:
+        hide += [o["ip"] for o in bible_outputs.screens(service.outputs())]
+    service.clear()
+    problems += _problems(await push_screens(state, hide=hide))
+    return {"ok": True, **service.live(), **({"screen_failures": problems} if problems else {})}
 
 
 @router.get("/bible/live")
@@ -272,11 +284,34 @@ async def bible_obs_apply(request: Request, body: dict = Body(default_factory=di
     return {"ok": True, **done}
 
 
-# -- display agent screens --------------------------------------------------------------
+# -- outputs: OBS and display agent monitors ---------------------------------------------
+#
+# "Bibeltext live" shows the passage on every output of the Bibel settings
+# (app/bible/outputs.py): OBS (the source in the scene on air, through the
+# key's own OBS action) and monitors of PCs with the display agent. Each
+# output is tried on its own; the others show the text all the same.
+#
+# A PC gets one call for all its monitors (POST /bible: a window per monitor,
+# full screen or a band at the bottom over what the monitor shows). An agent
+# from before that refuses it (400): the song window shows the page full
+# screen on its first monitor instead, and the answer says to update it.
+#
+# Bibeltext Desktop keys (path "bible:") are extra monitors on top of the
+# outputs: a key shows the live page on its PC and monitor (in the form that
+# monitor has as an output, else full screen) whether or not "Bibeltext
+# live" is on, follows paging and new passages, and its stop takes it away.
 
-def _screen_style(request: Request) -> dict:
+OLD_AGENT = (400, 404)    # an agent from before /bible: unknown path or fields
+
+
+def _live_action() -> dict:
+    """The "Bibeltext live" key's catalog action."""
+    return dict(COMPANION_BUTTONS_BY_ID[BIBLE_LIVE_ID]["native_action"])
+
+
+def _screen_style(state) -> dict:
     """The look of the song lyrics (Lieder settings), so verses and songs match."""
-    settings = getattr(getattr(request.app.state, "songs", None), "settings", None)
+    settings = getattr(getattr(state, "songs", None), "settings", None)
     if settings is None:
         return dict(_SCREEN_STYLE)
     style = {"font": settings.font, "font_size": settings.font_size,
@@ -286,75 +321,225 @@ def _screen_style(request: Request) -> dict:
     return style
 
 
-async def show_on_screen(request: Request, profile, page: Optional[dict], hide: bool = False):
-    """One page in the song window of a Desktop key's PC and monitor."""
-    state = request.app.state
-    if hide or page is None:
-        payload = {"action": "hide"}
-    else:
-        service = _service(request)
-        numbers = service.settings.get("numbers", True) if service is not None else True
-        payload = {"action": "show", "monitor": profile.monitor, "fullscreen": profile.fullscreen,
-                   "style": _screen_style(request), "text": page_text(page, numbers)[:8000],
-                   "title": page["label"], "copyright": service.translation_name if service is not None else ""}
+def _wanted(state, service) -> Dict[str, List[dict]]:
+    """PC -> its monitors that show the page: [{"monitor", "band"}]."""
+    wanted: Dict[str, List[dict]] = {}
+    if service.current() is None:
+        return wanted
+    modes = {(o["ip"], o["monitor"]): o["mode"] for o in bible_outputs.screens(service.outputs())}
+
+    def add(ip: str, monitor: int, mode: str) -> None:
+        monitors = wanted.setdefault(ip, [])
+        if all(entry["monitor"] != monitor for entry in monitors):
+            monitors.append({"monitor": monitor, "band": mode == "lower"})
+
+    if service.on_air:
+        for (ip, monitor), mode in modes.items():
+            add(ip, monitor, mode)
+    profiles = state.cfg.desktop_display.profiles
+    for profile_id in service.screens:
+        profile = profiles.get(profile_id)
+        if profile is not None:
+            add(profile.target_ip, profile.monitor, modes.get((profile.target_ip, profile.monitor), "full"))
+    return wanted
+
+
+async def _pc_names(state) -> Dict[str, str]:
+    store = getattr(state, "target_pcs", None)
     try:
-        answer = await display_agent.call(state.cfg.desktop_display, profile.target_ip, "/song", payload,
-                                          timeout=display_agent.AUDIO_TIMEOUT_SECONDS)
+        return {pc["ip"]: pc["name"] for pc in await store.get()} if store is not None else {}
+    except Exception:  # noqa: BLE001 - names are nice to have
+        return {}
+
+
+def _reason(exc: display_agent.AgentError) -> str:
+    body = exc.body if isinstance(getattr(exc, "body", None), dict) else {}
+    return str(body.get("reason") or exc)
+
+
+async def _show_on_pc(state, service, ip: str, monitors: List[dict], name: str) -> dict:
+    """The current page on these monitors of one PC: {"ok", "reason"?, "warning"?}."""
+    page = service.current()
+    numbers = service.settings.get("numbers", True)
+    base = {"style": _screen_style(state), "text": page_text(page, numbers)[:8000],
+            "title": page["label"][:200], "copyright": (service.translation_name or "")[:200]}
+    display = state.cfg.desktop_display
+    try:
+        await display_agent.call(display, ip, "/bible", {"action": "show", "screens": monitors, **base},
+                                 timeout=display_agent.AUDIO_TIMEOUT_SECONDS)
+        service.agent_shown[ip] = "bible"
+        return {"ok": True}
     except display_agent.AgentError as exc:
-        return {"ok": False, "reason": f"Bibelanzeige: {exc}"}, 503
-    return {**answer, "ok": True}, 200
+        if exc.agent_status not in OLD_AGENT:
+            return {"ok": False, "reason": f"{name}: {_reason(exc)}"}
+    # An agent from before /bible: the song window, full screen, one monitor.
+    first = next((m for m in monitors if not m["band"]), monitors[0])
+    try:
+        await display_agent.call(display, ip, "/song",
+                                 {"action": "show", "monitor": first["monitor"], "fullscreen": True, **base},
+                                 timeout=display_agent.AUDIO_TIMEOUT_SECONDS)
+    except display_agent.AgentError as exc:
+        return {"ok": False, "reason": f"{name}: {_reason(exc)}"}
+    service.agent_shown[ip] = "song"
+    result = {"ok": True}
+    if len(monitors) > 1 or first["band"]:
+        log.warning("Agent %s has no Bible windows: full screen on monitor %s only", ip, first["monitor"])
+        result["warning"] = (f"{name}: Display Service zu alt für Bauchbinde und mehrere Monitore – nur Vollbild "
+                             f"auf Monitor {first['monitor']} (bitte über UPDATE aktualisieren)")
+    return result
+
+
+async def _hide_on_pc(state, service, ip: str, name: str) -> dict:
+    display = state.cfg.desktop_display
+    how = service.agent_shown.pop(ip, "bible")
+    try:
+        if how == "bible":
+            try:
+                await display_agent.call(display, ip, "/bible", {"action": "hide"},
+                                         timeout=display_agent.AUDIO_TIMEOUT_SECONDS)
+                return {"ok": True}
+            except display_agent.AgentError as exc:
+                if exc.agent_status not in OLD_AGENT:
+                    raise
+        await display_agent.call(display, ip, "/song", {"action": "hide"}, timeout=display_agent.AUDIO_TIMEOUT_SECONDS)
+        return {"ok": True}
+    except display_agent.AgentError as exc:
+        return {"ok": False, "reason": f"{name}: {_reason(exc)}"}
+
+
+async def push_screens(state, only: Optional[set] = None, hide: Iterable[str] = ()) -> Dict[str, dict]:
+    """Every PC shows what it should now: the live page on its monitors;
+    the PCs ``hide`` names and that show nothing now are hidden (a PC that
+    is no longer driven, such as the last row's Bibeltext key, keeps its
+    page). ``only``: just these PCs. All PCs at once; PC -> its result
+    ("hidden": True for a PC that was hidden)."""
+    service = getattr(state, "bible", None)
+    if service is None:
+        return {}
+    wanted = _wanted(state, service)
+    hidden = set(hide) - set(wanted)
+    targets = [ip for ip in [*wanted, *sorted(hidden)] if only is None or ip in only]
+    if not targets:
+        return {}
+    names = await _pc_names(state)
+
+    async def hide_pc(ip: str) -> dict:
+        return {**await _hide_on_pc(state, service, ip, names.get(ip, ip)), "hidden": True}
+
+    results = await asyncio.gather(*(
+        _show_on_pc(state, service, ip, wanted[ip], names.get(ip, ip)) if ip in wanted else hide_pc(ip)
+        for ip in targets))
+    return dict(zip(targets, results))
+
+
+def _problems(results: Dict[str, dict]) -> List[str]:
+    return [r.get("reason") or r.get("warning") for r in results.values() if not r["ok"] or r.get("warning")]
 
 
 async def send_screens(request: Request, screens: Optional[List[str]] = None, hide: bool = False) -> List[str]:
-    """The current page on every screen that shows the passage; the failures."""
-    service = _service(request)
-    if service is None:
-        return []
-    profiles = request.app.state.cfg.desktop_display.profiles
-    failures = []
-    for profile_id in screens if screens is not None else service.screens:
-        profile = profiles.get(profile_id)
-        if profile is None:
-            continue
-        result, status = await show_on_screen(request, profile, service.current(), hide=hide)
-        if status != 200:
-            failures.append(f"{profile.title}: {result.get('reason')}")
-    return failures
+    """The current page on every monitor that shows the passage; the problems."""
+    return _problems(await push_screens(request.app.state))
+
+
+async def set_live(state, button_id: str, action: dict):
+    """"Bibeltext live" (its key, the step "@bible", a program row's verse
+    key): the passage shown (or hidden) on all outputs. OBS through the key's
+    own action (the scene on air, never a cut), the monitors through their
+    agents. ``action["set"]``: show / hide; without it the key toggles (OBS
+    tells whether it shows, else the last state). Best effort: ok while one
+    output did it; every failure is in the answer."""
+    service = getattr(state, "bible", None)
+    outputs = service.outputs()
+    obs, screens = bible_outputs.obs_output(outputs), bible_outputs.screens(outputs)
+    wanted = action.get("set") if isinstance(action.get("set"), bool) else None
+    report: List[dict] = []
+    result: dict = {"button": button_id}
+    shown: Optional[bool] = wanted
+    obs_ok = False
+    if obs is not None:
+        # The projector hides while the text shows on the stream only when
+        # no monitor shows the text (it may be the projector's).
+        obs_action = {**action, "hide_beamer_while_shown": bool(action.get("hide_beamer_while_shown")) and not screens}
+        try:
+            native = await state.native_controls.press(obs_action)
+        except NativeControlError as exc:
+            report.append({"output": "OBS", "ok": False, "reason": str(exc)})
+        else:
+            obs_ok = True
+            shown = native.get("shown", shown)
+            result.update({k: v for k, v in native.items() if k in ("scene", "warning")})
+            report.append({"output": "OBS", "ok": True})
+        finally:
+            obs_status = getattr(state, "obs_status", None)
+            if obs_status is not None:
+                obs_status.invalidate()
+    if shown is None:
+        shown = not service.on_air
+    if shown and service.current() is None:
+        if not obs_ok:
+            return {"ok": False, **result, "reason": "Erst eine Bibelstelle wählen (Bibel)"}, 409
+        shown = False
+    if not screens and obs is None:
+        return {"ok": False, **result, "reason": "Keine Ausgabe gewählt (Bibel → Einstellungen → Ausgaben)"}, 409
+    was = service.on_air
+    service.set_on_air(shown)
+    names = await _pc_names(state)
+    screen_ips = {o["ip"] for o in screens}
+    pcs = await push_screens(state, hide=screen_ips if not shown else ())
+    for ip, outcome in pcs.items():
+        report.append({"output": names.get(ip, ip), **outcome})
+    # Showing counts where the text shows (a PC hidden on the way does not).
+    counted = [entry for entry in report if not (shown and entry.get("hidden"))]
+    if not any(entry["ok"] for entry in counted):
+        service.set_on_air(was)   # nothing changed anywhere
+    problems = [entry.get("reason") or entry.get("warning") for entry in report
+                if not entry["ok"] or entry.get("warning")]
+    if not any(entry["ok"] for entry in counted):
+        return {"ok": False, **result, "shown": shown, "outputs": report,
+                "reason": "; ".join(problems) or "Keine Ausgabe erreicht"}, 503
+    if problems:
+        result["warning"] = "; ".join(p for p in [result.get("warning"), *problems] if p)
+    return {"ok": True, **result, "shown": shown, "outputs": report}, 200
 
 
 async def show_key(request: Request, profile_id: str):
     """A Bibeltext Desktop key (path "bible:", app/profile_kind.py): the live
-    page in the song window of its PC and monitor. From then on it follows
-    the Bibel panel and program rows (paging, a new passage, clearing) until
-    its stop key or a program row without a passage."""
+    page on its PC and monitor. From then on it follows the Bibel panel and
+    program rows (paging, a new passage, clearing) until its stop key or a
+    program row without a passage."""
     service = _service(request)
     if service is None:
         return {"ok": False, "reason": "Bibelanzeige nicht verfügbar"}, 503
-    profile = request.app.state.cfg.desktop_display.profiles.get(profile_id)
+    state = request.app.state
+    profile = state.cfg.desktop_display.profiles.get(profile_id)
     if profile is None:
         return {"ok": False, "reason": "unknown desktop profile"}, 404
-    page = service.current()
-    if page is None:
+    if service.current() is None:
         return {"ok": False, "reason": "Erst eine Bibelstelle wählen (Bibel)"}, 409
-    result, status = await show_on_screen(request, profile, page)
-    if status == 200 and profile_id not in service.screens:
+    before = list(service.screens)
+    if profile_id not in service.screens:
         service.screens = [*service.screens, profile_id]
-    return result, status
+    outcome = (await push_screens(state, only={profile.target_ip})).get(profile.target_ip, {"ok": True})
+    if not outcome["ok"]:
+        service.screens = before
+        return {"ok": False, "reason": f"Bibelanzeige: {outcome['reason']}"}, 503
+    return {k: v for k, v in outcome.items() if k != "ok"} | {"ok": True}, 200
 
 
 async def close_key(request_state, profile_id: str):
-    """A Bibeltext key's stop: its song window hides, and it no longer follows
-    the passage."""
+    """A Bibeltext key's stop: its monitor no longer shows the passage (the
+    PC's other Bible monitors stay), and it no longer follows it."""
     service = getattr(request_state, "bible", None)
     profile = request_state.cfg.desktop_display.profiles.get(profile_id)
     if profile is None:
         return {"ok": False, "reason": "unknown desktop profile"}, 404
-    if service is not None and profile_id in service.screens:
+    if service is None:
+        return {"ok": True, "profile": profile_id}, 200
+    if profile_id in service.screens:
         service.screens = [screen for screen in service.screens if screen != profile_id]
-    try:
-        answer = await display_agent.call(request_state.cfg.desktop_display, profile.target_ip, "/song",
-                                          {"action": "hide"}, timeout=display_agent.AUDIO_TIMEOUT_SECONDS)
-    except display_agent.AgentError as exc:
-        return {"ok": False, "profile": profile_id, "reason": f"Bibelanzeige: {exc}"}, 503
-    log.info("Bibeltext key %s closed on %s", profile_id, profile.target_ip)
-    return {**answer, "ok": True, "profile": profile_id}, 200
+    ip = profile.target_ip
+    outcome = (await push_screens(request_state, only={ip}, hide=[ip])).get(ip, {"ok": True})
+    if not outcome["ok"]:
+        return {"ok": False, "profile": profile_id, "reason": f"Bibelanzeige: {outcome['reason']}"}, 503
+    log.info("Bibeltext key %s closed on %s", profile_id, ip)
+    return {"ok": True, "profile": profile_id}, 200

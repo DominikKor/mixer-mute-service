@@ -214,7 +214,7 @@ class OverlayKeyTests(unittest.TestCase):
             # No passage: refused, so the stream never shows an empty band
             a.post("/bible/clear")
             r = a.press()
-            self.assertEqual(r.status_code, 503)
+            self.assertEqual(r.status_code, 409)
             self.assertIn("Erst eine Bibelstelle wählen", r.json()["reason"])
             self.assertEqual(a.obs.sent("SetSceneItemEnabled"), [])
             a.post("/bible/show", {"ref": "Joh 3,16-18"})
@@ -233,10 +233,16 @@ class OverlayKeyTests(unittest.TestCase):
             self.assertEqual(a.press().json()["shown"], False)
             self.assertFalse(any(a.obs.shown(scene, MIXER_SOURCE) for scene in ("Cam 1", "Cam 2", "PC2")))
             self.assertEqual([call.args for call in a.beamer.await_args_list], [(True,), (False,)])
-            # Hiding works without a passage too
-            a.press()
+            # Clearing takes the text off the stream too (the projector comes back)
+            self.assertTrue(a.press().json()["shown"])
             a.post("/bible/clear")
-            self.assertEqual(a.press().json()["shown"], False)
+            self.assertFalse(any(a.obs.shown(scene, MIXER_SOURCE) for scene in ("Cam 1", "Cam 2", "PC2")))
+            self.assertEqual(a.beamer.await_args_list[-1].args, (False,))
+            # Hiding works without a passage too (shown in OBS by hand)
+            a.obs.item("PC2", MIXER_SOURCE)["sceneItemEnabled"] = True   # PC2 is on air
+            r = a.press()
+            self.assertEqual(r.json().get("shown"), False, r.text)
+            self.assertFalse(a.obs.shown("PC2", MIXER_SOURCE))
 
     def test_bibleshow_can_be_chosen_with_a_translation(self):
         with App(self) as a:

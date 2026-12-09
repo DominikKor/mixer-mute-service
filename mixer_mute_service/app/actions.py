@@ -91,6 +91,13 @@ async def press_native(request: Request, button_id: str, action: dict) -> Result
         camera_program = getattr(request.app.state, "camera_program", None)
         if camera_program is not None:
             camera_program.cancel()
+    bible = getattr(request.app.state, "bible", None)
+    if (action.get("type") == "obs-overlay-toggle" and action.get("source") == "@bibel"
+            and bible is not None and bible.overlay_mode() == "mixer"):
+        # "Bibeltext live" with our own text: on all outputs of the Bibel
+        # settings (OBS and display agent monitors), app/api/bible.py.
+        from .api.bible import set_live  # api imports this module
+        return await set_live(request.app.state, button_id, action)
     try:
         result = await request.app.state.native_controls.press(action)
     except NativeControlError as exc:

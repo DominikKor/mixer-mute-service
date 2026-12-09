@@ -6,7 +6,10 @@ px high, no Lower Third is left in the UI, and the screen shows the preview
 while one is there and the live page otherwise. The book picker
 (BibleShow-like): books by genre with AT and NT apart, chapters, verses (one
 tap a verse, a second tap a range, "Ganzes Kapitel"), breadcrumb and back;
-the choice fills the reference field.
+the choice fills the reference field. The outputs in the settings: OBS
+and the monitors of one PC, each Aus / Bauchbinde / Vollbild (tall enough,
+one tap sets one output, another PC takes the monitors with it); the key
+takes its live colour from the service when OBS is no output.
 
 bibleFrameState and the picker run in quickjs; skips without quickjs
 (REQUIRE_TK=1: error).
@@ -85,6 +88,46 @@ class MarkupTests(unittest.TestCase):
         grid = re.search(r"\.bp-grid button \{([^}]*)\}", CSS).group(1)
         self.assertRegex(grid, r"min-height: (4[4-9]|[5-9]\d)px")
         self.assertIn("min-width: 0", grid)   # a long name never widens the grid
+
+class OutputsMarkupTests(unittest.TestCase):
+    def test_outputs_replace_the_form(self):
+        self.assertIn('<div id="bd-outputs" class="bd-outputs"></div>', HTML)
+        self.assertNotIn("data-bd-layout", HTML)
+        self.assertRegex(CSS, r"\.bd-outputs select \{ min-height: 44px;")
+        self.assertRegex(CSS, r"\.bd-seg button \{ flex: 1; min-height: 44px;")
+
+
+@unittest.skipIf(quickjs is None, "needs quickjs")
+class OutputsTests(unittest.TestCase):
+    def setUp(self):
+        self.js = quickjs.Context()
+        for name in ("bibleOutputPc", "bibleOutputsWith", "bibleOutputsMoved", "bibleOutputMode"):
+            self.js.eval(js_function(BIBLE_JS, name))
+
+    def run_js(self, code):
+        return json.loads(self.js.eval(f"JSON.stringify({code})"))
+
+    def test_set_and_take_away(self):
+        start = [{"kind": "obs", "mode": "lower"}]
+        out = self.run_js(f"bibleOutputsWith({json.dumps(start)}, '10.0.0.2', 2, 'full')")
+        self.assertEqual(out, [*start, {"kind": "screen", "ip": "10.0.0.2", "monitor": 2, "mode": "full"}])
+        out = self.run_js(f"bibleOutputsWith({json.dumps(out)}, '10.0.0.2', 'obs', 'full')")
+        self.assertEqual(out[0], {"kind": "obs", "mode": "full"}, "changed in its place")
+        out = self.run_js(f"bibleOutputsWith({json.dumps(out)}, '10.0.0.2', 'obs', 'off')")
+        self.assertEqual(out, [{"kind": "screen", "ip": "10.0.0.2", "monitor": 2, "mode": "full"}])
+        self.assertEqual(self.run_js(f"bibleOutputMode({json.dumps(out)}, '10.0.0.2', 2)"), "full")
+        self.assertEqual(self.run_js(f"bibleOutputMode({json.dumps(out)}, '10.0.0.3', 2)"), "off")
+
+    def test_the_pc(self):
+        pcs = [{"id": "streaming", "ip": "10.0.0.20"}, {"id": "display", "ip": "10.0.0.11"}]
+        self.assertEqual(self.run_js(f"bibleOutputPc([], {json.dumps(pcs)}, null)"), "10.0.0.11")
+        screens = [{"kind": "screen", "ip": "10.0.0.20", "monitor": 1, "mode": "lower"}]
+        self.assertEqual(self.run_js(f"bibleOutputPc({json.dumps(screens)}, {json.dumps(pcs)}, null)"), "10.0.0.20")
+        self.assertEqual(self.run_js(f"bibleOutputPc({json.dumps(screens)}, {json.dumps(pcs)}, '10.0.0.11')"), "10.0.0.11")
+        both = [*screens, {"kind": "screen", "ip": "10.0.0.11", "monitor": 1, "mode": "full"}, {"kind": "obs", "mode": "full"}]
+        moved = self.run_js(f"bibleOutputsMoved({json.dumps(both)}, '10.0.0.20', '10.0.0.11')")
+        self.assertEqual(moved, [{"kind": "screen", "ip": "10.0.0.11", "monitor": 1, "mode": "lower"}, {"kind": "obs", "mode": "full"}])
+
 
 @unittest.skipIf(quickjs is None, "needs quickjs")
 class FrameStateTests(unittest.TestCase):

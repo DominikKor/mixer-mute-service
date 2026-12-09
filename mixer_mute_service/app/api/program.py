@@ -325,9 +325,10 @@ async def program_obs_scenes():
 
 @router.post("/program/items/{item_id}/bible/show")
 async def show_program_bible(item_id: str, request: Request, body: dict = Body(...)):
-    """One of a row's references (its key under the Bibel field) live: the
-    page of the Bible overlay (OBS shows it with "Bibeltext live") and the same
-    page on the screens of the row's Bibeltext Desktop keys."""
+    """One of a row's references (its key under the Bibel field, or its chip
+    in the Bibel panel) live at once: on every output of the Bibel settings
+    ("Bibeltext live" set to on) and on the screens of the row's Bibeltext
+    Desktop keys. Best effort: ok while one output shows it."""
     reference = body.get("reference") if isinstance(body, dict) else None
     if not isinstance(reference, str) or not reference.strip():
         return fail("reference is required", 400)
@@ -342,11 +343,16 @@ async def show_program_bible(item_id: str, request: Request, body: dict = Body(.
     except BibleError as exc:
         return fail(str(exc), 400)
     service.screens = _bible_screens(request, item)
-    failures = await send_screens(request)
+    if service.overlay_mode() != "mixer":   # BibleShow: our text is not used; the row's keys only
+        failures = await send_screens(request)
+        live = service.live()
+        return fail("; ".join(failures), 503, **live) if failures else {"ok": True, **live}
+    answer, status = await _bible_on_air(request)
     live = service.live()
-    if failures:
-        return fail("; ".join(failures), 503, **live)
-    return {"ok": True, **live}
+    extra = {k: answer[k] for k in ("outputs", "warning") if k in answer}
+    if not answer.get("ok"):
+        return fail(answer.get("reason") or "Bibeltext nicht live", status, **live, **extra)
+    return {"ok": True, **live, **extra}
 
 
 def _bible_step_profile(request: Request, step) -> Optional[str]:
@@ -733,6 +739,8 @@ async def _run_content(request, item, problems, guarded, done, linked_actions, r
             async def show():
                 await service.show(item["bible"], item.get("id"))
                 service.screens = _bible_screens(request, item)
+                if service.on_air:   # "Bibeltext live" is on: the outputs show the new passage
+                    await send_screens(request)
             bible["task"] = asyncio.ensure_future(show())
         await bible["task"]
 

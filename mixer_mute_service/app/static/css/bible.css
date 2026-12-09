@@ -148,6 +148,10 @@ button.bd-remove { min-height: 52px; }
 .bd-import summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 700; color: #8fc1ff; }
 .bd-import[open] { display: flex; flex-direction: column; gap: 10px; padding-bottom: 6px; }
 .bd-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.bd-outputs { display: grid; grid-template-columns: minmax(120px, max-content) minmax(0, 1fr); gap: 8px 12px; align-items: center; }
+.bd-out-label { font-weight: 700; min-width: 0; overflow-wrap: anywhere; }
+.bd-outputs select { min-height: 44px; min-width: 0; width: 100%; }
+.bd-outputs .bd-seg button { min-width: 0; padding-left: 6px; padding-right: 6px; }
 .bd-seg { display: flex; gap: 0; }
 .bd-seg button { flex: 1; min-height: 44px; border-radius: 0; font-weight: 700; }
 .bd-seg button:first-child { border-radius: var(--r-key) 0 0 var(--r-key); }

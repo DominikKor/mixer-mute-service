@@ -185,7 +185,7 @@
   <div class="panel-head">
     <button class="section-toggle" aria-expanded="true" aria-controls="bible-body">Bibel</button>
     <div class="panel-tools">
-      <button id="bible-settings-btn" type="button" class="add-key" title="Übersetzung, Aussehen der Einblendung und OBS"><svg class="plus-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 4v6M6 14v6M12 4v2M12 10v10M18 4v10M18 18v2"/><circle cx="6" cy="12" r="2"/><circle cx="12" cy="8" r="2"/><circle cx="18" cy="16" r="2"/></svg>Einstellungen…</button>
+      <button id="bible-settings-btn" type="button" class="add-key" title="Übersetzung, Ausgaben, Aussehen der Einblendung und OBS"><svg class="plus-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M6 4v6M6 14v6M12 4v2M12 10v10M18 4v10M18 18v2"/><circle cx="6" cy="12" r="2"/><circle cx="12" cy="8" r="2"/><circle cx="18" cy="16" r="2"/></svg>Einstellungen…</button>
     </div>
   </div>
   <div id="bible-body" class="panel-body">
@@ -642,13 +642,12 @@
       </div>
       <div class="update-actions"><button id="bd-import-btn" type="button" class="primary">Importieren</button></div>
     </details>
+    <div class="pc-config-head">Ausgaben</div>
+    <div class="pf-hint">„Bibeltext live“ und die Bibelverse eines Programmpunkts zeigen den Text auf allen gewählten Ausgaben gleichzeitig, jede als Bauchbinde oder als ganzes Bild. OBS ist eine Ausgabe wie ein Monitor.</div>
+    <div id="bd-outputs" class="bd-outputs"></div>
+    <div id="bd-outputs-other" class="pf-hint" hidden></div>
     <div class="pc-config-head">Einblendung</div>
     <div class="bd-options">
-      <div class="pf-field"><span>Form</span>
-        <div class="bd-seg" role="radiogroup" aria-label="Form der Einblendung">
-          <button type="button" role="radio" data-bd-layout="lower">Bauchbinde</button>
-          <button type="button" role="radio" data-bd-layout="full">Ganzes Bild</button>
-        </div></div>
       <div class="pf-field"><span>Versnummern</span>
         <div class="bd-seg" role="radiogroup" aria-label="Versnummern">
           <button type="button" role="radio" data-bd-numbers="true">Zeigen</button>

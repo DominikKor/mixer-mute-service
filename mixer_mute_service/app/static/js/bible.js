@@ -168,7 +168,7 @@ function renderBibleRefs() {
     button.dataset.bibleRef = reference;
     if (rowId) button.dataset.bibleRow = rowId;
     button.textContent = reference;
-    button.title = kind === "row" ? `${reference} aus dem laufenden Programmpunkt live schalten` : `${reference} live schalten`;
+    button.title = kind === "row" ? `${reference} aus dem laufenden Programmpunkt sofort live auf allen Ausgaben` : `${reference} live schalten`;
     return button;
   };
   const children = [];
@@ -202,12 +202,16 @@ function syncBibleCamKeys() {
   const overlays = status && Array.isArray(status.overlays) ? status.overlays : [];
   document.querySelectorAll("[data-bible-cam]").forEach(key => {
     const entry = overlays.find(o => o.scene === key.dataset.obsOverlayScene && o.source === key.dataset.obsOverlaySource);
-    const shown = !!entry && entry.shown === true;
+    // Red (applyObsStatus) is the truth: OBS, or the service for its other outputs.
+    const shown = key.classList.contains("obs-program") || (!!entry && entry.shown === true);
     const scene = entry && entry.live_scene ? `„${entry.live_scene}“` : "der Live-Szene";
+    const bible = typeof OBS_STATUS !== "undefined" && OBS_STATUS && OBS_STATUS.bible;
     key.querySelector(".bible-cam-state").textContent = shown ? "ausblenden" : "einblenden";
-    key.title = entry && entry.shown === null
-      ? `${scene} hat keine Bibel-Quelle (Bibel → Einstellungen… → OBS einrichten)`
-      : `Bibeltext in ${scene} ${shown ? "ausblenden" : "einblenden"} (bleibt bei jedem Schnitt)`;
+    key.title = bible && !bible.obs
+      ? `Bibeltext auf allen Ausgaben ${shown ? "ausblenden" : "einblenden"}`
+      : entry && entry.shown === null
+        ? `${scene} hat keine Bibel-Quelle (Bibel → Einstellungen… → OBS einrichten)`
+        : `Bibeltext auf allen Ausgaben ${shown ? "ausblenden" : "einblenden"} (OBS: in ${scene}, bleibt bei jedem Schnitt)`;
   });
 }
 
@@ -496,6 +500,8 @@ async function showBible(value, rowId) {
     toast(result.data.reason || "Bibelstelle konnte nicht live geschaltet werden", false);
     return;
   }
+  const problems = [result.data.warning, ...(result.data.screen_failures || [])].filter(Boolean);
+  if (problems.length) toast(problems.join("; "), false);
   rememberBibleReference(value);
   if ($("bible-ref").value.trim() === value) {
     $("bible-ref").value = "";
@@ -523,7 +529,8 @@ async function pressBibleCam(key) {
   key.disabled = true;
   const result = await api("POST", `/companion/buttons/${encodeURIComponent(key.dataset.bibleCam)}/press`);
   key.disabled = false;
-  if (!result.ok || result.data.ok === false) toast(result.data.reason || "OBS hat nicht reagiert", false);
+  if (!result.ok || result.data.ok === false) toast(result.data.reason || "Bibeltext nicht umgeschaltet", false);
+  else if (result.data.warning) toast(result.data.warning, false);   // an output did not follow
   if (typeof refreshObsStatus === "function") await refreshObsStatus();
 }
 
@@ -570,10 +577,117 @@ function renderBibleDialog() {
   $("bd-import").hidden = !manage;
   list.querySelectorAll("[data-bd-delete]").forEach(button => { button.hidden = !manage; });
   $("bd-folder").textContent = status.folder ? `Oder die .json-Dateien in diesen Ordner kopieren: ${status.folder}` : "";
-  document.querySelectorAll("[data-bd-layout]").forEach(b => b.setAttribute("aria-checked", String(settings.layout === b.dataset.bdLayout)));
+  renderBibleOutputs();
   document.querySelectorAll("[data-bd-numbers]").forEach(b => b.setAttribute("aria-checked", String(String(settings.numbers !== false) === b.dataset.bdNumbers)));
   document.querySelectorAll("[data-bd-overlay]").forEach(b => b.setAttribute("aria-checked", String(settings.overlay === b.dataset.bdOverlay)));
   $("bd-url").textContent = `http://127.0.0.1:${location.port || "80"}/overlay/bible.html`;
+}
+
+// ---- outputs: OBS and the monitors of one PC, each off / lower third / full -------------
+
+const BIBLE_MONITORS = 5;   // app/config.py MAX_DESKTOP_MONITORS
+const BIBLE_MODES = [["off", "Aus"], ["lower", "Bauchbinde"], ["full", "Vollbild"]];
+
+function bibleOutputs() {
+  const settings = BIBLE.status && BIBLE.status.settings;
+  return settings && Array.isArray(settings.outputs) ? settings.outputs : [];
+}
+
+// The PC whose monitors are listed: picked in the dialog, else the one of the
+// first monitor output, else the Anzeige PC.
+function bibleOutputPc(outputs, pcs, picked) {
+  if (picked) return picked;
+  const screen = outputs.find(o => o.kind === "screen");
+  if (screen) return screen.ip;
+  const display = (pcs || []).find(pc => pc.id === "display") || (pcs || [])[0];
+  return display ? display.ip : "";
+}
+
+// target: "obs" or a monitor number of pc; mode "off" takes the output away.
+function bibleOutputsWith(outputs, pc, target, mode) {
+  const isTarget = o => target === "obs" ? o.kind === "obs" : o.kind === "screen" && o.ip === pc && o.monitor === Number(target);
+  const entry = mode === "off" ? null
+    : target === "obs" ? { kind: "obs", mode } : { kind: "screen", ip: pc, monitor: Number(target), mode };
+  const at = outputs.findIndex(isTarget);
+  const out = outputs.filter(o => !isTarget(o));
+  if (entry) out.splice(at >= 0 ? at : out.length, 0, entry);
+  return out;
+}
+
+// Another PC chosen: the monitors set on the old one move to it.
+function bibleOutputsMoved(outputs, from, to) {
+  const seen = new Set();
+  return outputs.map(o => o.kind === "screen" && o.ip === from ? { ...o, ip: to } : o).filter(o => {
+    const key = o.kind === "obs" ? "obs" : `${o.ip}#${o.monitor}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function bibleOutputMode(outputs, pc, target) {
+  const found = outputs.find(o => target === "obs" ? o.kind === "obs" : o.kind === "screen" && o.ip === pc && o.monitor === Number(target));
+  return found ? found.mode : "off";
+}
+
+function renderBibleOutputs() {
+  const box = $("bd-outputs");
+  if (!box) return;
+  const outputs = bibleOutputs();
+  const pcs = BIBLE.pcs || [];
+  const pc = bibleOutputPc(outputs, pcs, BIBLE.outputPc);
+  const row = (label, target) => {
+    const name = Object.assign(document.createElement("div"), { className: "bd-out-label", textContent: label });
+    const seg = Object.assign(document.createElement("div"), { className: "bd-seg" });
+    seg.setAttribute("role", "radiogroup");
+    seg.setAttribute("aria-label", label);
+    const mode = bibleOutputMode(outputs, pc, target);
+    for (const [value, text] of BIBLE_MODES) {
+      const button = Object.assign(document.createElement("button"), { type: "button", textContent: text });
+      button.setAttribute("role", "radio");
+      button.setAttribute("aria-checked", String(mode === value));
+      button.dataset.bdOut = String(target);
+      button.dataset.bdMode = value;
+      seg.appendChild(button);
+    }
+    return [name, seg];
+  };
+  const pick = Object.assign(document.createElement("select"), { id: "bd-pc", className: "pf-input" });
+  pick.setAttribute("aria-label", "PC mit den Monitoren");
+  const options = pcs.map(item => [item.ip, `${item.name} (${item.ip})`]);
+  if (pc && !options.some(([ip]) => ip === pc)) options.push([pc, pc]);
+  for (const [ip, text] of options) pick.appendChild(Object.assign(document.createElement("option"), { value: ip, textContent: text, selected: ip === pc }));
+  const pcLabel = Object.assign(document.createElement("label"), { className: "bd-out-label", textContent: "Anzeige-PC", htmlFor: "bd-pc" });
+  const children = [...row("OBS (Stream)", "obs"), pcLabel, pick];
+  for (let monitor = 1; monitor <= BIBLE_MONITORS; monitor++) children.push(...row(`Monitor ${monitor}`, monitor));
+  box.replaceChildren(...children);
+  // Monitors of other PCs (set over the API, or before the PC was changed): kept, named here.
+  const other = outputs.filter(o => o.kind === "screen" && o.ip !== pc);
+  $("bd-outputs-other").hidden = !other.length;
+  $("bd-outputs-other").textContent = other.length
+    ? "Außerdem: " + other.map(o => `Monitor ${o.monitor} auf ${o.ip} (${o.mode === "lower" ? "Bauchbinde" : "Vollbild"})`).join(", ")
+    : "";
+}
+
+async function loadBiblePcs() {
+  const result = await api("GET", "/target-pcs");
+  if (result.ok && Array.isArray(result.data.pcs)) BIBLE.pcs = result.data.pcs;
+}
+
+function setBibleOutput(target, mode) {
+  const outputs = bibleOutputs();
+  const pc = bibleOutputPc(outputs, BIBLE.pcs, BIBLE.outputPc);
+  if (target !== "obs" && !pc) return;
+  saveBibleSettings({ outputs: bibleOutputsWith(outputs, pc, target, mode) });
+}
+
+function changeBibleOutputPc(ip) {
+  const outputs = bibleOutputs();
+  const from = bibleOutputPc(outputs, BIBLE.pcs, BIBLE.outputPc);
+  BIBLE.outputPc = ip;
+  const moved = bibleOutputsMoved(outputs, from, ip);
+  if (JSON.stringify(moved) !== JSON.stringify(outputs)) saveBibleSettings({ outputs: moved });
+  else renderBibleOutputs();
 }
 
 function bibleDialogError(message) {
@@ -582,7 +696,8 @@ function bibleDialogError(message) {
 }
 
 async function openBibleDialog(openImport) {
-  await loadBibleStatus();
+  await Promise.all([loadBibleStatus(), loadBiblePcs()]);
+  BIBLE.outputPc = null;
   bibleDialogError("");
   BIBLE.plan = null;
   $("bd-plan").hidden = true;
@@ -784,17 +899,20 @@ function initBible() {
   $("bible-hint-btn").addEventListener("click", () => openBibleDialog(true));
   $("bd-close").addEventListener("click", () => $("bible-dialog").close());
   $("bd-import-btn").addEventListener("click", importBibleTranslation);
+  $("bd-outputs").addEventListener("change", event => {
+    if (event.target.id === "bd-pc") changeBibleOutputPc(event.target.value);
+  });
   $("bd-obs-check").addEventListener("click", checkBibleObs);
   $("bd-obs-apply").addEventListener("click", applyBibleObs);
   $("bible-dialog").addEventListener("click", event => {
     const choose = event.target.closest("[data-bd-choose]");
     const remove = event.target.closest("[data-bd-delete]");
-    const layout = event.target.closest("[data-bd-layout]");
+    const output = event.target.closest("[data-bd-out]");
     const numbers = event.target.closest("[data-bd-numbers]");
     const overlay = event.target.closest("[data-bd-overlay]");
     if (choose) saveBibleSettings({ translation: choose.dataset.bdChoose });
     else if (remove) deleteBibleTranslation(remove.dataset.bdDelete);
-    else if (layout) saveBibleSettings({ layout: layout.dataset.bdLayout });
+    else if (output) setBibleOutput(output.dataset.bdOut === "obs" ? "obs" : Number(output.dataset.bdOut), output.dataset.bdMode);
     else if (numbers) saveBibleSettings({ numbers: numbers.dataset.bdNumbers === "true" });
     else if (overlay) saveBibleSettings({ overlay: overlay.dataset.bdOverlay });
   });

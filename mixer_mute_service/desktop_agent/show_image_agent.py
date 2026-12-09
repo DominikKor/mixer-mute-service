@@ -47,8 +47,10 @@ except ImportError:
     except ImportError:
         webpage = None
 # What this agent can show besides files (POST /info "features"): the service
-# sends a clock or a web page only to an agent that names it here.
-FEATURES = ["clock", "web"] if webpage is not None else []
+# sends a clock or a web page only to an agent that names it here. "bible":
+# Bible text windows on several monitors, full screen or a lower band
+# (POST /bible; an older agent refuses it and the service uses /song).
+FEATURES = (["clock", "web"] if webpage is not None else []) + ["bible"]
 
 
 HOST = "0.0.0.0"
@@ -3769,6 +3771,175 @@ def _show_song(root: tk.Tk, canvas: tk.Canvas, body: dict) -> None:
                 body["fullscreen"], width, height)
 
 
+# -- Bible text windows ---------------------------------------------------------
+# POST /bible {"action": "show", "screens": [{"monitor": 2, "band": false}, ...],
+# "style", "text", "title", "copyright"} shows one Bible page on each of
+# those monitors in a window of its own (not the song window: lyrics stay
+# where they are), in the look of the song window (its font, colours and
+# alignment). "band": false is the whole monitor (a slide like a song's);
+# true a band across the bottom BIBLE_BAND_SHARE of the monitor, over what it
+# shows (a lower third): the reference small above the text, the text as
+# large as fits. Windows of monitors no longer listed close; {"action":
+# "hide"} closes all. The next page is drawn into the open windows (no
+# flicker), each topmost on its monitor.
+
+BIBLE_BAND_SHARE = 0.3          # of the monitor's height
+BIBLE_BAND_PAD = 0.035          # of the monitor's width, left and right
+BIBLE_BAND_TITLE = 0.2          # of the band's height: the reference's row
+BIBLE_BAND_MAX_LINES = 3
+BIBLE_KEYS = {"action", "screens", "style", "text", "title", "copyright"}
+_bible_windows: dict[int, tk.Toplevel] = {}
+
+
+def _known_bible_fields(body) -> bool:
+    """Only fields this agent knows (else 400: a newer service then sends
+    an older form); a known request with a bad value is 422."""
+    return (isinstance(body, dict) and set(body) <= BIBLE_KEYS
+            and (not isinstance(body.get("style"), dict) or set(body["style"]) <= SONG_STYLE_KEYS)
+            and (not isinstance(body.get("screens"), list)
+                 or all(not isinstance(e, dict) or set(e) <= {"monitor", "band"} for e in body["screens"])))
+
+
+def _valid_bible_request(body) -> bool:
+    if not isinstance(body, dict) or body.get("action") not in ("show", "hide"):
+        return False
+    if body["action"] == "hide":
+        return set(body) == {"action"}
+    screens, style = body.get("screens"), body.get("style")
+    style_base = {"font", "font_size", "text_color", "background_color"}
+    return (
+        set(body) == BIBLE_KEYS
+        and isinstance(screens, list) and 1 <= len(screens) <= MAX_MONITORS
+        and all(isinstance(e, dict) and set(e) == {"monitor", "band"} and type(e["monitor"]) is int
+                and 1 <= e["monitor"] <= MAX_MONITORS and isinstance(e["band"], bool) for e in screens)
+        and len({e["monitor"] for e in screens}) == len(screens)
+        and isinstance(body["text"], str) and len(body["text"]) <= 8000
+        and all(isinstance(body[k], str) and len(body[k]) <= 200 for k in ("title", "copyright"))
+        and isinstance(style, dict) and style_base <= set(style) <= style_base | {"align"}
+        and isinstance(style["font"], str) and 0 < len(style["font"]) <= 60
+        and type(style["font_size"]) is int and 12 <= style["font_size"] <= 240
+        and all(isinstance(style[k], str) and _COLOR_RE.match(style[k]) for k in ("text_color", "background_color"))
+        and style.get("align", "center") in ("left", "center", "right")
+    )
+
+
+def _bible_place(monitor: int, band: bool) -> tuple[int, int, int, int]:
+    """(width, height, x, y) of a Bible window: the whole monitor, or the
+    band across its bottom. RuntimeError for a monitor that is not there."""
+    left, top, right, bottom = monitor_bounds(monitor)
+    width, height = right - left, bottom - top
+    if not band:
+        return width, height, left, top
+    band_h = max(1, round(height * BIBLE_BAND_SHARE))
+    return width, band_h, left, bottom - band_h
+
+
+def _band_layout(measure, text: str, width: float, height: float, max_px: float) -> tuple[float, list[str]]:
+    """(size, lines) of the text in the band below the reference's row:
+    as large as fits (at most max_px), at most BIBLE_BAND_MAX_LINES lines
+    where that is readable; longer text gets more, smaller lines."""
+    box_w = width * (1 - 2 * BIBLE_BAND_PAD)
+    box_h = height * (1 - BIBLE_BAND_TITLE) * 0.9
+    px = max_px
+    min_px = max(8.0, height * 0.09)
+    while True:
+        lines = _wrap_lines(measure, [text], px, box_w)
+        if len(lines) * px * SLIDE_LINE <= box_h or px <= min_px:
+            return px, lines
+        px = max(min_px, px * 0.92)
+
+
+def _draw_band(canvas: tk.Canvas, width: int, height: int, body: dict) -> None:
+    """A lower-third page: the reference and translation in a row on top,
+    the text under it (new items first, then the old ones go)."""
+    style = body["style"]
+    old = canvas.find_all()
+    canvas.configure(background=style["background_color"])
+    try:
+        align = style.get("align", "left")
+        pad = BIBLE_BAND_PAD * width
+        x = {"left": pad, "center": width / 2, "right": width - pad}[align]
+        anchor = {"left": "nw", "center": "n", "right": "ne"}[align]
+        title_h = BIBLE_BAND_TITLE * height
+        title_font = tkfont.Font(family=style["font"], size=-max(1, round(title_h * 0.55)), weight="bold")
+        canvas.create_text(pad, title_h * 0.3, text=body["title"], anchor="nw", fill=style["text_color"],
+                           font=title_font)
+        if body["copyright"]:
+            small = tkfont.Font(family=style["font"], size=-max(1, round(title_h * 0.4)))
+            canvas.create_text(width - pad, title_h * 0.35, text=body["copyright"], anchor="ne",
+                               fill=_mix_color(style["text_color"], style["background_color"], PREVIEW_MIX),
+                               font=small)
+        fonts: dict[int, tkfont.Font] = {}
+
+        def measure(text: str, size: float) -> int:
+            key = max(1, round(size))
+            if key not in fonts:
+                fonts[key] = tkfont.Font(family=style["font"], size=-key)
+            return fonts[key].measure(text)
+
+        max_px = min(style["font_size"] * height / (1080 * BIBLE_BAND_SHARE) * 0.6, height * 0.2)
+        px, lines = _band_layout(measure, body["text"], width, height, max_px)
+        font = tkfont.Font(family=style["font"], size=-max(1, round(px)))
+        top = title_h * 1.05
+        for i, line in enumerate(lines):
+            canvas.create_text(x, top + i * px * SLIDE_LINE, text=line, anchor=anchor, fill=style["text_color"],
+                               font=font, justify=align)
+    finally:
+        if old:
+            canvas.delete(*old)
+
+
+def _close_bible_windows(keep: set[int] = frozenset()) -> None:
+    for monitor in [m for m in _bible_windows if m not in keep]:
+        window = _bible_windows.pop(monitor)
+        _window_style.pop(str(window), None)
+        try:
+            window.destroy()
+        except tk.TclError:
+            pass
+
+
+def _show_bible(root: tk.Tk, body: dict) -> None:
+    """A Bible page on its monitors (or, for "hide", none any more)."""
+    if body["action"] == "hide":
+        _close_bible_windows()
+        logger.info("Bible windows closed")
+        return
+    places = {e["monitor"]: (e["band"], *_bible_place(e["monitor"], e["band"])) for e in body["screens"]}
+    _close_bible_windows(set(places))
+    for monitor, (band, width, height, x, y) in places.items():
+        window = _bible_windows.get(monitor)
+        if window is None:
+            window = tk.Toplevel(root, background=body["style"]["background_color"])
+            window.withdraw()
+            window.protocol("WM_DELETE_WINDOW", _close_bible_windows)
+            window.bind("<Escape>", lambda _event: _close_bible_windows())
+            window.canvas = tk.Canvas(window, highlightthickness=0, borderwidth=0)
+            window.canvas.pack(fill="both", expand=True)
+            window.bible_place = None
+            _bible_windows[monitor] = window
+        place = (band, width, height, x, y)
+        kept = window.bible_place == place and _keeps_style(window, True)
+        if not kept:
+            restyled = _set_style(window, True)
+            window.geometry(f"{width}x{height}+{x}+{y}")
+        if band:
+            _draw_band(window.canvas, width, height, body)
+        else:
+            _draw_slide(window.canvas, width, height, {"action": "show", **body})
+        if not kept:
+            window.deiconify()
+            window.update_idletasks()
+            window.geometry(f"{width}x{height}+{x}+{y}")
+            window.lift()
+            if sys.platform == "win32":
+                _place_song_window(window, x, y, width, height, restyled)
+            window.bible_place = place
+        else:
+            window.lift()
+    logger.info("Bible page %r on monitors %s", body["title"], sorted(places))
+
+
 # -- the agent's own clock ------------------------------------------------------
 # An image profile with the path "clock:" (webpage.CLOCK_PATH), or a .url to
 # the clock page, shows a clock in the agent's own window instead of a web
@@ -4010,7 +4181,7 @@ def _place_song_window(root, x: int, y: int, width: int, height: int, restyled: 
 
 class DisplayHandler(BaseHTTPRequestHandler):
     def do_POST(self):
-        if self.path not in ("/display", "/audio", "/close", "/song", "/song/metrics", "/songs/library",
+        if self.path not in ("/display", "/audio", "/close", "/song", "/bible", "/song/metrics", "/songs/library",
                              "/songs/save", "/power", "/info", "/update", "/restart", "/pick-file",
                              "/document", "/media"):
             self.send_error(404)
@@ -4098,6 +4269,23 @@ class DisplayHandler(BaseHTTPRequestHandler):
                 except Exception:  # noqa: BLE001 - the slide is shown (or fails) on the Tk thread
                     pass
             self._send_json(202, answer)
+            return
+        if self.path == "/bible":
+            if not _valid_bible_request(body):
+                if _known_bible_fields(body):
+                    self._send_json(422, {"ok": False, "reason": "invalid bible request"})
+                else:
+                    self.send_error(400)
+                return
+            if body["action"] == "show":
+                try:   # every monitor there, or nothing is shown
+                    for screen in body["screens"]:
+                        monitor_bounds(screen["monitor"])
+                except Exception as exc:  # noqa: BLE001 - said in the answer
+                    self._send_json(409, {"ok": False, "reason": f"Monitor fehlt: {exc}"})
+                    return
+            requests.put({"kind": "bible", "id": "bible", **body})
+            self._send_json(202, {"ok": True, "action": body["action"], "started_at": STARTED_AT})
             return
         if self.path == "/power":
             self._handle_power(body)
@@ -4534,6 +4722,8 @@ def handle_request(root, image_label, canvas, profile: dict) -> None:
     if profile["kind"] == "song":
         _shown_image = None  # the window shows the song now
         _show_song(root, canvas, profile)
+    elif profile["kind"] == "bible":
+        _show_bible(root, profile)
     elif profile["kind"] == "measure":
         try:
             profile["reply"].put_nowait(_measure_chars(profile["font"], profile["chars"]))

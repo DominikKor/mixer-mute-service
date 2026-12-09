@@ -203,6 +203,15 @@ class CameraObsKeyTests(unittest.TestCase):
             "native-obs-bible-live"], "-")
         # OBS does not answer: no colour at all.
         self.assertEqual(set(self.colours({"ok": False}).values()), {"-"})
+        # Our Bible text without OBS among its outputs (or OBS not answering): the service says
+        bible = {"on_air": True, "obs": False}
+        self.assertEqual(self.colours({"ok": True, "program": "PC2", "preview": None, "overlays": overlays,
+                                       "bible": bible})["native-obs-bible-live"], "red")
+        self.assertEqual(self.colours({"ok": False, "bible": {"on_air": True, "obs": True}})["native-obs-bible-live"], "red")
+        overlays[0].update(shown=False)   # OBS refused, a monitor shows it: still on air
+        self.assertEqual(self.colours({"ok": True, "program": "PC2", "preview": None, "overlays": overlays,
+                                       "bible": {"on_air": True, "obs": True}})["native-obs-bible-live"], "red")
+        self.assertEqual(self.colours({"ok": False, "bible": {"on_air": False, "obs": False}})["native-obs-bible-live"], "-")
 
 
 if __name__ == "__main__":

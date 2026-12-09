@@ -1400,7 +1400,7 @@ function syncProgramBibleChips(box) {
     chip.dataset.bibleReference = reference;
     chip.textContent = reference;
     chip.disabled = !saved;
-    chip.title = saved ? `${reference} live schalten (Bibel-Einblendung und Bibeltext-Tasten dieser Zeile)` : "Erst speichern, dann anzeigen";
+    chip.title = saved ? `${reference} sofort live auf allen Bibel-Ausgaben (und den Bibeltext-Tasten dieser Zeile)` : "Erst speichern, dann anzeigen";
     return chip;
   }));
 }
@@ -1838,8 +1838,10 @@ async function showBibleReference(itemId, reference, element) {
   element.setAttribute("aria-busy", "true");
   const result = await api("POST", `/program/items/${encodeURIComponent(itemId)}/bible/show`, { reference });
   element.removeAttribute("aria-busy");
+  const label = (result.data.current && result.data.current.label) || reference;
   if (!result.ok || result.data.ok === false) toast(result.data.reason || "Bibelvers konnte nicht angezeigt werden", false);
-  else toast(`${(result.data.current && result.data.current.label) || reference} live · mit „Bibeltext live“ einblenden`, true);
+  else if (result.data.warning) toast(`${label} live · ${result.data.warning}`, false);   // an output did not follow
+  else toast(`${label} live`, true);
   if (typeof applyBibleLive === "function" && result.data && result.data.version !== undefined) applyBibleLive(result.data);
 }
 
