@@ -52,7 +52,7 @@ document.addEventListener("change", (event) => {
     delete t.dataset.gesture;
     if (gesture === "track") {
       t.value = t.dataset.startValue;
-      toast("Zum Verstellen den Griff ziehen", false);
+      toast("Zum Verstellen den Griff ziehen", "info");
       return;
     }
     setPersonChannelFaderValue(t.dataset.pid, Number(t.dataset.ch), Number(t.value));

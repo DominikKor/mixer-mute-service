@@ -43,6 +43,22 @@ button.brand-m:active { transform: translateY(1px); }
 .conn-banner.warn::before { background: var(--c-warn); box-shadow: 0 0 8px rgba(255,191,77,.9); }
 .conn-banner[hidden] { display: none; }
 body.stage-on .conn-banner { margin-bottom: 8px; }
+/* The strips over the program list take as little height as they can: a notice
+   without a key is a slim line, "Noch sichtbar" is as high as its key (44 px). */
+.conn-banner { margin-top: 6px; }
+.conn-banner:not(:has(button)) { min-height: 36px; padding-top: 2px; padding-bottom: 2px; }
+body:not(.stage-on) .program-leftover { margin-bottom: 6px; }
+body:not(.stage-on) .program-leftover-line { min-height: 44px; padding-top: 0; padding-bottom: 0; }
+
+/* The program list keeps room for about four rows. Upright (the two columns
+   stacked, tall window) the Programm gets what it needs and the right column
+   the rest; side by side the list already has the column's whole height, a
+   short window just has less of it. */
+@media (max-width: 1099px) and (min-height: 900px) {
+  body:not(.stage-on) .col-program { min-height: min-content; }
+  body:not(.stage-on) .col-program .program-table-wrap { min-height: 340px; }
+  body:not(.stage-on) .page { grid-template-rows: minmax(min-content, 46fr) minmax(0, 54fr); }
+}
 
 /* Toasts: a tap takes one away (min. 44 px high); a repeated one counts up.
    Above a banner at the bottom, not under it. */
@@ -52,6 +68,8 @@ body.stage-on .conn-banner { margin-bottom: 8px; }
 .toast { pointer-events: auto; cursor: pointer; min-height: 44px; animation: toast-in .18s ease-out; }
 .toast .toast-text { min-width: 0; overflow-wrap: anywhere; }
 .toast .toast-count { flex: none; padding: 1px 6px; border-radius: 9px; font: 800 11px/1.3 var(--mono); color: #0b1a10; background: var(--lcd-text); }
+.toast.info::before { background: #9fb4c2; box-shadow: 0 0 0 2px rgba(159,180,194,.25); }
+.toast.info .toast-count { color: #0b1a10; background: #c3d1da; }
 .toast.err .toast-count { color: #2a0a06; background: #ffc6bf; }
 body:has(.reload-banner:not([hidden])) .toast-wrap { bottom: 84px; }
 body:has(.held-open-banner:not([hidden])) .toast-wrap { bottom: 120px; }

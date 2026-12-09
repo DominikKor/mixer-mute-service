@@ -379,13 +379,13 @@ new ResizeObserver(() => { if (SONG_LIVE.song && SONG_SETTINGS) renderSongLive()
 
 function presenterNext() {
   const go = $("program-go-btn");
-  if (go.disabled) return toast(PROGRAM_BUSY.size ? "Programmpunkt startet noch" : "Kein weiterer Programmpunkt", false);
+  if (go.disabled) return toast(PROGRAM_BUSY.size ? "Programmpunkt startet noch" : "Kein weiterer Programmpunkt", "info");
   programWeiterGo();
 }
 
 function presenterBack() {
   const back = $("program-back-btn");
-  if (back.disabled) return toast(PROGRAM_BUSY.size ? "Programmpunkt startet noch" : "Kein Punkt davor", false);
+  if (back.disabled) return toast(PROGRAM_BUSY.size ? "Programmpunkt startet noch" : "Kein Punkt davor", "info");
   programZurueckGo();
 }
 

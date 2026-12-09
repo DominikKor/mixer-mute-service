@@ -201,9 +201,17 @@ async function act(method, path, body, label, options) {
 // (it may sit over a key); an error stays longer than a confirmation, a long
 // text longer than a short one; the same message again counts up instead of
 // piling up; at most TOAST_MAX at once.
+//
+// Three kinds: true = "ok" (done: green dot), false = "err" (did not work: red,
+// stays longest), "info" (a hint, nothing went wrong: neutral, e.g. "Kein
+// Punkt davor").
 const TOAST_MAX = 4;
+const TOAST_BASE_MS = { ok: 3500, info: 5000, err: 7000 };
+function toastKind(ok) {
+  return ok === "info" ? "info" : ok ? "ok" : "err";
+}
 function toastLifetime(msg, ok) {
-  return (ok ? 3500 : 7000) + (String(msg).length > 80 ? 3000 : 0);
+  return TOAST_BASE_MS[toastKind(ok)] + (String(msg).length > 80 ? 3000 : 0);
 }
 
 // The toasts sit in the browser's top layer (popover), so that one made while a
@@ -227,10 +235,10 @@ function dismissToast(el) {
   }
 }
 
-function toast(msg, ok = true) {
+function toast(msg, ok = true) {  // ok: true, false or "info" (see above)
   if (typeof placeToasts === "function") placeToasts();  // js/dialogs.js: inside an open modal dialog too (browsers without popover)
   const wrap = $("toasts");
-  const kind = ok ? "ok" : "err";
+  const kind = toastKind(ok);
   const same = [...wrap.children].find(el => el.dataset.msg === msg && el.classList.contains(kind));
   const el = same || document.createElement("div");
   if (same) {
@@ -242,7 +250,7 @@ function toast(msg, ok = true) {
   } else {
     el.className = "toast " + kind;
     el.dataset.msg = msg;
-    el.setAttribute("role", ok ? "status" : "alert");
+    el.setAttribute("role", kind === "err" ? "alert" : "status");
     el.title = "Antippen zum Schließen";
     const text = document.createElement("span");
     text.className = "toast-text";

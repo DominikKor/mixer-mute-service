@@ -72,9 +72,9 @@ class ShellScriptTests(unittest.TestCase):
         self.js = quickjs.Context()
         self.js.eval(FAKE_DOM)
         self.js.eval(SHELL_JS)
-        for name in ("toastLifetime", "dismissToast", "raiseToasts", "toast"):
+        for name in ("toastKind", "toastLifetime", "dismissToast", "raiseToasts", "toast"):
             self.js.eval(js_function(CORE_JS, name))
-        self.js.eval("var TOAST_MAX = 4;")
+        self.js.eval("var TOAST_MAX = 4; var TOAST_BASE_MS = { ok: 3500, info: 5000, err: 7000 };")
 
     def value(self, expression):
         out = self.js.eval(f"JSON.stringify({expression})")
@@ -195,6 +195,18 @@ class ShellScriptTests(unittest.TestCase):
         self.js.eval("TIMERS[TIMERS.length - 1].fn()")
         self.assertEqual(self.toasts(), [])
 
+    def test_info_is_a_third_kind_between_ok_and_error(self):
+        self.assertEqual([self.value(f"toastKind({a})") for a in ("true", "false", '"info"')], ["ok", "err", "info"])
+        ok, info, err = (self.value(f"toastLifetime('x', {a})") for a in ("true", '"info"', "false"))
+        self.assertLess(ok, info)
+        self.assertLess(info, err)
+        self.js.eval('toast("Kein Punkt davor", "info")')
+        self.assertEqual(self.value('$("toasts").children[0].className'), "toast info")
+        self.assertEqual(self.value('$("toasts").children[0].attrs.role'), "status")  # not an alert
+        # the same text as an error is its own toast
+        self.js.eval('toast("Kein Punkt davor", false)')
+        self.assertEqual(self.value('$("toasts").children.length'), 2)
+
     def test_errors_are_alerts_and_confirmations_are_status(self):
         self.js.eval('toast("Gut", true); toast("Schlecht", false)')
         self.assertEqual(self.value('$("toasts").children.map(function (t) { return t.attrs.role; })'), ["status", "alert"])
@@ -221,6 +233,38 @@ class ShellScriptTests(unittest.TestCase):
         self.assertEqual(self.toasts(), ["Nr 3", "Nr 4", "Nr 5", "Nr 6"])
         # a removed toast's timer is stopped
         self.assertEqual(sum(1 for t in self.value("TIMERS") if t["live"]), 4)
+
+
+class HintToastTests(unittest.TestCase):
+    """Hints (nothing went wrong) must not look like errors."""
+
+    def test_the_boundary_hints_are_info_toasts(self):
+        program = (STATIC / "js" / "program.js").read_text(encoding="utf-8")
+        songs = SONGS_JS
+        self.assertIn('toast("Kein Punkt davor", "info")', program)
+        self.assertIn('toast(data.hint, "info")', program)
+        self.assertNotIn("toast(data.hint, false)", program)
+        self.assertIn('"Kein weiterer Programmpunkt", "info")', songs)
+        self.assertIn('"Kein Punkt davor", "info")', songs)
+        self.assertIn('toast("Schon weiter: gerade geändert', program)
+        self.assertNotRegex(program, r'toast\("Schon weiter[^\n]*, false\)')
+
+    def test_info_has_its_own_neutral_look(self):
+        self.assertIn(".toast.info::before", SHELL_CSS)
+        self.assertNotIn("ff4b3a", SHELL_CSS.split(".toast.info::before")[1].split("}")[0])
+
+
+class ProgramListRoomTests(unittest.TestCase):
+    def test_strips_over_the_list_are_slim(self):
+        self.assertRegex(SHELL_CSS, r"\.conn-banner:not\(:has\(button\)\) \{[^}]*min-height: 36px")
+        self.assertRegex(SHELL_CSS, r"\.program-leftover-line \{[^}]*min-height: 44px")
+
+    def test_upright_and_tall_the_list_keeps_about_four_rows(self):
+        block = SHELL_CSS.split("@media (max-width: 1099px) and (min-height: 900px)")[1]
+        self.assertRegex(block, r"\.program-table-wrap \{ min-height: 340px")
+        self.assertIn("minmax(min-content, 46fr)", block)
+        # never in the side-by-side layout (the page cannot scroll there) or on the stage
+        self.assertIn("body:not(.stage-on)", block)
 
 
 class ShellMarkupTests(unittest.TestCase):
