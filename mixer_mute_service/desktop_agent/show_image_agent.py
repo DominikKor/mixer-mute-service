@@ -2147,7 +2147,12 @@ def is_youtube_url(value) -> bool:
 
 def _find_ytdlp(mpv: str | None = None) -> str | None:
     near = (Path(mpv).parent,) if mpv else ()
-    return find_tool("yt-dlp", "YTDLP_PATH", "yt-dlp", "yt-dlp", near=near, last=(own_tools_directory(),))[0]
+    found = find_tool("yt-dlp", "YTDLP_PATH", "yt-dlp", "yt-dlp", near=near, last=(own_tools_directory(),))[0]
+    if found and Path(found).parent == own_tools_directory() and not own_ytdlp_intact():
+        logger.warning("The agent's own yt-dlp does not match the hash it was installed with: fetched again")
+        start_ytdlp_install(force=True)
+        return None
+    return found
 
 
 # -- yt-dlp of its own ---------------------------------------------------------
@@ -2167,6 +2172,8 @@ def _find_ytdlp(mpv: str | None = None) -> str | None:
 #   (from /info, which the service asks every 30 s) and replaced when the
 #   release has a new one. A failed try waits YTDLP_RETRY_SECONDS.
 # - YTDLP_AUTO_INSTALL=0 switches all of it off.
+# - Before its own copy is run, it must still match the hash in yt-dlp.json
+#   (else it is fetched again); leftover temporary files go at agent start.
 YTDLP_RELEASES = "https://github.com/yt-dlp/yt-dlp/releases"
 YTDLP_ASSET = "yt-dlp.exe"
 YTDLP_SUMS = "SHA2-256SUMS"
@@ -2175,6 +2182,11 @@ YTDLP_MAX_BYTES = 80 * 1024 * 1024
 YTDLP_TIMEOUT_SECONDS = 120
 YTDLP_CHECK_SECONDS = 24 * 3600
 YTDLP_RETRY_SECONDS = 3600
+# A YouTube start tries a failed fetch again only after this long; sooner it
+# says why it failed (offline: not "being installed" on every start).
+YTDLP_START_RETRY_SECONDS = 60
+# The whole download, on top of the timeout of each read.
+YTDLP_TOTAL_SECONDS = 600
 YTDLP_PENDING = "yt-dlp is being installed on this PC, try again in a moment"
 _ytdlp_own = {"state": "none", "error": None, "tag": None, "checked_at": None, "failed_at": 0.0}
 _ytdlp_lock = threading.Lock()
@@ -2226,6 +2238,7 @@ def _github_get(url: str, limit: int, sink=None) -> tuple:
     opener = urllib.request.build_opener(_GitHubOnly(seen),
                                          urllib.request.HTTPSHandler(context=ssl.create_default_context()))
     request = urllib.request.Request(url, headers={"User-Agent": "MixerMuteDisplayAgent"})
+    deadline = time.monotonic() + YTDLP_TOTAL_SECONDS
     with opener.open(request, timeout=YTDLP_TIMEOUT_SECONDS) as response:
         _check_github_url(response.geturl())
         size, chunks = 0, []
@@ -2233,6 +2246,8 @@ def _github_get(url: str, limit: int, sink=None) -> tuple:
             chunk = response.read(1024 * 1024)
             if not chunk:
                 break
+            if time.monotonic() > deadline:
+                raise OSError(f"{url.rsplit('/', 1)[-1]} took longer than {YTDLP_TOTAL_SECONDS} s")
             size += len(chunk)
             if size > limit:
                 raise OSError(f"{url.rsplit('/', 1)[-1]} is larger than {limit} bytes")
@@ -2293,6 +2308,8 @@ def _install_ytdlp_now() -> None:
                         digest.update(chunk)
                         handle.write(chunk)
                     _github_get(url, YTDLP_MAX_BYTES, sink)
+                    handle.flush()
+                    os.fsync(handle.fileno())
                 if digest.hexdigest() != want:
                     raise OSError(f"{YTDLP_ASSET} does not match {YTDLP_SUMS} of release {tag or 'latest'}: not used")
                 os.replace(temp, target)  # in use (a stream plays): fails, the old copy stays
@@ -2304,6 +2321,7 @@ def _install_ytdlp_now() -> None:
             logger.info("yt-dlp %s installed to %s", tag or "latest", target)
         now = time.time()
         _write_json_atomic(_own_ytdlp_meta(), {"tag": tag, "sha256": want, "checked_at": now})
+        _intact_memo.clear()
         with _ytdlp_lock:
             _ytdlp_own.update(state="installed", error=None, tag=tag, checked_at=now, failed_at=0.0)
         with _tool_cache_lock:
@@ -2330,10 +2348,47 @@ def start_ytdlp_install(force: bool = False) -> bool:
         if failed_at and time.monotonic() - failed_at < YTDLP_RETRY_SECONDS and not force:
             return False
         _ytdlp_busy.set()
-        if _ytdlp_own["state"] != "installed":
+        before = _ytdlp_own["state"]
+        if before != "installed":
             _ytdlp_own["state"] = "downloading"
-    threading.Thread(target=_install_ytdlp_now, name="yt-dlp-install", daemon=True).start()
+    try:
+        threading.Thread(target=_install_ytdlp_now, name="yt-dlp-install", daemon=True).start()
+    except Exception as exc:  # noqa: BLE001 - no thread: not "busy" forever
+        logger.warning("Could not start fetching yt-dlp: %s", exc)
+        with _ytdlp_lock:
+            _ytdlp_own.update(state=before, error=f"could not start: {exc}"[:300], failed_at=time.monotonic())
+        _ytdlp_busy.clear()
+        return False
     return True
+
+
+# (path, mtime_ns, size) -> whether the file matched yt-dlp.json: hashed
+# once per version of the file, not at every search.
+_intact_memo: dict = {}
+
+
+def own_ytdlp_intact() -> bool:
+    """The agent's own yt-dlp.exe still has the hash it was installed with."""
+    target = own_tools_directory() / YTDLP_ASSET
+    try:
+        stat = target.stat()
+        want = json.loads(_own_ytdlp_meta().read_text(encoding="utf-8"))["sha256"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return False
+    key = (str(target), stat.st_mtime_ns, stat.st_size, want)
+    if key not in _intact_memo:
+        _intact_memo.clear()
+        _intact_memo[key] = _sha256_of(target) == want
+    return _intact_memo[key]
+
+
+def remove_ytdlp_leftovers() -> None:
+    """Temporary files of a fetch the agent did not finish (it was ended)."""
+    for leftover in own_tools_directory().glob(f"{YTDLP_ASSET}.download-*"):
+        try:
+            leftover.unlink()
+        except OSError:
+            logger.warning("Could not remove %s", leftover)
 
 
 def _own_ytdlp_checked_at() -> float | None:
@@ -2360,6 +2415,7 @@ def ytdlp_daily_check() -> None:
 
 def ytdlp_at_start() -> None:
     """At agent start: fetch yt-dlp when the PC has none, else the daily check of its own copy."""
+    remove_ytdlp_leftovers()
     if not ytdlp_auto_install():
         return
     try:
@@ -2376,8 +2432,13 @@ def ytdlp_at_start() -> None:
 def ytdlp_missing(searched: list) -> FileNotFoundError:
     """What a YouTube start without yt-dlp raises: "being installed"
     (ToolPendingError) while the fetch runs, else not found (with why the
-    fetch failed)."""
-    if start_ytdlp_install(force=True):
+    fetch failed). A fetch that failed less than YTDLP_START_RETRY_SECONDS
+    ago is not tried again: an offline PC says why instead of "being
+    installed" on every start."""
+    with _ytdlp_lock:
+        failed_at = _ytdlp_own["failed_at"]
+    recent = bool(failed_at) and time.monotonic() - failed_at < YTDLP_START_RETRY_SECONDS
+    if _ytdlp_busy.is_set() or (not recent and start_ytdlp_install(force=True)):
         return ToolPendingError(YTDLP_PENDING)
     message = missing_tool_message(
         "yt-dlp", "YTDLP_PATH", searched, "winget install yt-dlp.yt-dlp, or put yt-dlp.exe next to mpv.exe")

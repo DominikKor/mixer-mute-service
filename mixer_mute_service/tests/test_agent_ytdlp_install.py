@@ -162,15 +162,118 @@ class AgentYtdlpInstallTests(unittest.TestCase):
         self.assertEqual(str(error), agent.YTDLP_PENDING)
         agent._ytdlp_busy.clear()
         # A start finds no yt-dlp: the fetch starts and the start answers at once.
-        with patch.object(agent, "start_ytdlp_install", return_value=True) as start:
+        with patch.object(agent, "_github_get", FakeGitHub()):
             self.assertIsInstance(agent.ytdlp_missing(["PATH"]), agent.ToolPendingError)
-        start.assert_called_once_with(force=True)
-        agent._ytdlp_own["error"] = "network down"
-        with patch.object(agent, "start_ytdlp_install", return_value=False):
+            self.wait()
+        (self.tools / "yt-dlp.exe").unlink()
+        # It failed a moment ago: why, not "being installed".
+        agent._ytdlp_own.update(error="network down", failed_at=time.monotonic())
+        with patch.object(agent, "_github_get", side_effect=AssertionError("no new fetch")):
             error = agent.ytdlp_missing(["PATH"])
         self.assertNotIsInstance(error, agent.ToolPendingError)
         self.assertTrue(str(error).startswith("yt-dlp was not found on this PC"))
         self.assertTrue(str(error).endswith("; fetching it automatically failed: network down"))
+
+    def wait(self):
+        deadline = time.monotonic() + 5
+        while agent._ytdlp_busy.is_set() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        self.assertFalse(agent._ytdlp_busy.is_set(), "the fetch did not finish")
+
+    def test_an_offline_pc_says_why_instead_of_loading_forever(self):
+        # Review of 44ef376: every start answered "being installed" for ever.
+        offline = FakeGitHub(fail="SHA2-256SUMS")
+        with patch.object(agent, "_github_get", offline):
+            self.assertIsInstance(agent.ytdlp_missing(["PATH"]), agent.ToolPendingError)  # first start: fetch
+            self.wait()
+            for _ in range(3):  # the next starts: why, and no new fetch
+                error = agent.ytdlp_missing(["PATH"])
+                self.assertNotIsInstance(error, agent.ToolPendingError)
+                self.assertTrue(str(error).startswith("yt-dlp was not found on this PC"))
+                self.assertTrue(str(error).endswith("; fetching it automatically failed: network down"))
+                self.assertFalse(agent._ytdlp_busy.is_set())
+            self.assertEqual(len(offline.urls), 1)
+            # A minute later a start tries again.
+            agent._ytdlp_own["failed_at"] -= agent.YTDLP_START_RETRY_SECONDS + 1
+            self.assertIsInstance(agent.ytdlp_missing(["PATH"]), agent.ToolPendingError)
+            self.wait()
+            self.assertEqual(len(offline.urls), 2)
+        # Back online: the next retry installs it.
+        agent._ytdlp_own["failed_at"] -= agent.YTDLP_START_RETRY_SECONDS + 1
+        with patch.object(agent, "_github_get", FakeGitHub()):
+            self.assertIsInstance(agent.ytdlp_missing(["PATH"]), agent.ToolPendingError)
+            self.wait()
+        self.assertEqual((self.tools / "yt-dlp.exe").read_bytes(), EXE)
+
+    def test_no_thread_means_not_busy(self):
+        with patch.object(agent.threading, "Thread", side_effect=RuntimeError("can't start new thread")):
+            self.assertFalse(agent.start_ytdlp_install(force=True))
+        self.assertFalse(agent._ytdlp_busy.is_set())
+        status = agent.ytdlp_own_status()
+        self.assertEqual(status["state"], "none")
+        self.assertIn("can't start new thread", status["error"])
+        self.assertNotIsInstance(agent.ytdlp_missing(["PATH"]), agent.ToolPendingError)
+
+    def test_leftovers_go_at_start_and_the_file_is_synced(self):
+        self.tools.mkdir()
+        for name in ("yt-dlp.exe.download-123", "yt-dlp.exe.download-9"):
+            (self.tools / name).write_bytes(b"half")
+        (self.tools / "keep.txt").write_bytes(b"")
+        with patch.dict(os.environ, {"YTDLP_AUTO_INSTALL": "0"}):
+            agent.ytdlp_at_start()
+        self.assertEqual([p.name for p in self.tools.iterdir()], ["keep.txt"])
+        with patch.object(agent.os, "fsync", wraps=os.fsync) as fsync:
+            self.install(FakeGitHub())
+        fsync.assert_called_once()
+
+    def test_its_own_copy_runs_only_with_its_hash(self):
+        self.install(FakeGitHub())
+        target = self.tools / "yt-dlp.exe"
+        env = self.env()
+        with patch.object(agent, "_windows_environment", return_value=env), \
+                patch.object(agent, "_installed_locations", return_value=[]):
+            self.assertEqual(Path(agent._find_ytdlp(None)), target)
+            target.write_bytes(b"MZ changed on disk")
+            with patch.object(agent, "start_ytdlp_install") as start:
+                self.assertIsNone(agent._find_ytdlp(None))
+            start.assert_called_once_with(force=True)
+            # Fetched again: found again.
+            self.install(FakeGitHub(), force=True)
+            self.assertEqual(target.read_bytes(), EXE)
+            self.assertEqual(Path(agent._find_ytdlp(None)), target)
+            (self.tools / "yt-dlp.json").unlink()
+            with patch.object(agent, "start_ytdlp_install"):
+                self.assertIsNone(agent._find_ytdlp(None))
+
+    def test_the_whole_download_has_a_time_limit(self):
+        class Response:
+            def __init__(self):
+                self.left = 5
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                return False
+
+            def geturl(self):
+                return f"{RELEASES}/download/2026.11.30/yt-dlp.exe"
+
+            def read(self, _size):
+                self.left -= 1
+                return b"x" if self.left > 0 else b""
+
+        class Opener:
+            def open(self, _request, timeout):
+                return Response()
+
+        with patch.object(agent.urllib.request, "build_opener", return_value=Opener()), \
+                patch.object(agent, "YTDLP_TOTAL_SECONDS", -1):
+            with self.assertRaisesRegex(OSError, "took longer than"):
+                agent._github_get(f"{RELEASES}/download/2026.11.30/yt-dlp.exe", 100, lambda _chunk: None)
+        with patch.object(agent.urllib.request, "build_opener", return_value=Opener()):
+            seen, body = agent._github_get(f"{RELEASES}/download/2026.11.30/yt-dlp.exe", 100)
+        self.assertEqual(body, b"xxxx")
 
     def test_a_users_yt_dlp_wins_and_is_never_touched(self):
         self.install(FakeGitHub())
