@@ -25,7 +25,10 @@ def validated_shortcut(data: dict) -> dict:
     title = str(data.get("title", "")).strip()
     if not title or len(title) > 120:
         raise ProgramItemError("title must contain 1 to 120 characters")
-    return {"title": title, **validated_actions(data)}
+    actions = validated_actions(data)
+    # Bible verses belong to a row (its reading), not to a shortcut.
+    actions.pop("bible", None)
+    return {"title": title, **actions}
 
 
 class ShortcutStore:

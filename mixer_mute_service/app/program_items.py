@@ -11,6 +11,7 @@ from datetime import datetime, time as clock_time, timedelta
 from pathlib import Path
 from typing import List, Optional
 
+from .bible import BibleError, check_references
 from .camera_program import CAMERAS, DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS, MIN_WAIT_SECONDS
 from .file_actions import file_action_error, is_file_action
 from .row_files import MAX_STEPS, STEP_SONG, is_via, step_error, via_error
@@ -116,8 +117,11 @@ def validated_actions(data: dict) -> dict:
         bible = bible.strip()
         if len(bible) > 1000:
             raise ProgramItemError("bible must be at most 1000 characters")
-        if bible.count("\n") + bible.count(";") + 1 > 20:
-            raise ProgramItemError("at most 20 Bible references")
+        if bible:
+            try:
+                check_references(bible)  # at most 20, each at most 120 characters
+            except BibleError as exc:
+                raise ProgramItemError(f"bible: {exc}") from exc
     result["bible"] = bible or None
     # The Desktop steps, run in this order (app/row_files.py): keys, keys
     # with another file, freeze / unfreeze, the song.

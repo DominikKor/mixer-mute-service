@@ -67,6 +67,10 @@ def validate_profile(profile: DesktopProfileConfig) -> None:
         raise ProfileEditError("title is too long (max 80 characters)")
     if profile.monitor > MAX_DESKTOP_MONITORS:
         raise ProfileEditError(f"monitor must be 1 to {MAX_DESKTOP_MONITORS}")
+    if profile.monitors and profile.kind != "image" and not (profile.kind == "file" and is_document(profile.path)):
+        raise ProfileEditError("several monitors are only possible for images and documents")
+    if profile.obs_output and not profile.obs_lower_third_source.strip():
+        raise ProfileEditError("OBS output needs the name of the OBS text source")
     if is_youtube_url(profile.path):
         # The agent plays a YouTube link's sound (mpv + yt-dlp); nothing else
         # can use a link.

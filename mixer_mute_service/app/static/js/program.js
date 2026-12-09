@@ -18,6 +18,13 @@ let PROGRAM_LIGHT_SCENES = [];     // [{id, name}] from /lights/scenes
 let PROGRAM_OBS_SCENES = null;     // scene names from OBS; null while OBS was not asked or not reachable
 let PROGRAM_DRAFT = false;
 let PROGRAM_STATUS = { current_id: null, next_id: null };
+// When PROGRAM_STATUS came: the running row's live time counts on from its live_seconds.
+let PROGRAM_STATUS_AT = 0;
+
+function setProgramStatus(status) {
+  PROGRAM_STATUS = status;
+  PROGRAM_STATUS_AT = performance.now();
+}
 const PROGRAM_BUSY = new Set();     // play / clone in progress, per item
 let PROGRAM_STOPPING = false;       // "Stopp" sent, not answered yet
 const PROGRAM_SAVING = new Set();   // a save is in flight, per item
@@ -900,7 +907,7 @@ function programChips(item, running = null) {
   if (item.light) add("light", "Licht", (PROGRAM_LIGHT_SCENES.find(scene => scene.id === item.light) || {}).name || "Gelöschtes Preset");
   if (item.bible) {
     item.bible.replace(/\r/g, "").split("\n").flatMap(line => line.split(";")).map(reference => reference.trim()).filter(Boolean).forEach(reference => {
-      chips.push({ kind: "bible", label: "Bibelvers", text: reference, bibleReference: reference });
+      chips.push({ kind: "bible", label: "Bibelvers", text: reference });
     });
   }
   for (const [field, label] of [["playback", "Playback"], ["translation", "Übersetzung"], ["lyrics", "Liedtext"]]) {
@@ -965,14 +972,6 @@ function renderProgramChips(box, chips, noGroup = false) {
     label.textContent = chip.label;
     element.append(label, ` ${chip.text}`);
     element.title = `${chip.label}: ${chip.text}`;
-    if (chip.bibleReference) {
-      element.classList.add("bible-verse-chip");
-      element.setAttribute("role", "button");
-      element.tabIndex = 0;
-      element.dataset.bibleReference = chip.bibleReference;
-      element.title = `Bibelvers aufrufen: ${chip.text}`;
-      element.setAttribute("aria-label", element.title);
-    }
     if (chip.stop) {
       // The chips sit in the row's summary key, so the stop key is a
       // role="button" (a button may not hold another one).
@@ -1056,24 +1055,27 @@ function fillProgramFields(row, item, force = false) {
   row.querySelectorAll("select[data-program-field]").forEach(syncSingleChoice);
 }
 
-// Delay, running/next/done and hidden of an existing row.
-function formatLiveSeconds(seconds) {
-  if (!Number.isFinite(seconds) || seconds < 0) return "";
-  const hours = Math.floor(seconds / 3600);
-  const minutes = Math.floor((seconds % 3600) / 60);
-  const secs = seconds % 60;
-  return `${String(hours).padStart(2, "0")}:${String(minutes).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+// How long the running row has been live ("0:04:12"), counted on between
+// two status polls; "" without a start today (or from an older service).
+function programLiveText() {
+  const base = PROGRAM_STATUS.live_seconds;
+  if (typeof base !== "number" || !Number.isFinite(base) || base < 0) return "";
+  const seconds = Math.floor(base + Math.max(0, performance.now() - PROGRAM_STATUS_AT) / 1000);
+  const minutes = Math.floor(seconds / 60) % 60;
+  return `${Math.floor(seconds / 3600)}:${String(minutes).padStart(2, "0")}:${String(seconds % 60).padStart(2, "0")}`;
 }
 
-function updateProgramRowState(row, item) {
+function updateProgramLive(row, item) {
   const live = row.querySelector(".program-live");
-  if (item.id === PROGRAM_STATUS.current_id) {
-    live.textContent = formatLiveSeconds(PROGRAM_STATUS.live_seconds);
-    live.title = "Dieser Programmpunkt ist live";
-  } else {
-    live.textContent = "";
-    live.title = "";
-  }
+  if (!live) return;
+  const text = item && item.id === PROGRAM_STATUS.current_id ? programLiveText() : "";
+  live.textContent = text;
+  live.title = text ? "So lange läuft dieser Programmpunkt schon" : "";
+}
+
+// Delay, running/next/done and hidden of an existing row.
+function updateProgramRowState(row, item) {
+  updateProgramLive(row, item);
   const delay = row.querySelector(".program-delay");
   const seconds = item.last_delay_seconds;
   delay.textContent = formatProgramDelay(seconds);
@@ -1279,7 +1281,7 @@ async function loadProgramItems() {
   ]);
   if (scenes.ok && Array.isArray(scenes.data.scenes)) PROGRAM_LIGHT_SCENES = scenes.data.scenes;
   if (shortcuts.ok && Array.isArray(shortcuts.data.shortcuts)) PROGRAM_SHORTCUTS = shortcuts.data.shortcuts;
-  if (status.ok && status.data) PROGRAM_STATUS = status.data;
+  if (status.ok && status.data) setProgramStatus(status.data);
   if (!items.ok || !Array.isArray(items.data) || !groups.ok || !buttons.ok || !desktop.ok) {
     $("program-empty").hidden = false;
     $("program-empty").textContent = "Programmdaten konnten nicht geladen werden";
@@ -1325,7 +1327,7 @@ async function stopProgramStep(key) {
     key.removeAttribute("aria-disabled");
     const status = await api("GET", "/program/status");
     if (status.ok && status.data) {
-      PROGRAM_STATUS = status.data;
+      setProgramStatus(status.data);
       renderProgramItems();
     }
   }
@@ -1336,7 +1338,7 @@ async function refreshProgramState() {
   const [items, status] = await Promise.all([api("GET", "/program/items"), api("GET", "/program/status")]);
   if (!items.ok || !Array.isArray(items.data) || !status.ok) return;
   PROGRAM_ITEMS = items.data;
-  PROGRAM_STATUS = status.data;
+  setProgramStatus(status.data);
   noteCameraProgram(PROGRAM_STATUS.camera);
   renderProgramItems();
 }
@@ -1397,6 +1399,9 @@ function programCountdownText(diff) {
 
 // Clock, the next row and the time until it is due.
 function updateProgramCue() {
+  const liveRow = PROGRAM_STATUS.current_id
+    && $("program-items").querySelector(`tr[data-program-id="${CSS.escape(PROGRAM_STATUS.current_id)}"]`);
+  if (liveRow) updateProgramLive(liveRow, { id: PROGRAM_STATUS.current_id });
   const stop = $("program-stop-btn");
   stop.disabled = !PROGRAM_STATUS.started || PROGRAM_STOPPING;
   stop.title = PROGRAM_STATUS.started
@@ -1430,17 +1435,27 @@ function updateProgramCue() {
   count.classList.toggle("late", diff < 0);
 }
 
+// The verse keys under the row's Bibelverse field: one per reference, each
+// shows that verse now. Rebuilt only when the references change, so a key
+// under a finger is never replaced by a status poll.
 function syncProgramBibleChips(box) {
   const textarea = box.querySelector('[data-program-field="bible"]');
   const target = box.querySelector(".program-bible-chips");
   if (!textarea || !target) return;
-  target.replaceChildren(...(textarea.value || "").replace(/\r/g, "").split("\n").flatMap(line => line.split(";")).map(reference => reference.trim()).filter(Boolean).map(reference => {
+  const references = (textarea.value || "").replace(/\r/g, "").split("\n").flatMap(line => line.split(";"))
+    .map(reference => reference.trim()).filter(Boolean);
+  const saved = !!box.closest("tr[data-program-id]");
+  const key = JSON.stringify([saved, references]);
+  if (target.dataset.references === key) return;
+  target.dataset.references = key;
+  target.replaceChildren(...references.map(reference => {
     const chip = document.createElement("button");
     chip.type = "button";
     chip.className = "program-bible-input-chip";
     chip.dataset.bibleReference = reference;
     chip.textContent = reference;
-    chip.title = `Bibelvers aufrufen: ${reference}`;
+    chip.disabled = !saved;
+    chip.title = saved ? `${reference} jetzt über die Desktop-Tasten dieser Zeile zeigen` : "Erst speichern, dann anzeigen";
     return chip;
   }));
 }
@@ -1755,6 +1770,7 @@ $("program-items").addEventListener("change", event => {
   }
 });
 async function showBibleReference(itemId, reference, element) {
+  if (element.getAttribute("aria-busy") === "true") return;  // one call at a time per key
   element.setAttribute("aria-busy", "true");
   const result = await api("POST", `/program/items/${encodeURIComponent(itemId)}/bible/show`, { reference });
   element.removeAttribute("aria-busy");
@@ -1801,6 +1817,12 @@ function programMenuItems(itemId) {
 }
 // Keys inside the fields, the same in program rows and in the shortcut editor.
 onProgramEditors("click", event => {
+  const verse = event.target.closest("[data-bible-reference]");
+  if (verse) {
+    const row = verse.closest("tr[data-program-id]");
+    if (row && !verse.disabled) showBibleReference(row.dataset.programId, verse.dataset.bibleReference, verse);
+    return;
+  }
   const add = event.target.closest(".program-desktop-add");
   if (add) return toggleProgramDesktopPick(add);
   const choice = event.target.closest("[data-choice-add], [data-choice-remove], [data-choice-earlier]");
@@ -1842,14 +1864,6 @@ onProgramEditors("focusin", event => {
 });
 // Esc closes the open row (not while a song search or menu is open on top of it).
 $("program-items").addEventListener("keydown", event => {
-  const bible = event.target.closest("[data-bible-reference]");
-  if (bible && (event.key === "Enter" || event.key === " ")) {
-    event.preventDefault();
-    event.stopPropagation();
-    const row = bible.closest("tr[data-program-id]");
-    if (row) showBibleReference(row.dataset.programId, bible.dataset.bibleReference, bible);
-    return;
-  }
   const stepStop = event.target.closest("[data-step-stop]");
   if (stepStop && (event.key === "Enter" || event.key === " ")) {
     event.preventDefault();

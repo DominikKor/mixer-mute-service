@@ -20,7 +20,7 @@ from fastapi.responses import Response
 from pydantic import ValidationError
 
 from ..camera_program import CAMERAS, DEFAULT_WAIT_SECONDS, obs_scene_names
-from ..bible import BibleError, fetch_verses
+from ..bible import BibleError, combined, fetch_verses_async
 from .. import display_agent
 from ..actions import (
     program_area_problems,
@@ -313,11 +313,11 @@ async def play_shortcut(shortcut_id: str, request: Request):
 async def bible_verse(reference: str):
     """Resolve one or more line-/semicolon-separated Bible references."""
     try:
-        verses = fetch_verses(reference)
-        return {"ok": True, "verses": verses, "reference": "; ".join(v["reference"] for v in verses),
-                "text": "\n".join(v["text"] for v in verses)}
+        verses = await fetch_verses_async(reference)
+        title, text = combined(verses)
     except BibleError as exc:
         return fail(str(exc), 400)
+    return {"ok": True, "verses": verses, "reference": title, "text": text}
 
 
 @router.get("/program/obs-scenes")
@@ -332,60 +332,85 @@ async def program_obs_scenes():
 
 @router.post("/program/items/{item_id}/bible/show")
 async def show_program_bible(item_id: str, request: Request, body: dict = Body(...)):
-    """Show one Bible reference through the desktop profiles selected by this row."""
+    """Show Bible references (one or several, as in the row's field) on the
+    screens of this row's Desktop keys, and as a lower third in OBS where a
+    key has its OBS output on."""
     reference = body.get("reference") if isinstance(body, dict) else None
     if not isinstance(reference, str) or not reference.strip():
         return fail("reference is required", 400)
     item = await request.app.state.program_items.get(item_id)
     if item is None:
         return fail("unknown program item", 404)
-    try:
-        verses = await asyncio.to_thread(fetch_verses, reference.strip())
-    except BibleError as exc:
-        return fail(str(exc), 400)
-
-    title = "; ".join(verse["reference"] for verse in verses)
-    text = "\n".join(verse["text"] for verse in verses)
+    profiles = request.app.state.cfg.desktop_display.profiles
     profile_ids = []
     for step in item.get("desktop") or []:
-        profile_id = step_profile(step)
+        profile_id = _bible_step_profile(request, step)
         if profile_id and profile_id not in profile_ids:
             profile_ids.append(profile_id)
     if not profile_ids:
-        return fail("In diesem Programmpunkt ist kein Desktop-Button ausgewählt", 400)
-
-    style = {
-        "font": "Segoe UI", "font_size": 72,
-        "text_color": "#FFFFFF", "background_color": "#000000CC", "align": "center",
-    }
+        return fail("In diesem Programmpunkt ist keine Desktop-Taste für die Anzeige ausgewählt", 400)
+    try:
+        title, text = combined(await fetch_verses_async(reference.strip()))
+    except BibleError as exc:
+        return fail(str(exc), 400)
     failures = []
     destinations = []
     for profile_id in profile_ids:
-        profile = request.app.state.cfg.desktop_display.profiles.get(profile_id)
-        if profile is None:
-            failures.append(f"Desktop-Button fehlt: {profile_id}")
-            continue
-        payload = {
-            "action": "show", "monitor": profile.monitor, "fullscreen": profile.fullscreen,
-            "style": style, "text": text, "title": title,
-            "copyright": "", "next": "",
-        }
-        try:
-            await display_agent.call(
-                request.app.state.cfg.desktop_display, profile.target_ip, "/song", payload,
-                timeout=display_agent.AUDIO_TIMEOUT_SECONDS,
-            )
+        result, status_code = await _show_bible(request, profiles[profile_id], title, text)
+        if status_code == 200 and result.get("ok") is not False:
             destinations.append(profile_id)
-            if profile.obs_output and profile.obs_lower_third_source:
-                await request.app.state.native_controls.press({
-                    "type": "obs-text-set", "source": profile.obs_lower_third_source,
-                    "text": f"{title}\n{text}",
-                })
-        except Exception as exc:
-            failures.append(f"{profile.title}: {exc}")
+        else:
+            failures.append(f"{profiles[profile_id].title}: {result.get('reason') or 'HTTP ' + str(status_code)}")
     if failures:
         return fail("; ".join(failures), 503, reference=title, destinations=destinations)
     return {"ok": True, "reference": title, "text": text, "destinations": destinations}
+
+
+def _bible_step_profile(request: Request, step) -> Optional[str]:
+    """The Desktop key a row step shows its Bible verses through: a plain key
+    that shows a picture (not a sound, not a key with another file)."""
+    profile = request.app.state.cfg.desktop_display.profiles.get(step) if isinstance(step, str) else None
+    return step if profile is not None and profile.kind != "audio" else None
+
+
+# Used when the song settings cannot be read: the agent takes only #rrggbb colours.
+_BIBLE_STYLE = {"font": "Segoe UI", "font_size": 72, "text_color": "#FFFFFF", "background_color": "#000000"}
+
+
+def _bible_style(request: Request) -> dict:
+    """The look of the song lyrics (Lieder settings), so verses and songs match."""
+    settings = getattr(getattr(request.app.state, "songs", None), "settings", None)
+    if settings is None:
+        return dict(_BIBLE_STYLE)
+    style = {"font": settings.font, "font_size": settings.font_size,
+             "text_color": settings.text_color, "background_color": settings.background_color}
+    if settings.text_align != "center":  # "align" only when needed: an older agent does not take it
+        style["align"] = settings.text_align
+    return style
+
+
+async def _show_bible(request: Request, profile, title: str, text: str):
+    """The verses in the agent's song window on the key's PC and monitor, then
+    (OBS output on) as the lower third in OBS."""
+    state = request.app.state
+    payload = {
+        "action": "show", "monitor": profile.monitor, "fullscreen": profile.fullscreen,
+        "style": _bible_style(request), "text": text, "title": title, "copyright": "",
+    }
+    try:
+        answer = await display_agent.call(state.cfg.desktop_display, profile.target_ip, "/song", payload,
+                                          timeout=display_agent.AUDIO_TIMEOUT_SECONDS)
+    except display_agent.AgentError as exc:
+        return {"ok": False, "reason": f"Bibelanzeige: {exc}"}, 503
+    if profile.obs_output and profile.obs_lower_third_source:
+        result, status_code = await _set_lower_third(request, profile.obs_lower_third_source, f"{title}\n{text}")
+        if status_code != 200:
+            return {"ok": False, "reason": f"Bild gezeigt, Lower Third: {result.get('reason')}"}, status_code
+    return {**answer, "ok": True}, 200
+
+
+async def _set_lower_third(request: Request, source: str, text: str):
+    return await press_native(request, "lower-third-live", {"type": "obs-text-set", "source": source, "text": text})
 
 
 @router.get("/program/status")
@@ -657,54 +682,38 @@ async def _run_content(request, item, problems, guarded, done, linked_actions, r
         ok = status_code == 200 and result.get("ok") is not False
         done("song", ok, None if ok else str(result.get("reason") or f"HTTP {status_code}"))
 
-    async def run_bible_profile(profile_id: str):
-        profile = state.cfg.desktop_display.profiles.get(profile_id)
-        if profile is None:
-            return {"ok": False, "reason": "unknown desktop profile"}, 404
-        if not item.get("bible"):
-            return await run_profile(request, profile_id)
-        verses = await asyncio.to_thread(fetch_verses, item["bible"])
-        reference = "; ".join(verse["reference"] for verse in verses)
-        text = "\n".join(verse["text"] for verse in verses)
-        style = {
-            "font": "Segoe UI", "font_size": 72,
-            "text_color": "#FFFFFF", "background_color": "#000000CC", "align": "center",
-        }
-        payload = {
-            "action": "show", "monitor": profile.monitor, "fullscreen": profile.fullscreen,
-            "style": style, "text": text, "title": reference,
-            "copyright": "", "next": "",
-        }
-        try:
-            answer = await display_agent.call(
-                state.cfg.desktop_display, profile.target_ip, "/song", payload,
-                timeout=display_agent.AUDIO_TIMEOUT_SECONDS,
-            )
-            if profile.obs_output and profile.obs_lower_third_source:
-                await state.native_controls.press({
-                    "type": "obs-text-set", "source": profile.obs_lower_third_source,
-                    "text": f"{reference}\n{text}",
-                })
-            return answer, 200
-        except Exception as exc:
-            return {"ok": False, "reason": f"Bibelanzeige: {exc}"}, 503
+    bible: dict = {}
+
+    async def bible_verses():
+        """The row's verses as (reference, text), looked up once per start."""
+        if "task" not in bible:
+            bible["task"] = asyncio.ensure_future(fetch_verses_async(item["bible"]))
+        return combined(await bible["task"])
 
     async def run_step(step: str):
         if step.startswith(LOWER_THIRD_PREFIX):
-            profile_id = step.removeprefix(LOWER_THIRD_PREFIX)
-            profile = state.cfg.desktop_display.profiles.get(profile_id)
+            profile = state.cfg.desktop_display.profiles.get(step.removeprefix(LOWER_THIRD_PREFIX))
             if profile is None:
                 return {"ok": False, "reason": "unknown desktop profile"}, 404
             if not profile.obs_output or not profile.obs_lower_third_source:
-                return {"ok": False, "reason": "Lower Third: OBS-Ausgabe am Desktop-Button nicht gewählt"}, 400
+                return {"ok": False, "reason": "Lower Third: OBS-Ausgabe an der Desktop-Taste nicht gewählt"}, 400
             if item.get("bible"):
-                verses = await asyncio.to_thread(fetch_verses, item["bible"])
-                reference = "; ".join(verse["reference"] for verse in verses)
-                text = "\n".join(verse["text"] for verse in verses)
-                return await _press_native_text(request, profile.obs_lower_third_source, f"{reference}\n{text}")
+                try:
+                    reference, text = await bible_verses()
+                except BibleError as exc:
+                    return {"ok": False, "reason": str(exc)}, 400
+                return await _set_lower_third(request, profile.obs_lower_third_source, f"{reference}\n{text}")
             return await press_native(request, "lower-third-live", {
                 "type": "obs-text-toggle", "source": profile.obs_lower_third_source,
             })
+        if item.get("bible") and _bible_step_profile(request, step):
+            # A row with Bible verses shows them through its Desktop keys
+            # (instead of the key's own file); sound keys still play.
+            try:
+                reference, text = await bible_verses()
+            except BibleError as exc:
+                return {"ok": False, "reason": str(exc)}, 400
+            return await _show_bible(request, state.cfg.desktop_display.profiles[step], reference, text)
         if is_via(step):
             return await run_via(request, step)
         if is_file_action(step):
@@ -716,7 +725,7 @@ async def _run_content(request, item, problems, guarded, done, linked_actions, r
             if item.get("group") and switches_mutes(button):
                 return {"ok": False, "reason": "this key switches mutes; the row's mute group sets them itself"}, 409
             return await press_button(request, step.removeprefix(KEY_PREFIX))
-        return await run_bible_profile(step)
+        return await run_profile(request, step)
 
     if item.get("beamer") in ("hide", "unhide"):
         await guarded("beamer", lambda: beamer(item["beamer"] == "hide"))  # before anything new is shown
@@ -821,16 +830,6 @@ async def _run_content(request, item, problems, guarded, done, linked_actions, r
     if failures or ran[0]:
         done("desktop", not failures, "; ".join(failures) or None,
              **({"partial": True} if failures and ran[0] else {}))
-
-
-async def _press_native_text(request: Request, source: str, text: str):
-    try:
-        result = await request.app.state.native_controls.press({
-            "type": "obs-text-set", "source": source, "text": text,
-        })
-        return result, 200
-    except NativeControlError as exc:
-        return {"ok": False, "reason": str(exc)}, 503
 
 
 async def _after(before: list, step) -> None:

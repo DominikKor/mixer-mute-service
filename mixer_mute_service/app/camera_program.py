@@ -161,10 +161,6 @@ class CameraProgram:
         self.status = {"seq": self._seq, "state": state, "message": message, "at": time.time()}
         (log.warning if state in ("failed", "aborted") else log.info)("Camera program %s: %s", state, message)
 
-    async def live_cameras(self) -> Set[str]:
-        """The cameras currently visible in OBS, for a program toggle action."""
-        return await self._read_live()
-
     def cancel(self) -> None:
         """Stop a sequence still waiting."""
         self._generation += 1

@@ -370,7 +370,9 @@ The connection closes when the service stops.
 | PUT/DELETE | `/shortcuts/{id}` | edit / delete (program rows keep what they loaded from it) |
 | POST | `/shortcuts/{id}/duplicate`, `/shortcuts/{id}/play` | copy ("… (Kopie)") / run now |
 | GET  | `/program/obs-scenes` | OBS's scenes for a row's OBS scene (503 if OBS is not reachable) |
-| GET  | `/program/status` | `current_id` (started last today) and `next_id` (hidden rows skipped) |
+| GET  | `/program/status` | `current_id` (started last today), `next_id` (hidden rows skipped), `live_seconds` (how long the current row runs; `null` without a start today) |
+| GET  | `/bible/verse?reference=...` | look up Bible verses (see "Bibelverse im Programm") |
+| POST | `/program/items/{item_id}/bible/show` | `{"reference": "Johannes 3,16"}`: show it now through the row's Desktop keys |
 | POST | `/program/next` | start the next row (409 `program finished` at the end) |
 | POST | `/program/reset` | forget all start times and delays |
 | GET  | `/groups` | list all groups and their channels |
@@ -995,6 +997,36 @@ nicht gestartet), erscheint stattdessen die eingebaute Ordnerliste
 (`GET /files/browse`). Anfragen von anderen Geräten lehnt der Service bei
 beidem ab (403); dort wird der Pfad eingetippt. Für den Windows-Dialog muss
 der Desktop-Agent auf dem Streaming-PC aktuell sein.
+
+## Bibelverse im Programm
+
+Ein Programmpunkt hat das Feld **Bibelverse**: eine Stelle pro Zeile (oder mit
+`;` getrennt), höchstens 20, je höchstens 120 Zeichen. Beim Start des Punkts
+holt der Dienst die Verse einmal (`app/bible.py`) und zeigt sie **statt der
+Datei** über jede Desktop-Taste des Punkts, die ein Bild zeigt (Bild, Datei,
+Programm): im Liedtext-Fenster des Agenten auf deren PC und Monitor, im Aussehen
+der Lieder (Einstellungen der Liedanzeige). Audio-Tasten spielen weiter, Tasten
+mit anderer Datei (`via:`) laufen wie immer. Unter dem Feld steht pro Vers eine
+Taste: sie zeigt diesen Vers sofort über dieselben Tasten (erst nach dem Speichern).
+
+**OBS Lower Third:** Im Desktop-Profil schaltet die Taste **OBS** neben den
+Monitoren die OBS-Ausgabe ein (`obs_output: true`); dazu gehört der Name der
+OBS-Textquelle (`obs_lower_third_source`, z. B. `Bibeltext`). Verse, die über
+diese Taste gezeigt werden, kommen dann auch in diese Textquelle, und die
+Quelle wird in der Live-Szene eingeblendet. Der Desktop-Schritt
+„Lower Third live · <Taste>“ (`lower-third:<id>`) setzt den Text der Verse des
+Punkts und blendet ein, ohne Verse schaltet er die Quelle ein bzw. aus. Beide
+Felder bleiben im Dienst, der Agent bekommt sie nie.
+
+**Bibel-API:** Standard ist `https://bible-api.com/{reference}`. Eine andere
+Quelle stellt die Umgebungsvariable `BIBLE_API_URL` des Dienstes ein, mit dem
+Platzhalter `{reference}` oder ohne (dann wird `?reference=...` angehängt);
+nur `http`/`https`. Die Antwort ist JSON mit `text` (und optional
+`reference`). Jede Anfrage hat 6 s Zeit, alle Verse eines Punkts zusammen 20 s;
+ein gefundener Vers wird 6 Stunden gemerkt. Ein Fehler (API nicht erreichbar,
+Vers unbekannt, Text länger als 8000 Zeichen) wird als Grund des Schritts
+gemeldet, die anderen Schritte laufen weiter. Verse gehören zum Programmpunkt:
+ein daraus gespeicherter Shortcut übernimmt sie nicht.
 
 ## Lieder (FoilPresenter) im Programm
 

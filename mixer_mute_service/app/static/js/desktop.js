@@ -131,7 +131,8 @@ function setRadio(groupEl, attr, value) {
 const PROFILE_DOCUMENT_RE = /\.(pdf|pptx?|pptm|ppsx?|ppsm|odp|docx?|docm|odt|rtf)$/i;
 
 function profileMultiMonitor() {
-  return PROFILE_FORM.kind !== "audio";
+  return PROFILE_FORM.kind === "image"
+    || (PROFILE_FORM.kind === "file" && PROFILE_DOCUMENT_RE.test($("pf-path").value.trim()));
 }
 
 function renderMonitorKeys() {
@@ -167,7 +168,7 @@ function renderMonitorKeys() {
     obs.setAttribute("aria-checked", String(PROFILE_FORM.obsOutput));
   }
   $("pf-monitor-hint").textContent = multi
-    ? "von links gezählt · mehrere Monitore gleichzeitig wählbar"
+    ? `von links gezählt · mehrere wählbar: ${PROFILE_FORM.kind === "image" ? "gleiches Bild" : "gleiche Seite"} auf jedem`
     : "von links gezählt";
 }
 
@@ -394,7 +395,6 @@ function readProfileForm() {
     id, title, path, args, target_ip: ip, fullscreen: $("pf-fullscreen").checked,
     monitor: monitors[0], monitors: monitors.length > 1 ? monitors : [], position: PROFILE_FORM.position,
     fade, fade_seconds: fadeSeconds, mission_spotlight: spotlight,
-    obs_lower_third_scene: "",
     obs_output: PROFILE_FORM.obsOutput,
     obs_lower_third_source: obsSource,
   };

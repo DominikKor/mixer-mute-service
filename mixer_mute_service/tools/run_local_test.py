@@ -4,7 +4,7 @@
     python -m tools.run_local_test            # http://127.0.0.1:8770
 
 The service code in app/ has the real LAN hosts built in (Shellys, Art-Net
-node, beamer, VISCA cameras, OBS, display agents). Started plainly, a test
+node, beamer, VISCA cameras, OBS, display agents, the Bible API). Started plainly, a test
 service talks to them: with the Licht section open it asks every Shelly for
 its state every 3 s. CLAUDE.md forbids that, so this runner:
 
@@ -98,6 +98,7 @@ class FakeDevices:
         self.preview = "Cam 2"   # studio mode, as on the streaming PC
         self.transition_ms = 300
         self.bible = {}          # scene -> BibleShow visible
+        self.lower_third = False  # the text source "Bibeltext" (a Desktop key's OBS output)
         self.agent_started = {}  # "ip:port" of a fake display agent -> its start time
         self.dead_agents = set()  # IPs whose display agent never answers
         self.artnet_frames = 0
@@ -164,7 +165,13 @@ class FakeDevices:
             if scene in ("Cam 1", "Cam 2"):  # the Bible text (Companion's "Bibel Cam N Beamer")
                 items.append({"sceneItemId": 2, "sourceName": "BibleShow", "isGroup": False,
                               "sceneItemEnabled": self.bible.get(scene, False)})
+            items.append({"sceneItemId": 3, "sourceName": "Bibeltext", "isGroup": False,
+                          "sceneItemEnabled": self.lower_third})
             return {"sceneItems": items}
+        if request_type == "SetSceneItemEnabled" and data.get("sceneItemId") == 3:
+            self.lower_third = data["sceneItemEnabled"]
+            log.info("FAKE OBS Bibeltext in %s -> %s", data["sceneName"], self.lower_third)
+            return {}
         if request_type == "SetSceneItemEnabled" and data.get("sceneItemId") == 2:
             self.bible[data["sceneName"]] = data["sceneItemEnabled"]
             log.info("FAKE OBS BibleShow in %s -> %s", data["sceneName"], data["sceneItemEnabled"])
@@ -184,6 +191,11 @@ class FakeDevices:
             return {}
         log.info("FAKE OBS %s %s", request_type, data)
         return {}
+
+    def verse(self, reference):
+        """The Bible API (app/bible.py): a made-up verse for every reference."""
+        log.info("FAKE Bibel-API %s", reference)
+        return {"reference": reference, "text": f"Testvers für {reference}: Am Anfang war das Wort."}
 
     def agent(self, url, token, payload, timeout):
         path = "/" + url.split("/", 3)[3]
@@ -240,6 +252,7 @@ class FakeDevices:
 
 
 def install_fakes() -> FakeDevices:
+    import app.bible as bible
     import app.camera_program as camera_program
     import app.camera_streams as camera_streams
     import app.display_agent as display_agent
@@ -265,6 +278,7 @@ def install_fakes() -> FakeDevices:
     native._obs_batch = obs_batch
     camera_program._obs_request = fakes.obs
     display_agent._post = fakes.agent
+    bible.fetch_verse = fakes.verse
     camera_streams.MediaMTXRelay._binary = staticmethod(lambda: None)
     return fakes
 

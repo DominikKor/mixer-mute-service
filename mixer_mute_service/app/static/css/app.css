@@ -837,6 +837,8 @@ button.program-hide[aria-pressed="true"] { color: #ffbf4d; border-color: #4a3410
 .program-table td.pc-beamer { grid-area: 3 / 4 / 4 / 7; }
 .program-table td.pc-desktop { grid-area: 4 / 1 / 5 / 7; }
 .program-table td.pc-camera { grid-area: 5 / 1 / 6 / 7; }
+/* Bibelverse (shown through the row's Desktop keys): the last line */
+.program-table td.pc-bible { grid-area: 6 / 1 / 7 / 7; }
 .program-table [hidden], .song-picker[hidden] { display: none !important; }
 /* Shortcut dialog: the same fields without time and person */
 dialog.shortcut-dialog { width: min(1000px, calc(100vw - 32px)); }
@@ -868,13 +870,19 @@ dialog.shortcut-dialog { width: min(1000px, calc(100vw - 32px)); }
 .program-sum-title { font-size: 15px; font-weight: 800; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .program-sum-person { font-size: 13px; color: #9aa3b0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .program-live { margin-left: auto; color: #7ff0a8; font: 700 13px/1 var(--mono); white-space: nowrap; }
-.program-chip.bible-verse-chip { cursor: pointer; border-color: #3f7088; background: #102f41; }
 .program-bible-box { display: grid; gap: 8px; }
 .program-bible-chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.program-bible-input-chip { min-height: 44px; border: 1px solid #3f7088; border-radius: 6px; background: #102f41; color: #d8eff7; cursor: pointer; }
-.program-bible-input-chip:hover, .program-bible-input-chip:focus { outline: 2px solid #58bde8; outline-offset: 1px; }
-.program-chip.bible-verse-chip:hover, .program-chip.bible-verse-chip:focus { outline: 2px solid #58bde8; outline-offset: 1px; }
-.program-edit-cell textarea[data-program-field="bible"] { width: 100%; min-height: 72px; resize: vertical; }
+.program-bible-chips:empty { display: none; }
+/* A verse of the row: shows it now on the row's Desktop keys (a real button,
+   finger and mouse; 44 px high, like every key). */
+.program-bible-input-chip {
+  min-height: 44px; min-width: 44px; padding: 0 12px; border: 1px solid #3f7088; border-radius: 6px;
+  background: #102f41; color: #d8eff7; font-family: inherit; font-size: 14px; font-weight: 600; cursor: pointer;
+}
+.program-bible-input-chip:focus-visible { outline: 2px solid #58bde8; outline-offset: 1px; }
+.program-bible-input-chip:disabled { opacity: .5; cursor: default; }
+.program-bible-input-chip[aria-busy="true"] { opacity: .7; cursor: progress; }
+.program-edit-cell textarea[data-program-field="bible"] { min-height: 72px; resize: vertical; line-height: 1.4; }
 .program-sum-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
 .program-chip {
   display: inline-flex; align-items: baseline; gap: 5px; max-width: 260px; padding: 3px 8px; border-radius: 10px;
@@ -920,17 +928,17 @@ dialog.shortcut-dialog { width: min(1000px, calc(100vw - 32px)); }
 .program-camera { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)) auto; gap: 8px 12px; align-items: center; }
 .program-camera-wait { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; color: #9aa3b0; white-space: nowrap; }
 .program-table .program-camera-wait input { width: 64px; text-align: center; }
-.program-table input, .program-table select {
+.program-table input, .program-table select, .program-table textarea {
   width: 100%; min-width: 0; min-height: 44px; padding: 8px 10px; border-radius: 5px;
   font: inherit; font-size: 13px; font-weight: 600; color: var(--lcd-text);
   background: #0b1418; border: 1px solid #000; box-shadow: inset 0 2px 4px rgba(0,0,0,.8), 0 1px 0 rgba(255,255,255,.05);
 }
-.program-table input::placeholder { color: var(--lcd-dim); font-weight: 500; }
+.program-table input::placeholder, .program-table textarea::placeholder { color: var(--lcd-dim); font-weight: 500; }
 .program-table select {
   -webkit-appearance: none; appearance: none; padding-right: 30px; cursor: pointer;
   background: #0b1418 url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8' viewBox='0 0 12 8'%3E%3Cpath d='M1 1.5l5 5 5-5' fill='none' stroke='%238fb3bd' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") no-repeat right 11px center;
 }
-.program-table input:focus, .program-table select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.program-table input:focus, .program-table select:focus, .program-table textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
 .program-table input:invalid { outline: 2px solid var(--red); outline-offset: 1px; }
 .program-table [data-program-field="time"] {  /* the cue time reads like the console display */
   font: 700 17px/1 var(--mono); text-align: center; letter-spacing: .04em;
@@ -1276,6 +1284,7 @@ button.program-go:disabled { opacity: .45; animation: none; }
   .program-table td.pc-desktop { grid-area: 4 / 1 / 5 / 5; }
   .program-table td.pc-camera { grid-area: 5 / 1 / 6 / 5; }
   .program-table td.pc-lyrics { grid-area: 6 / 1 / 7 / 3; }
+  .program-table td.pc-bible { grid-area: 6 / 3 / 7 / 5; }
 }
 @container section (max-width: 999px) {
   /* Cameras: each camera's preset and scene on one line, the wait below */
@@ -1298,6 +1307,7 @@ button.program-go:disabled { opacity: .45; animation: none; }
   .program-table td.pc-desktop { grid-area: 5 / 1 / 6 / 4; }
   .program-table td.pc-camera { grid-area: 6 / 1 / 7 / 4; }
   .program-table td.pc-lyrics { grid-area: 7 / 1 / 8 / 2; }
+  .program-table td.pc-bible { grid-area: 7 / 2 / 8 / 4; }
 }
 @container section (max-width: 559px) {
   /* ⅓: one field per line, the keys still beside the summary (a new
@@ -1316,6 +1326,7 @@ button.program-go:disabled { opacity: .45; animation: none; }
   .program-table td.pc-desktop { grid-area: 9 / 1 / 10 / 3; }
   .program-table td.pc-camera { grid-area: 10 / 1 / 11 / 3; }
   .program-table td.pc-lyrics { grid-area: 11 / 1 / 12 / 3; }
+  .program-table td.pc-bible { grid-area: 12 / 1 / 13 / 3; }
   /* The summary: the time line above the title, so title and chips get the width */
   .program-table button.program-summary { grid-template-columns: minmax(0, 1fr) 24px; gap: 4px 6px; align-items: start; }
   .program-sum-when { grid-area: 1 / 1; display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; }
