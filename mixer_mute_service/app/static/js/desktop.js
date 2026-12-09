@@ -220,6 +220,7 @@ function syncProfileForm() {
   const fade = $("pf-fade").checked;
   $("pf-fade-text").textContent = fade ? "Ein" : "Aus";
   $("pf-fade-seconds").disabled = !fade;
+  syncMixerChannelsHint();
   renderMonitorKeys();
   const full = $("pf-fullscreen").checked;
   $("pf-fullscreen-text").textContent = full ? "Ein" : "Aus";
@@ -331,7 +332,7 @@ function openProfileDialog(profileId) {
   const p = existing || {
     title: "", kind: "file", path: "", args: [], fullscreen: true, monitor: 1, position: "top-left",
     obs_output: false, obs_lower_third_source: "",
-    fade: false, fade_seconds: 5,
+    fade: false, fade_seconds: 5, mixer_channels: [],
     target_ip: (TARGET_PCS.find(pc => pc.id === "display") || TARGET_PCS[0]).ip,
   };
   Object.assign(PROFILE_FORM, {
@@ -350,6 +351,8 @@ function openProfileDialog(profileId) {
   $("pf-fullscreen").checked = !!p.fullscreen;
   $("pf-fade").checked = !!p.fade;
   $("pf-fade-seconds").value = p.fade_seconds ?? 5;
+  $("pf-mixer-channels").value = (p.mixer_channels || []).join(", ");
+  syncMixerChannelsHint();
   $("pf-spotlight").checked = !!p.mission_spotlight;
   $("pf-obs-lower-third-source").value = p.obs_lower_third_source || "";
   profileFormError(null);
@@ -357,6 +360,24 @@ function openProfileDialog(profileId) {
   syncProfileForm();
   $("profile-dialog").showModal();
   $("pf-title").focus();
+}
+
+// "Mischpult-Kanal(e) dieser Audioquelle": the channel(s) the music comes in
+// on. With them, the program mutes them only after the music faded out
+// (app/fade_mutes.py); empty: muted at once with the next row's group.
+function parseMixerChannels(text) {
+  const parts = text.split(/[\s,;]+/).filter(Boolean);
+  if (parts.some(part => !/^\d{1,3}$/.test(part) || Number(part) < 1)) return null;
+  return [...new Set(parts.map(Number))].sort((a, b) => a - b);
+}
+
+function syncMixerChannelsHint() {
+  const channels = parseMixerChannels($("pf-mixer-channels").value);
+  const fade = $("pf-fade").checked;
+  $("pf-mixer-channels-hint").textContent = channels && channels.length
+    ? (fade ? `Beim Weiter: Kanal ${channels.join(", ")} erst nach dem Ausfaden muten`
+      : "Wirkt nur mit Ein-/Ausfaden")
+    : "Leer: beim Weiter mutet die nächste Mute Gruppe den Kanal sofort, die Musik bricht ab";
 }
 
 function readProfileForm() {
@@ -386,6 +407,8 @@ function readProfileForm() {
     fadeSeconds = Number($("pf-fade-seconds").value.replace(",", "."));
     if (!$("pf-fade-seconds").value.trim() || !(fadeSeconds >= 0.5 && fadeSeconds <= 30)) return profileFormError("Dauer: 0,5 bis 30 Sekunden", $("pf-fade-seconds"));
   }
+  const mixerChannels = kind === "audio" ? parseMixerChannels($("pf-mixer-channels").value) : [];
+  if (mixerChannels === null) return profileFormError("Mischpult-Kanäle: Nummern, mit Komma getrennt, z. B. 9, 10", $("pf-mixer-channels"));
   if (PROFILE_FORM.monitors.some(m => m > MAX_MONITORS)) return profileFormError(`Monitor: 1 bis ${MAX_MONITORS}`, $("pf-monitor"));
   const obsSource = $("pf-obs-lower-third-source").value.trim();
   const monitors = profileMultiMonitor() ? PROFILE_FORM.monitors : PROFILE_FORM.monitors.slice(0, 1);
@@ -394,7 +417,7 @@ function readProfileForm() {
     // No kind: the service takes it from the path (as shown in the dialog).
     id, title, path, args, target_ip: ip, fullscreen: $("pf-fullscreen").checked,
     monitor: monitors[0], monitors: monitors.length > 1 ? monitors : [], position: PROFILE_FORM.position,
-    fade, fade_seconds: fadeSeconds, mission_spotlight: spotlight,
+    fade, fade_seconds: fadeSeconds, mixer_channels: mixerChannels, mission_spotlight: spotlight,
     obs_output: PROFILE_FORM.obsOutput,
     obs_lower_third_source: obsSource,
   };

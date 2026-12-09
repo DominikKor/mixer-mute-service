@@ -35,11 +35,11 @@ PROFILE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 # Order in which a new profile's keys are written.
 FIELD_ORDER = (
     "title", "kind", "path", "args", "target_ip", "fullscreen", "monitor", "monitors", "position",
-    "fade", "fade_seconds", "mission_spotlight", "obs_output", "obs_lower_third_source",
+    "fade", "fade_seconds", "mixer_channels", "mission_spotlight", "obs_output", "obs_lower_third_source",
 )
 # Written for a new profile only when they differ from the default, so image,
 # program and file profiles stay as short as before.
-_OPTIONAL_FIELDS = {"monitors", "fade", "fade_seconds", "mission_spotlight", "obs_output", "obs_lower_third_source"}
+_OPTIONAL_FIELDS = {"monitors", "fade", "fade_seconds", "mixer_channels", "mission_spotlight", "obs_output", "obs_lower_third_source"}
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 _PRINTABLE_ASCII_RE = re.compile(r"^[\x20-\x7e]*$")
 _EMPTY_VALUE_RE = re.compile(r"^[ \t]*(\{[ \t]*\}|null|Null|NULL|~)?[ \t]*(#.*)?$")
@@ -92,6 +92,8 @@ def validate_profile(profile: DesktopProfileConfig) -> None:
         raise ProfileEditError("arguments are only used for programs")
     if profile.kind != "audio" and profile.fade:
         raise ProfileEditError("fading is only used for audio profiles")
+    if profile.kind != "audio" and profile.mixer_channels:
+        raise ProfileEditError("mixer channels are only used for audio profiles")
     if profile.mission_spotlight and profile.kind == "program":
         raise ProfileEditError("Mission Spotlight is for images, files and audio, not programs")
     if profile.mission_spotlight and "*" in profile.path:

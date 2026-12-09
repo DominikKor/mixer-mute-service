@@ -39,6 +39,7 @@ from ..row_files import (KEY_PREFIX, LOWER_THIRD_PREFIX, STEP_FREEZE, STEP_SONG,
 from ..models import ProgramItemRequest, ShortcutRequest
 from ..program_file import Names, annotate, resolve
 from ..native_controls import NativeControlError
+from ..fade_mutes import hold_for_row
 from ..profile_stops import program_starts, running_steps, stop_previous, stop_started
 from ..program_items import ProgramItemError, unlink_shortcut
 from ..responses import fail, respond, unwrap
@@ -585,7 +586,9 @@ async def _run_steps(request: Request, item: dict, summary: dict, started=None):
     if item.get("group"):
         async def mixer():
             nonlocal group_result
-            group_result = await state.controller.group_set(item["group"], False)
+            # Music the row's start fades out keeps its mixer channels open
+            # until the fade is over (app/fade_mutes.py).
+            group_result = await state.controller.group_set(item["group"], False, hold=hold_for_row(state, item))
             if group_result.get("ok"):
                 done("mixer", True)
             else:

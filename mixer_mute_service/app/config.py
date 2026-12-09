@@ -155,6 +155,12 @@ class DesktopProfileConfig(BaseModel):
     # a leftover ``fade_db`` key in an old config.yaml is ignored.
     fade: bool = False
     fade_seconds: float = Field(default=5.0, ge=0.5, le=30.0)
+    # Audio only: the mixer channel(s) this source's sound comes in on (e.g.
+    # the streaming PC's channel). Set by hand, never guessed. When the program
+    # moves on while this music fades out and the next row's mute group would
+    # mute these channels, they are muted only after the fade
+    # (app/fade_mutes.py). Empty: muted at once with the group, as before.
+    mixer_channels: List[int] = Field(default_factory=list, max_length=8)
     # Mission Spotlight: ``path`` is a folder; in its "<year>_<Q>.Quartal"
     # subfolder the file of the current quarter week is picked when the profile runs (app/mission_spotlight.py).
     mission_spotlight: bool = False
@@ -170,6 +176,13 @@ class DesktopProfileConfig(BaseModel):
     def _valid_target_ip(cls, value: str) -> str:
         IPv4Address(value)
         return value
+
+    @field_validator("mixer_channels")
+    @classmethod
+    def _valid_mixer_channels(cls, value: List[int]) -> List[int]:
+        if any(type(ch) is not int or not 1 <= ch <= 999 for ch in value):
+            raise ValueError("mixer channels must be channel numbers")
+        return sorted(set(value))
 
     @field_validator("monitors")
     @classmethod

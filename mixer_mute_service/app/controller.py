@@ -24,8 +24,11 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import time
+import uuid
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
 
 from .buses import main_output_channels
 from .channel_preferences import ChannelPreferences
@@ -44,6 +47,21 @@ from .state import ChannelState, StateStore
 
 log = logging.getLogger("mixer.controller")
 
+# A mute held for a fade-out never waits longer than this (the longest fade
+# is 30 s): whatever happens, the timer runs out and the mute is sent (or
+# logged as not sendable).
+MAX_HOLD_SECONDS = 35.0
+
+
+@dataclass
+class HeldMute:
+    """A mute an unmuted group would have sent at once, held while the
+    channel's music fades out (app/fade_mutes.py)."""
+    due: float                 # time.monotonic() when it is sent
+    epoch: float               # the connection it was decided on
+    token: str = field(default_factory=lambda: uuid.uuid4().hex)
+    task: Optional[asyncio.Task] = None
+
 
 class Controller:
     def __init__(
@@ -60,6 +78,7 @@ class Controller:
         self._group_lock = asyncio.Lock()
         self._panic_path = panic_path
         self._enabled = self._load_enabled()
+        self._held: Dict[int, HeldMute] = {}
 
     # -- panic (sending on/off) ----------------------------------------------
 
@@ -93,6 +112,8 @@ class Controller:
         if value != self._enabled:
             log.warning("PANIC sending %s", "ENABLED" if value else "DISABLED")
         self._enabled = value
+        if not value:
+            self.cancel_held(reason="panic")
         if self._panic_path is not None:
             try:
                 write_json_atomic(self._panic_path, {"enabled": value})
@@ -200,6 +221,8 @@ class Controller:
             return await self._channel_set_locked(channel, target_muted)
 
     async def _channel_set_locked(self, channel: int, target_muted: bool) -> dict:
+        # A newer mute or unmute of this channel replaces a held one.
+        self._drop_held(channel, "a newer command for the channel")
         action = _act(target_muted)
         cs, blocked = await self._checked_state(channel, action, require_mute_state=False)
         if blocked:
@@ -329,7 +352,13 @@ class Controller:
                     "".join(f" {k}={v}" for k, v in extra.items()))
         return {"ok": False, "group": group, "reason": reason, **extra}
 
-    async def group_set(self, group: str, target_muted: bool) -> dict:
+    async def group_set(self, group: str, target_muted: bool,
+                        hold: Optional[Dict[int, float]] = None) -> dict:
+        """``hold`` (a program row, app/fade_mutes.py): {channel: seconds} of
+        channels whose music is fading out. Their mute by the exclusive
+        unmute is held that long instead of sent at once; mutes still held
+        from an earlier row keep their time. Without it (a group key, the
+        API) every mute goes out at once and replaces a held one."""
         async with self._group_lock:
             channels = await self._group_channels(group)
             if channels is None:
@@ -337,9 +366,10 @@ class Controller:
             reason = self._global_block_reason()
             if reason:
                 return self._group_blocked(group, _act(target_muted), reason)
-            return await self._group_set_locked(group, channels, target_muted)
+            return await self._group_set_locked(group, channels, target_muted, hold=hold)
 
-    async def _group_set_locked(self, group: str, channels: List[int], target_muted: bool) -> dict:
+    async def _group_set_locked(self, group: str, channels: List[int], target_muted: bool,
+                                hold: Optional[Dict[int, float]] = None) -> dict:
         always_on = await self.always_on_channels()
         main = main_output_channels(self._cfg)
         # Groups never switch the main L/R output, in either direction; always-on
@@ -392,6 +422,7 @@ class Controller:
         others = []
         protected_others = []
         others_skipped_reason = None
+        held_now: Dict[int, float] = {}
         if not target_muted and self._cfg.safety.exclusive_group_unmute and group_complete:
             if self._channel_preferences is not None and not self._channel_preferences.readable:
                 # Which channels are "always on" is unknown: muting the others
@@ -405,10 +436,16 @@ class Controller:
                 # never the main L/R output: that would silence the whole room
                 keep = always_on | main
                 protected_others = sorted(other_channels & keep)
+                fading = self._hold_seconds(hold)
                 for ch in sorted(other_channels - keep):
                     cs = await self._store.get_channel(ch)
                     if cs is not None and cs.muted is True:
+                        self._drop_held(ch, "already muted")
                         continue  # already muted, nothing to do
+                    if ch in fading:
+                        # Its music fades out: muted when the fade is over.
+                        held_now[ch] = self._hold(ch, fading[ch], group)
+                        continue
                     await asyncio.sleep(delay)
                     others.append(await self.channel_set(ch, True))
 
@@ -423,6 +460,8 @@ class Controller:
             out["protected"] = protected
         if protected_others:
             out["protected_others"] = protected_others
+        if held_now:
+            out["held_mutes"] = held_now
         if others_skipped_reason:
             out["others_skipped_reason"] = others_skipped_reason
         if others:
@@ -469,6 +508,102 @@ class Controller:
 
             all_muted = all(states[ch].muted for ch in toggle_channels)  # type: ignore[union-attr]
             return await self._group_set_locked(group, channels, not all_muted)
+
+    # -- mutes held for a fade-out (app/fade_mutes.py) -----------------------
+
+    def held_mutes(self) -> Dict[int, float]:
+        """{channel: seconds until its held mute is sent}."""
+        now = time.monotonic()
+        return {ch: round(max(0.0, held.due - now), 1) for ch, held in sorted(self._held.items())}
+
+    def _hold_seconds(self, hold: Optional[Dict[int, float]]) -> Dict[int, float]:
+        """The channels to hold now: the row's, plus those still held from
+        before (a newer row while the music still fades keeps their time)."""
+        if hold is None:
+            return {}
+        now = time.monotonic()
+        seconds = {ch: held.due - now for ch, held in self._held.items()}
+        for ch, value in hold.items():
+            if ch in self._cfg.valid_channels() and isinstance(value, (int, float)) and value > 0:
+                seconds[ch] = max(seconds.get(ch, 0.0), float(value))
+        return {ch: min(value, MAX_HOLD_SECONDS) for ch, value in seconds.items() if value > 0}
+
+    def _hold(self, channel: int, seconds: float, group: str) -> float:
+        """Hold the channel's mute ``seconds`` (replacing one held before)."""
+        seconds = min(max(seconds, 0.0), MAX_HOLD_SECONDS)
+        self._drop_held(channel, None)
+        held = HeldMute(due=time.monotonic() + seconds, epoch=self._client.session_epoch)
+        held.task = asyncio.create_task(self._send_held_after(channel, held.token, seconds))
+        self._held[channel] = held
+        log.info("HELD channel=%s action=mute for %.1fs (music fading out; group=%s)", channel, seconds, group)
+        return round(seconds, 1)
+
+    def extend_held(self, channels, seconds: float) -> None:
+        """A fade-out just started on these channels (a stop key): a mute
+        still held for them waits until it is over."""
+        now = time.monotonic()
+        for ch in channels:
+            held = self._held.get(ch)
+            if held is None:
+                continue
+            due = now + min(max(seconds, 0.0), MAX_HOLD_SECONDS)
+            if due > held.due:
+                self._hold(ch, due - now, "fade-out started")
+
+    def _drop_held(self, channel: int, reason: Optional[str]) -> None:
+        held = self._held.pop(channel, None)
+        if held is None:
+            return
+        if held.task is not None and held.task is not asyncio.current_task():
+            held.task.cancel()
+        if reason:
+            log.info("HELD mute of channel=%s dropped: %s", channel, reason)
+
+    def cancel_held(self, reason: str) -> None:
+        """Drop every held mute, nothing is sent (panic)."""
+        for ch in list(self._held):
+            self._drop_held(ch, None)
+            log.warning("HELD mute of channel=%s cancelled, nothing sent: %s", ch, reason)
+
+    async def _send_held_after(self, channel: int, token: str, seconds: float) -> None:
+        try:
+            await asyncio.sleep(seconds)
+            await self._send_held(channel, token)
+        except asyncio.CancelledError:
+            pass
+        except Exception:  # noqa: BLE001 - a timer never takes the service down
+            log.exception("HELD mute of channel=%s failed", channel)
+            if (held := self._held.get(channel)) is not None and held.token == token:
+                self._held.pop(channel, None)
+
+    async def _send_held(self, channel: int, token: str) -> dict:
+        """The fade is over: mute the channel, through the normal checks,
+        unless a newer command replaced the held mute, panic or a lost
+        connection cancelled it, or the channel's state is not known."""
+        async with self._group_lock:
+            held = self._held.get(channel)
+            if held is None or held.token != token:
+                return {"ok": False, "channel": channel, "reason": "superseded"}
+            self._held.pop(channel, None)
+            reason = self._global_block_reason()
+            if reason is None and self._client.session_epoch != held.epoch:
+                reason = "connection renewed since it was held"
+            if reason:
+                log.warning("HELD mute of channel=%s NOT sent: %s", channel, reason)
+                return self._blocked(channel, "held-mute", reason)
+            async with self._command_lock:
+                cs, blocked = await self._checked_state(channel, "held-mute", require_mute_state=True)
+                if blocked:
+                    log.warning("HELD mute of channel=%s NOT sent: %s", channel, blocked.get("reason"))
+                    return blocked
+                assert cs is not None
+                if cs.muted is True:
+                    log.info("HELD mute of channel=%s: already muted, nothing sent", channel)
+                    return {"ok": True, "channel": channel, "target_muted": True, "already": True}
+                result = await self._channel_set_locked(channel, True)
+            log.info("HELD mute of channel=%s sent after the fade: %s", channel,
+                     "ok" if result.get("ok") else result.get("reason"))
+            return result
 
     async def group_recall_faders(self, group: str, stored: dict) -> dict:
         """Move the channels a program row is about to open to the group's

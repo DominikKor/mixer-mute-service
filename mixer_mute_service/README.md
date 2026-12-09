@@ -148,7 +148,22 @@ miniatures, and **Standard** restores the original one.
   does, Play / hide / "⋮"); tapping the line opens its fields for editing
   (one row at a time, Esc or another tap closes it).
   Play activates the group first, then runs
-  the rest **best effort per area**. **Fader übernehmen** (key under the
+  the rest **best effort per area**. **Musik ausfaden lassen:** an audio
+  Desktop key with Ein-/Ausfaden can name **Mischpult-Kanal(e) dieser
+  Audioquelle** (profile editor; `mixer_channels` in config.yaml; set by
+  hand, never guessed). When "Weiter" stops that music with its fade and the
+  next row's group would mute those channels (exclusive unmute), the group
+  is set at once as before (its speakers are live at once, all other
+  channels muted at once), only those channels stay open until the fade is
+  over (fade + 1.5 s, at most 35 s; GET /state `held_mutes`). Then they are
+  muted through the normal path and checks; nothing is sent when a newer
+  command for the channel replaced it (a group or channel key; a newer row
+  that mutes it too keeps the time, one that opens it drops it), panic, a
+  lost or renewed connection, an unknown fader / mute / solo, or the channel
+  is already muted. Every step is logged (`HELD`). The key's own stop and a
+  step's stop key with a fade let a held mute wait for that fade. Without
+  channels: muted at once with the group, as before (app/fade_mutes.py).
+  **Fader übernehmen** (key under the
   row's mute group, on unless switched off; the summary chip then says
   "· ohne Fader"): before the group unmutes, the channels it opens (those
   observed **muted** now) with a stored fader value (Mute Gruppen, **Use**)

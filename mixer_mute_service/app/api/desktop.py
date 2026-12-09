@@ -51,6 +51,7 @@ async def desktop_profiles(request: Request):
                 "position": profile.position,
                 "fade": profile.fade,
                 "fade_seconds": profile.fade_seconds,
+                "mixer_channels": profile.mixer_channels,
                 "mission_spotlight": profile.mission_spotlight,
                 "obs_lower_third_source": profile.obs_lower_third_source,
                 "resolved_path": mission_spotlight.profile_path(profile),
@@ -105,6 +106,9 @@ async def _save_profile(request: Request, profile_id: str, body: dict, create: b
         profile = DesktopProfileConfig(**fields)
     except ValidationError as exc:
         return fail(_validation_reason(exc), 400)
+    unknown = sorted(set(profile.mixer_channels) - request.app.state.cfg.valid_channels())
+    if unknown:
+        return fail(f"mixer_channels: channel {', '.join(map(str, unknown))} is not on the mixer", 400)
     if not display_agent.allowed_target(profile.target_ip):
         return fail("target_ip: must be a LAN address", 400)
     if network_program(profile.kind, profile.path):
