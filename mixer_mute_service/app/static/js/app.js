@@ -85,6 +85,8 @@ async function refresh({ light = false } = {}) {
 // (app/fade_mutes.py). If that mute was cancelled (panic) or could not be
 // sent (reconnect, channel state unknown), the channel may still be open:
 // warned here until it is seen muted or a newer command for it was sent.
+// The service mutes it by itself only if nothing changed at the console
+// (HELD_OPEN_RETRY says which way it went).
 // "Jetzt stummschalten" goes the normal guarded way (POST /channels/N/mute).
 function heldOpenReason(entry) {
   const r = String(entry.reason || "");
@@ -96,10 +98,14 @@ function heldOpenReason(entry) {
 }
 
 const HELD_OPEN_RETRY = {
-  waiting: "Wird einmal automatisch stummgeschaltet, sobald das sicher geht.",
-  "newer command": "Kein automatisches Stummschalten: am Kanal wurde inzwischen geschaltet.",
+  waiting: "Wird einmal automatisch stummgeschaltet, solange am Pult nichts geändert wird.",
+  changed: "Am Pult geändert, nicht stummgeschaltet.",
+  panic: "Panic: nicht automatisch stummgeschaltet.",
+  reconnect: "Pult neu verbunden: nicht automatisch stummgeschaltet.",
+  "newer command": "Am Kanal wurde inzwischen geschaltet: nicht automatisch stummgeschaltet.",
   failed: "Automatisches Stummschalten hat nicht geklappt.",
-  expired: "Kein automatisches Stummschalten mehr.",
+  expired: "Nicht automatisch stummgeschaltet (zu lange her).",
+  off: "Nicht automatisch stummgeschaltet.",
 };
 
 function renderHeldOpen(list) {

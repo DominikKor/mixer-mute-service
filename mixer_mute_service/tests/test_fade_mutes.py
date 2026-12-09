@@ -294,8 +294,8 @@ class HeldSafetyTests(unittest.TestCase):
         kept, later, open_ = asyncio.run(go())
         self.assertTrue(kept)
         self.assertEqual(later, [], "not sent on the old decision")
-        self.assertEqual([(o["channel"], o["reason"]) for o in open_],
-                         [(3, "connection renewed since it was held")])
+        self.assertEqual([(o["channel"], o["reason"], o["retry"]) for o in open_],
+                         [(3, "connection renewed since it was held", "reconnect")])
 
     def test_one_log_and_one_timer_per_advance(self):
         """B5: the row's hold and the stop of its music in the same advance
@@ -316,9 +316,74 @@ class HeldSafetyTests(unittest.TestCase):
         self.assertTrue(same, "the timer is not replaced")
         self.assertEqual(len(held_logs), 1, held_logs)
 
-    def test_panic_warns_and_retries_once_after_the_panic(self):
-        """B2: panic cancels the held mute; the channel is reported open;
-        nothing is sent while panic is on; after it, one retry mutes it."""
+    def stale_at_fire(self, during=None, hold=0.1, stale_for=0.3, after=0.25, window=None):
+        """Hold 3, the link is stale when it comes due (same connection), then
+        live again. ``during(ctrl, store, link)`` runs while it is stale.
+        Returns (sent after the hold, held_open)."""
+        async def go():
+            ctrl, store, link = make()
+            await gaben_running(store)
+            patches = [fast_retry()]
+            if window is not None:
+                patches.append(patch.object(controller_module, "RETRY_WINDOW_SECONDS", window))
+            for item in patches:
+                item.start()
+            try:
+                await ctrl.group_set("speech", False, hold={3: hold})
+                n = len(link.sent)
+                link.link_stale = lambda: True
+                await asyncio.sleep(hold + 0.1)
+                if during:
+                    await during(ctrl, store, link)
+                await asyncio.sleep(stale_for)
+                link.link_stale = lambda: False
+                await asyncio.sleep(after)
+                return link.sent[n:], await ctrl.held_open()
+            finally:
+                for item in patches:
+                    item.stop()
+        return asyncio.run(go())
+
+    def test_unchanged_channel_is_muted_once_on_retry(self):
+        """The one case left for the retry: the link was stale when it came
+        due, and the channel is still exactly as it was when held."""
+        sent, open_ = self.stale_at_fire()
+        self.assertEqual(sent, [mute(3)])
+        self.assertEqual(open_, [])
+
+    def test_a_fader_moved_at_the_console_cancels_the_retry(self):
+        async def moved(_ctrl, store, _link):
+            await observe(store, 3, False, fader_value_to_hex(820.0))  # raised at the console
+        sent, open_ = self.stale_at_fire(moved)
+        self.assertEqual(sent, [], "never muted after a change at the console")
+        self.assertEqual([(o["channel"], o["retry"]) for o in open_], [(3, "changed")], "still warned")
+
+    def test_a_change_put_back_still_cancels_it(self):
+        async def back_and_forth(_ctrl, store, _link):
+            await observe(store, 3, True, LEVEL)   # muted at the console ...
+            await observe(store, 3, False, LEVEL)  # ... and opened again by hand
+        sent, open_ = self.stale_at_fire(back_and_forth)
+        self.assertEqual(sent, [])
+        self.assertEqual([(o["channel"], o["retry"]) for o in open_], [(3, "changed")])
+
+    def test_unknown_values_from_the_console_cancel_it(self):
+        async def unknown(_ctrl, store, _link):
+            await observe(store, 3, False, LEVEL, solo=None)
+            await observe(store, 3, False, LEVEL)
+        sent, open_ = self.stale_at_fire(unknown)
+        self.assertEqual(sent, [])
+        self.assertEqual([o["retry"] for o in open_], ["changed"])
+
+    def test_panic_on_and_off_cancels_it(self):
+        async def panic(ctrl, _store, _link):
+            ctrl.enabled = False
+            await asyncio.sleep(0.1)
+            ctrl.enabled = True
+        sent, open_ = self.stale_at_fire(panic)
+        self.assertEqual(sent, [], "no retry after a panic, even once sending is on again")
+        self.assertEqual([o["retry"] for o in open_], ["panic"])
+
+    def test_panic_during_the_hold_never_retries(self):
         async def go():
             ctrl, store, link = make()
             await gaben_running(store)
@@ -327,36 +392,41 @@ class HeldSafetyTests(unittest.TestCase):
                 n = len(link.sent)
                 ctrl.enabled = False
                 open_panic = await ctrl.held_open()
-                await asyncio.sleep(0.3)
-                during = link.sent[n:]
-                ctrl.enabled = True
                 await asyncio.sleep(0.2)
-                return open_panic, during, link.sent[n:], await ctrl.held_open()
-        open_panic, during, after, open_after = asyncio.run(go())
-        self.assertEqual([(o["channel"], o["kind"], o["retry"]) for o in open_panic], [(3, "cancelled", "waiting")])
-        self.assertEqual(during, [], "never while panic is on")
-        self.assertEqual(after, [mute(3)], "one retry once sending is on again")
-        self.assertEqual(open_after, [])
+                ctrl.enabled = True
+                await asyncio.sleep(0.3)
+                return open_panic, link.sent[n:], await ctrl.held_open()
+        open_panic, sent, open_after = asyncio.run(go())
+        self.assertEqual([(o["channel"], o["kind"], o["retry"]) for o in open_panic], [(3, "cancelled", "panic")])
+        self.assertEqual(sent, [])
+        self.assertEqual([o["retry"] for o in open_after], ["panic"], "the warning stays, with Jetzt stummschalten")
 
-    def test_panic_released_early_still_waits_for_the_fade(self):
+    def test_a_reconnect_cancels_it(self):
+        async def reconnect(_ctrl, store, link):
+            link.session_epoch = time.monotonic()
+            for ch, muted in ((1, False), (2, False), (3, False), (4, True)):
+                await observe(store, ch, muted, LEVEL)  # the same values on the new connection
+        sent, open_ = self.stale_at_fire(reconnect)
+        self.assertEqual(sent, [])
+        self.assertEqual([o["retry"] for o in open_], ["reconnect"])
+
+    def test_a_lost_connection_at_fire_time_never_retries(self):
         async def go():
             ctrl, store, link = make()
             await gaben_running(store)
             with fast_retry():
-                await ctrl.group_set("speech", False, hold={3: 0.5})
+                await ctrl.group_set("speech", False, hold={3: 0.1})
                 n = len(link.sent)
-                ctrl.enabled = False
-                await asyncio.sleep(0.1)
-                ctrl.enabled = True
+                link.connected = False
                 await asyncio.sleep(0.25)
-                early = link.sent[n:]  # 0.35 s: the fade is not over yet
-                await asyncio.sleep(0.4)
-                return early, link.sent[n:]
-        early, later = asyncio.run(go())
-        self.assertEqual(early, [], "the retry never cuts the fade short")
-        self.assertEqual(later, [mute(3)])
+                link.connected = True
+                await asyncio.sleep(0.25)
+                return link.sent[n:], await ctrl.held_open()
+        sent, open_ = asyncio.run(go())
+        self.assertEqual(sent, [])
+        self.assertEqual([o["retry"] for o in open_], ["reconnect"])
 
-    def test_unknown_state_at_fire_time_retries_when_known(self):
+    def test_unknown_state_at_fire_time_is_a_change(self):
         async def go():
             ctrl, store, link = make()
             await gaben_running(store)
@@ -364,75 +434,64 @@ class HeldSafetyTests(unittest.TestCase):
                 await ctrl.group_set("speech", False, hold={3: 0.1})
                 n = len(link.sent)
                 await observe(store, 3, None, LEVEL)  # mute state unknown when it is due
-                await asyncio.sleep(0.3)
-                waiting = await ctrl.held_open()
-                sent_while_unknown = link.sent[n:]
-                await observe(store, 3, False, LEVEL)  # known again (and still open)
-                await asyncio.sleep(0.2)
-                return waiting, sent_while_unknown, link.sent[n:], await ctrl.held_open()
-        waiting, unknown, after, open_after = asyncio.run(go())
-        self.assertEqual([(o["channel"], o["kind"], o["retry"]) for o in waiting], [(3, "failed", "waiting")])
-        self.assertEqual(unknown, [])
-        self.assertEqual(after, [mute(3)])
-        self.assertEqual(open_after, [])
-
-    def test_reconnect_retries_on_the_new_connection_values(self):
-        async def go():
-            ctrl, store, link = make()
-            await gaben_running(store)
-            with fast_retry():
-                await ctrl.group_set("speech", False, hold={3: 0.1})
-                n = len(link.sent)
-                link.session_epoch = time.monotonic()
-                await asyncio.sleep(0.3)
-                before = link.sent[n:]  # the old values do not count: nothing
-                for ch, muted in ((1, False), (2, False), (3, False), (4, True)):
-                    await observe(store, ch, muted, LEVEL)  # the new connection's dump
-                await asyncio.sleep(0.2)
-                return before, link.sent[n:]
-        before, after = asyncio.run(go())
-        self.assertEqual(before, [])
-        self.assertEqual(after, [mute(3)])
-
-    def test_no_retry_after_a_newer_command(self):
-        async def go():
-            ctrl, store, link = make()
-            await gaben_running(store)
-            with fast_retry():
-                await ctrl.group_set("speech", False, hold={3: 0.1})
-                n = len(link.sent)
-                await observe(store, 3, False, None)  # fader unknown when it is due
                 await asyncio.sleep(0.25)
-                blocked = await ctrl.channel_set(3, False)  # someone wants it open: blocked (unknown), still newer
-                await observe(store, 3, False, LEVEL)
+                await observe(store, 3, False, LEVEL)  # known again, same as before
                 await asyncio.sleep(0.25)
-                open_ = await ctrl.held_open()
-                later = link.sent[n:]
-                now = await ctrl.channel_set(3, True)  # "Jetzt stummschalten": the normal guarded path
-                return blocked, open_, later, now, link.sent[n:], await ctrl.held_open()
-        blocked, open_, later, now, sent, open_after = asyncio.run(go())
-        self.assertFalse(blocked["ok"])
-        self.assertEqual([(o["channel"], o["retry"]) for o in open_], [(3, "newer command")], "still warned")
-        self.assertEqual(later, [], "no automatic mute after a newer command")
-        self.assertTrue(now["ok"])
-        self.assertEqual(sent, [mute(3)])
-        self.assertEqual(open_after, [])
-
-    def test_retry_only_within_its_window(self):
-        async def go():
-            ctrl, store, link = make()
-            await gaben_running(store)
-            with fast_retry(), patch.object(controller_module, "RETRY_WINDOW_SECONDS", 0.2):
-                await ctrl.group_set("speech", False, hold={3: 0.1})
-                n = len(link.sent)
-                link.connected = False
-                await asyncio.sleep(0.5)
-                link.connected = True
-                await asyncio.sleep(0.2)
                 return link.sent[n:], await ctrl.held_open()
         sent, open_ = asyncio.run(go())
         self.assertEqual(sent, [])
+        self.assertEqual([o["retry"] for o in open_], ["changed"])
+
+    def test_a_fader_moved_through_the_service_cancels_it(self):
+        async def moved(ctrl, store, _link):
+            await store.set_fader(3, fader_value_to_hex(500.0))  # as a fader drag on the page records it
+        sent, open_ = self.stale_at_fire(moved)
+        self.assertEqual(sent, [])
+        self.assertEqual([o["retry"] for o in open_], ["changed"])
+
+    def test_no_retry_after_a_newer_command(self):
+        async def newer(ctrl, store, link):
+            self.blocked = await ctrl.channel_set(3, False)  # blocked (stale link), still the newer command
+        sent, open_ = self.stale_at_fire(newer)
+        self.assertFalse(self.blocked["ok"])
+        self.assertEqual(sent, [], "no automatic mute after a newer command")
+        self.assertEqual([o["retry"] for o in open_], ["newer command"])
+
+    def test_mute_now_is_the_normal_channel_command(self):
+        async def go():
+            ctrl, store, link = make()
+            await gaben_running(store)
+            await ctrl.group_set("speech", False, hold={3: 0.1})
+            ctrl.enabled = False
+            await asyncio.sleep(0.15)
+            ctrl.enabled = True
+            n = len(link.sent)
+            result = await ctrl.channel_set(3, True)  # „Jetzt stummschalten“
+            return result, link.sent[n:], await ctrl.held_open()
+        result, sent, open_ = asyncio.run(go())
+        self.assertTrue(result["ok"])
+        self.assertEqual(sent, [mute(3)])
+        self.assertEqual(open_, [])
+
+    def test_retry_only_within_its_window(self):
+        sent, open_ = self.stale_at_fire(stale_for=0.5, window=0.2)
+        self.assertEqual(sent, [])
         self.assertEqual([(o["channel"], o["retry"]) for o in open_], [(3, "expired")], "the warning stays")
+
+    def test_the_store_counts_changes_not_repeats(self):
+        async def go():
+            from app.state import StateStore
+            store = StateStore()
+            await observe(store, 3, False, LEVEL)
+            first = store.change_count(3)
+            await observe(store, 3, False, LEVEL, from_dump=True)  # the 10 s dump, same values
+            same = store.change_count(3)
+            await observe(store, 3, False, fader_value_to_hex(800.0))
+            await store.set_muted(3, True)
+            return first, same, store.change_count(3)
+        first, same, later = asyncio.run(go())
+        self.assertEqual(same, first, "a dump with the same values is no change")
+        self.assertEqual(later, first + 2)
 
     def test_seen_muted_clears_the_warning(self):
         async def go():

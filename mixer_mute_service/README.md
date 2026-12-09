@@ -170,10 +170,13 @@ miniatures, and **Standard** restores the original one.
   possibly **open**: GET /state `held_open`, and the page shows „Kanal 3
   noch offen (Ausblenden abgebrochen …)“ with **Jetzt stummschalten**
   (`POST /channels/3/mute`, the normal guarded path). The service tries the
-  mute once more by itself when the channel's fader, mute and solo are
-  known on the current connection, never while panic is on, never before the fade
-  would have ended, never after a newer command for the channel, and only
-  within 120 s; the warning goes
+  mute once more by itself only if it could not go out because the link was
+  stale or the send failed, and only while the channel is exactly as observed when it was held
+  (same connection, fader, mute and solo, no change seen in between, even
+  one put back) and no newer command came, within 120 s. Panic, a lost or
+  renewed connection, or any change at the console (or through the
+  service) cancels that for good („Am Pult geändert, nicht
+  stummgeschaltet.“); the warning goes
   when the channel is seen muted or a newer command for it was sent. If
   working out the fading channels fails, the row mutes at once as before.
   `mixer_channels` in config.yaml are checked at start: invalid entries

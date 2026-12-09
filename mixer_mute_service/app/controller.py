@@ -51,11 +51,13 @@ log = logging.getLogger("mixer.controller")
 # is 30 s): whatever happens, the timer runs out and the mute is sent (or
 # logged as not sendable).
 MAX_HOLD_SECONDS = 35.0
-# A held mute that could not be sent (panic, a reconnect, an unknown channel
-# state, a failed send) is tried once more when the channel's state is known
-# again on the current connection, no panic, and no newer command for the
-# channel came meanwhile; only within this time after it was due. Until then
-# and afterwards the page warns that the channel is still open.
+# A held mute that could not be sent when due (a stale link, a failed send)
+# is tried once more, only while the channel is still exactly as observed
+# when the mute was held: same connection, same fader, mute and solo, no
+# change seen in between (StateStore.change_count) and no newer command; and
+# only within this time. Panic, a reconnect or any change at the console
+# cancels the retry for good. The page warns that the channel may be open
+# until it is seen muted or a newer command for it was sent.
 RETRY_WINDOW_SECONDS = 120.0
 RETRY_POLL_SECONDS = 1.0
 # A hold asked for again with (about) the same end keeps its timer.
@@ -70,6 +72,11 @@ class HeldMute:
     epoch: float               # the connection it was decided on
     generation: int            # the channel's command count when it was decided
     group: str = ""
+    # The channel as observed when the mute was held: (fader_hex, muted,
+    # solo), None if not fully known then (no retry); and the store's change
+    # count for it then.
+    seen: Optional[tuple] = None
+    changes: int = -1
     token: str = field(default_factory=lambda: uuid.uuid4().hex)
     task: Optional[asyncio.Task] = None
 
@@ -84,7 +91,11 @@ class OpenAfterHold:
     since: float               # time.monotonic()
     generation: int            # the channel's command count then
     not_before: float = 0.0    # time.monotonic(): never before the fade was over
-    retry: str = "waiting"     # waiting | sent | failed | newer command | expired | off
+    epoch: float = 0.0         # the connection the hold was decided on
+    seen: Optional[tuple] = None   # the channel then (HeldMute.seen)
+    changes: int = -1          # the store's change count then
+    # waiting | failed | newer command | changed | panic | reconnect | expired | off
+    retry: str = "waiting"
     token: str = field(default_factory=lambda: uuid.uuid4().hex)
     task: Optional[asyncio.Task] = None
 
@@ -477,7 +488,7 @@ class Controller:
                         continue  # already muted, nothing to do
                     if ch in fading:
                         # Its music fades out: muted when the fade is over.
-                        held_now[ch] = self._hold(ch, fading[ch], group)
+                        held_now[ch] = self._hold(ch, fading[ch], group, cs)
                         continue
                     await asyncio.sleep(delay)
                     others.append(await self.channel_set(ch, True))
@@ -584,11 +595,13 @@ class Controller:
                 seconds[ch] = max(seconds.get(ch, 0.0), float(value))
         return {ch: min(value, MAX_HOLD_SECONDS) for ch, value in seconds.items() if value > 0}
 
-    def _hold(self, channel: int, seconds: float, group: str) -> float:
+    def _hold(self, channel: int, seconds: float, group: str,
+              cs: Optional[ChannelState] = None) -> float:
         """Hold the channel's mute ``seconds``. One already held keeps its
-        connection and command count (decided then, B3) and its timer if
-        the end is about the same; a later end moves it. Returns the
-        seconds until it is sent."""
+        connection, command count and observed state (decided then, B3) and
+        its timer if the end is about the same; a later end moves it. ``cs``:
+        the channel as observed now (a new hold records it for a retry).
+        Returns the seconds until it is sent."""
         seconds = min(max(seconds, 0.0), MAX_HOLD_SECONDS)
         now = time.monotonic()
         due = now + seconds
@@ -596,14 +609,18 @@ class Controller:
         if held is not None:
             if due <= held.due + HOLD_SAME_SECONDS:
                 return round(max(0.0, held.due - now), 1)  # unchanged: same timer, no log
-            epoch, generation = held.epoch, held.generation
+            epoch, generation, seen, changes = held.epoch, held.generation, held.seen, held.changes
             self._drop_held(channel, None)
             label = "extended to"
         else:
             epoch, generation = self._client.session_epoch, self._generation.get(channel, 0)
+            known = cs is not None and check_channel_send(channel, cs, self._cfg, session_epoch=epoch,
+                                                          require_mute_state=True).ok
+            seen = (cs.fader_hex, cs.muted, cs.solo) if known else None
+            changes = self._store.change_count(channel)
             label = "for"
         self._drop_open(channel, None)  # a new hold replaces an old warning
-        held = HeldMute(due=due, epoch=epoch, generation=generation, group=group)
+        held = HeldMute(due=due, epoch=epoch, generation=generation, group=group, seen=seen, changes=changes)
         held.task = asyncio.create_task(self._send_held_after(channel, held.token, seconds))
         self._held[channel] = held
         log.info("HELD channel=%s action=mute %s %.1fs (music fading out; %s)", channel, label, seconds,
@@ -628,24 +645,34 @@ class Controller:
             log.info("HELD mute of channel=%s dropped: %s", channel, reason)
 
     def cancel_held(self, reason: str) -> None:
-        """Drop every held mute, nothing is sent (panic). The channels are
-        reported as still open; tried again once after the panic (see
-        RETRY_WINDOW_SECONDS)."""
+        """Panic: drop every held mute, nothing is sent, and no retry ever
+        (also for one already waiting). The channels are reported as
+        possibly open."""
         for ch in list(self._held):
             held = self._held[ch]
             self._drop_held(ch, None)
             log.warning("HELD mute of channel=%s cancelled, nothing sent: %s", ch, reason)
-            self._note_open(ch, "cancelled", reason, held.generation, not_before=held.due)
+            self._note_open(ch, "cancelled", reason, held, no_retry="panic")
+        for ch, entry in self._open.items():
+            if entry.retry == "waiting":
+                self._stop_retry(ch, entry, "panic")
 
     # -- held mutes that did not go out ------------------------------------
 
-    def _note_open(self, channel: int, kind: str, reason: str, generation: int,
-                   not_before: float = 0.0) -> None:
+    def _note_open(self, channel: int, kind: str, reason: str, held: HeldMute, *,
+                   generation: Optional[int] = None, no_retry: Optional[str] = None) -> None:
+        """The held mute did not go out: warn, and retry once only if the
+        channel stays exactly as it was when held (_retry_blocker)."""
         self._drop_open(channel, None)
-        entry = OpenAfterHold(kind=kind, reason=reason, since=time.monotonic(), generation=generation,
-                              not_before=not_before)
-        if self._generation.get(channel, 0) != generation:
+        entry = OpenAfterHold(kind=kind, reason=reason, since=time.monotonic(),
+                              generation=held.generation if generation is None else generation,
+                              not_before=held.due, epoch=held.epoch, seen=held.seen, changes=held.changes)
+        if self._generation.get(channel, 0) != entry.generation:
             entry.retry = "newer command"
+        elif no_retry:
+            entry.retry = no_retry
+        elif entry.seen is None:
+            entry.retry = "off"  # not fully known when held: nothing to compare with
         else:
             try:
                 entry.task = asyncio.get_running_loop().create_task(self._retry_open(channel, entry.token))
@@ -654,6 +681,30 @@ class Controller:
         self._open[channel] = entry
         log.warning("HELD mute of channel=%s: channel may still be OPEN (%s); retry: %s",
                     channel, reason, entry.retry)
+
+    def _stop_retry(self, channel: int, entry: OpenAfterHold, why: str) -> None:
+        entry.retry = why
+        if entry.task is not None and entry.task is not asyncio.current_task():
+            entry.task.cancel()
+        entry.task = None
+        log.warning("HELD mute of channel=%s: no retry (%s), channel may still be OPEN", channel, why)
+
+    async def _retry_blocker(self, channel: int, entry: OpenAfterHold) -> Optional[str]:
+        """Why the retry is off for good, or None. Panic, a reconnect, a
+        newer command or any change of the channel since the hold (seen at
+        the console or sent by the service, even if put back since)."""
+        if self._generation.get(channel, 0) != entry.generation:
+            return "newer command"
+        if not self._enabled:
+            return "panic"
+        if self._client.session_epoch != entry.epoch:
+            return "reconnect"
+        if self._store.change_count(channel) != entry.changes:
+            return "changed"
+        cs = await self._store.get_channel(channel)
+        if cs is None or (cs.fader_hex, cs.muted, cs.solo) != entry.seen:
+            return "changed"
+        return None
 
     def _drop_open(self, channel: int, reason: Optional[str]) -> None:
         entry = self._open.pop(channel, None)
@@ -665,31 +716,30 @@ class Controller:
             log.info("HELD mute of channel=%s: warning cleared (%s)", channel, reason)
 
     async def _retry_open(self, channel: int, token: str) -> None:
-        """Try the mute once more when it may be sent: no panic, a live link,
-        the channel's fader, mute and solo known on the current connection,
-        and no newer command for it. Only within RETRY_WINDOW_SECONDS."""
+        """Try the mute once more when it may be sent (no panic, a live
+        link, the fade over), only while the channel is exactly as it was
+        when held (_retry_blocker). Only within RETRY_WINDOW_SECONDS."""
         try:
             while True:
                 await asyncio.sleep(RETRY_POLL_SECONDS)
                 entry = self._open.get(channel)
                 if entry is None or entry.token != token:
                     return
-                if self._generation.get(channel, 0) != entry.generation:
-                    entry.retry = "newer command"
+                why = await self._retry_blocker(channel, entry)
+                if why:
+                    self._stop_retry(channel, entry, why)
                     return
                 if time.monotonic() - entry.since > RETRY_WINDOW_SECONDS:
-                    entry.retry = "expired"
-                    log.warning("HELD mute of channel=%s: no retry within %.0fs, channel may still be OPEN",
-                                channel, RETRY_WINDOW_SECONDS)
+                    self._stop_retry(channel, entry, "expired")
                     return
                 if time.monotonic() < entry.not_before:
                     continue  # the music is still fading out
                 if self._global_block_reason() is not None:
-                    continue  # panic, no link: wait
+                    continue  # no live link (same connection): wait
                 cs = await self._store.get_channel(channel)
                 if not check_channel_send(channel, cs, self._cfg, session_epoch=self._client.session_epoch,
                                           require_mute_state=True).ok:
-                    continue  # not known on this connection yet
+                    continue
                 if await self._send_retry(channel, token):
                     return
         except asyncio.CancelledError:
@@ -700,15 +750,16 @@ class Controller:
                 entry.retry = "failed"
 
     async def _send_retry(self, channel: int, token: str) -> bool:
-        """The one retry, decided and sent under both locks. False: not yet
-        possible after all (changed meanwhile), keep waiting."""
+        """The one retry, decided and sent under both locks, the same checks
+        again. False: not possible just now, keep waiting."""
         async with self._group_lock:
             async with self._command_lock:
                 entry = self._open.get(channel)
                 if entry is None or entry.token != token:
                     return True
-                if self._generation.get(channel, 0) != entry.generation:
-                    entry.retry = "newer command"
+                why = await self._retry_blocker(channel, entry)
+                if why:
+                    self._stop_retry(channel, entry, why)
                     return True
                 if self._global_block_reason() is not None:
                     return False
@@ -742,7 +793,7 @@ class Controller:
             log.exception("HELD mute of channel=%s failed", channel)
             if (held := self._held.get(channel)) is not None and held.token == token:
                 self._held.pop(channel, None)
-                self._note_open(channel, "failed", f"internal error: {exc}", held.generation)
+                self._note_open(channel, "failed", f"internal error: {exc}", held)
 
     async def _send_held(self, channel: int, token: str) -> dict:
         """The fade is over: mute the channel, through the normal checks,
@@ -766,12 +817,18 @@ class Controller:
                     reason = "connection renewed since it was held"
                 if reason:
                     log.warning("HELD mute of channel=%s NOT sent: %s", channel, reason)
-                    self._note_open(channel, "failed", reason, held.generation)
+                    # Panic and a lost or renewed connection: no retry. A stale
+                    # link on the same connection may come back unchanged.
+                    no_retry = ("panic" if not self._enabled
+                                else "reconnect" if (self._client.session_epoch != held.epoch
+                                                     or not self._client.connected) else None)
+                    self._note_open(channel, "failed", reason, held, no_retry=no_retry)
                     return self._blocked(channel, "held-mute", reason)
                 cs, blocked = await self._checked_state(channel, "held-mute", require_mute_state=True)
                 if blocked:
+                    # Not fully known any more: the console showed other values.
                     log.warning("HELD mute of channel=%s NOT sent: %s", channel, blocked.get("reason"))
-                    self._note_open(channel, "failed", blocked.get("reason", "blocked"), held.generation)
+                    self._note_open(channel, "failed", blocked.get("reason", "blocked"), held, no_retry="changed")
                     return blocked
                 assert cs is not None
                 if cs.muted is True:
@@ -780,8 +837,8 @@ class Controller:
                 result = await self._channel_set_locked(channel, True)
                 if not result.get("ok"):
                     # Its own command counted: the count after it, so a retry may follow.
-                    self._note_open(channel, "failed", result.get("reason", "refused"),
-                                    self._generation.get(channel, 0))
+                    self._note_open(channel, "failed", result.get("reason", "refused"), held,
+                                    generation=self._generation.get(channel, 0))
             log.info("HELD mute of channel=%s sent after the fade: %s", channel,
                      "ok" if result.get("ok") else result.get("reason"))
             return result
