@@ -3,10 +3,11 @@
 // of index.html; main.js runs last and starts everything.
 
 // ---- Bibel ----------------------------------------------------------------------
-// Our own Bible overlay (app/bible/): a reference typed here (or a row's key
-// under its Bibelverse field) goes live as pages; OBS shows the live page
-// with the "Bibel Cam 1/2" keys (here too, with their live colours), the
-// screens of the Bibeltext Desktop keys show it as well. The screen on the left
+// Our own Bible overlay (app/bible/): a reference typed here, picked in the
+// book picker below (book, chapter, verses), or a row's key under its
+// Bibelverse field goes live as pages; OBS shows the live page with the
+// "Bibeltext live" key (in the scene on air, here too, with its live
+// colour), the screens of the Bibeltext Desktop keys show it as well. The screen on the left
 // is the overlay page itself (overlay/bible.html?preview), so it looks
 // exactly like OBS: "Vorschau" while a reference is typed and not live yet,
 // otherwise "Live" (what the overlay shows). The live state comes by
@@ -24,6 +25,11 @@ const BIBLE = {
   frameReady: false,
   busy: false,
   plan: null,            // OBS setup plan waiting for its confirmation
+  books: null,           // GET /bible/books: the picker's books of the translation in use
+  booksFor: null,        // ... for this translation id
+  // The picker: the book and chapter on screen, the verses chosen (to null:
+  // one verse so far, the next tap makes it a range), the reference built.
+  pick: { book: null, chapter: null, from: null, to: null, ref: "" },
 };
 const BIBLE_RECENT_KEY = "mixer.bible.recent";
 const BIBLE_RECENT_MAX = 8;
@@ -92,7 +98,7 @@ function renderBible() {
     status.textContent = `Live: ${live.value}`;
     status.className = "bible-status live";
   } else {
-    status.textContent = "Stelle eingeben, Live drücken, dann mit Cam 1 / Cam 2 einblenden.";
+    status.textContent = "Stelle eingeben oder unten wählen, Live drücken, dann mit „Bibeltext live“ einblenden.";
     status.className = "bible-status";
   }
   $("bible-ref").setAttribute("aria-invalid", String(!!BIBLE.previewError));
@@ -121,6 +127,7 @@ function renderBible() {
   renderBibleRefs();
   renderBibleHint();
   renderBibleTranslations();
+  renderBiblePicker();
 }
 
 // The translation select next to the field (only with two or more installed).
@@ -187,17 +194,224 @@ function renderBibleHint() {
   $("bible-hint-text").textContent = hint || "";
 }
 
-// The Cam keys: "ausblenden" while the overlay shows in that scene (the
-// colours come from applyObsStatus in controls.js, as on the Steuerung keys).
+// The "Bibeltext live" key: "ausblenden" while the text shows in the scene
+// on air (the colour comes from applyObsStatus in controls.js, as on the
+// Steuerung key); its title names that scene.
 function syncBibleCamKeys() {
   const status = typeof OBS_STATUS !== "undefined" && OBS_STATUS && OBS_STATUS.ok ? OBS_STATUS : null;
   const overlays = status && Array.isArray(status.overlays) ? status.overlays : [];
   document.querySelectorAll("[data-bible-cam]").forEach(key => {
     const entry = overlays.find(o => o.scene === key.dataset.obsOverlayScene && o.source === key.dataset.obsOverlaySource);
     const shown = !!entry && entry.shown === true;
+    const scene = entry && entry.live_scene ? `„${entry.live_scene}“` : "der Live-Szene";
     key.querySelector(".bible-cam-state").textContent = shown ? "ausblenden" : "einblenden";
-    key.title = `${key.dataset.obsOverlayScene}: Bibeltext ${shown ? "ausblenden" : "einblenden und Szene live schalten"}`;
+    key.title = entry && entry.shown === null
+      ? `${scene} hat keine Bibel-Quelle (Bibel → Einstellungen… → OBS einrichten)`
+      : `Bibeltext in ${scene} ${shown ? "ausblenden" : "einblenden"} (bleibt bei jedem Schnitt)`;
   });
+}
+
+// ---- book picker (BibleShow-like) ----------------------------------------------------
+// Book, then chapter, then verse: the reference goes into the field above,
+// so preview, Live and paging work as with a typed one. One tap on a verse
+// chooses it; a second tap on another verse makes the range between them
+// (either order); the next tap starts anew. "Ganzes Kapitel" takes the
+// chapter. Books, chapters and verse counts come from the translation in use.
+
+const BIBLE_TESTAMENTS = [["at", "Altes Testament"], ["nt", "Neues Testament"]];
+
+function biblePickBook() {
+  const books = (BIBLE.books && BIBLE.books.books) || [];
+  return books.find(book => book.code === BIBLE.pick.book) || null;
+}
+
+// The reference of a choice: "Johannes 3", "Johannes 3,16", "Johannes 3,16-18".
+function bibleReferenceOf(book, chapter, from, to) {
+  if (!book || !chapter) return "";
+  if (!from) return `${book.name} ${chapter}`;
+  const last = to && to !== from ? Math.max(from, to) : null;
+  const first = to ? Math.min(from, to) : from;
+  return `${book.name} ${chapter},${first}${last ? `-${last}` : ""}`;
+}
+
+// A tap on verse n: {from, to} after it (see above).
+function bibleVerseTap(pick, n) {
+  if (pick.from === null || pick.to !== null) return { from: n, to: null };
+  return { from: Math.min(pick.from, n), to: Math.max(pick.from, n) };
+}
+
+function bibleCrumbs() {
+  const book = biblePickBook();
+  const crumbs = [{ step: "books", text: "Bücher" }];
+  if (book) crumbs.push({ step: "chapters", text: book.name });
+  if (book && BIBLE.pick.chapter) {
+    crumbs.push({ step: "verses", text: String(BIBLE.pick.chapter) });
+    if (BIBLE.pick.from) {
+      const first = BIBLE.pick.to ? Math.min(BIBLE.pick.from, BIBLE.pick.to) : BIBLE.pick.from;
+      const last = BIBLE.pick.to && BIBLE.pick.to !== BIBLE.pick.from ? Math.max(BIBLE.pick.from, BIBLE.pick.to) : null;
+      crumbs.push({ step: null, text: last ? `${first}–${last}` : String(first) });
+    }
+  }
+  return crumbs;
+}
+
+function biblePickKey(text, attrs, extra) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.textContent = text;
+  for (const [name, value] of Object.entries(attrs)) button.setAttribute(name, value);
+  if (extra) extra(button);
+  return button;
+}
+
+function renderBiblePicker() {
+  const picker = $("bible-picker");
+  const data = BIBLE.books;
+  picker.hidden = !(data && data.books && data.books.length);
+  if (picker.hidden) return;
+  const pick = BIBLE.pick;
+  const book = biblePickBook();
+  if (!book) Object.assign(pick, { book: null, chapter: null, from: null, to: null });
+  else if (pick.chapter && pick.chapter > book.verses.length) Object.assign(pick, { chapter: null, from: null, to: null });
+  const step = !book ? "books" : !pick.chapter ? "chapters" : "verses";
+  const signature = JSON.stringify([data.translation, step, pick.book, pick.chapter, pick.from, pick.to]);
+  if (picker.dataset.signature === signature) return;   // never replace a key under a finger
+  picker.dataset.signature = signature;
+  picker.dataset.step = step;
+
+  const crumbs = bibleCrumbs();
+  $("bp-crumbs").replaceChildren(...crumbs.flatMap((crumb, index) => {
+    const last = index === crumbs.length - 1;
+    const part = crumb.step && !last
+      ? biblePickKey(crumb.text, { class: "bp-crumb", "data-bp-go": crumb.step })
+      : Object.assign(document.createElement("span"), { className: "bp-crumb current", textContent: crumb.text });
+    if (last) part.setAttribute("aria-current", "step");
+    return index ? [Object.assign(document.createElement("span"), { className: "bp-sep", textContent: "›" }), part] : [part];
+  }));
+  $("bp-back").disabled = step === "books";
+  $("bp-whole").hidden = step !== "verses";
+  $("bp-whole").setAttribute("aria-pressed", String(step === "verses" && !pick.from && pick.ref !== ""));
+  $("bp-live").hidden = !pick.ref || step === "books";
+  $("bp-hint").textContent = step === "books" ? "Buch wählen"
+    : step === "chapters" ? `${book.name}: Kapitel wählen`
+    : pick.from && pick.to === null ? "Noch einen Vers antippen für einen Bereich – oder Live"
+    : pick.from ? "Live drücken, oder neu wählen" : "Vers antippen (oder ganzes Kapitel)";
+
+  const grid = $("bp-grid");
+  if (step === "books") {
+    grid.className = "bp-grid bp-books";
+    grid.replaceChildren(...BIBLE_TESTAMENTS.map(([testament, title]) => {
+      const books = data.books.filter(entry => entry.testament === testament);
+      const group = document.createElement("div");
+      group.className = `bp-testament bp-${testament}`;
+      group.setAttribute("role", "group");
+      group.setAttribute("aria-label", title);
+      group.hidden = !books.length;
+      const head = Object.assign(document.createElement("div"), { className: "bp-testament-title", textContent: title });
+      const keys = document.createElement("div");
+      keys.className = "bp-keys";
+      keys.append(...books.map(entry => biblePickKey(entry.short, {
+        class: "bp-book", "data-bp-book": entry.code, "data-genre": entry.genre,
+        "aria-label": entry.name, title: `${entry.name} (${(data.genres.find(g => g.key === entry.genre) || {}).name || ""})`,
+      })));
+      group.append(head, keys);
+      return group;
+    }), bibleGenreLegend(data));
+  } else if (step === "chapters") {
+    grid.className = "bp-grid bp-numbers";
+    grid.replaceChildren(...book.verses.map((_count, index) => biblePickKey(String(index + 1), {
+      class: "bp-num", "data-bp-chapter": String(index + 1), "aria-label": `${book.name} ${index + 1}`,
+    })));
+  } else {
+    const count = book.verses[pick.chapter - 1] || 0;
+    const first = pick.from ? (pick.to ? Math.min(pick.from, pick.to) : pick.from) : 0;
+    const last = pick.from ? (pick.to ? Math.max(pick.from, pick.to) : pick.from) : -1;
+    grid.className = "bp-grid bp-numbers";
+    grid.replaceChildren(...Array.from({ length: count }, (_, index) => {
+      const n = index + 1;
+      const chosen = n >= first && n <= last;
+      return biblePickKey(String(n), {
+        class: "bp-num" + (chosen ? " chosen" : "") + (n === first || n === last ? " edge" : ""),
+        "data-bp-verse": String(n), "aria-pressed": String(chosen), "aria-label": `Vers ${n}`,
+      });
+    }));
+  }
+}
+
+function bibleGenreLegend(data) {
+  const legend = document.createElement("div");
+  legend.className = "bp-legend";
+  legend.setAttribute("aria-hidden", "true");
+  const used = new Set(data.books.map(book => book.genre));
+  legend.append(...data.genres.filter(genre => used.has(genre.key)).map(genre => {
+    const chip = Object.assign(document.createElement("span"), { className: "bp-genre", textContent: genre.name });
+    chip.dataset.genre = genre.key;
+    return chip;
+  }));
+  return legend;
+}
+
+// The choice goes into the field; the preview follows at once.
+function applyBiblePick() {
+  const ref = bibleReferenceOf(biblePickBook(), BIBLE.pick.chapter, BIBLE.pick.from, BIBLE.pick.to);
+  BIBLE.pick.ref = ref;
+  if (ref) {
+    $("bible-ref").value = ref;
+    clearTimeout(BIBLE.lookupTimer);
+    lookupBible(ref);
+  }
+  renderBiblePicker();
+}
+
+function biblePickGo(step) {
+  const pick = BIBLE.pick;
+  if (step === "books") Object.assign(pick, { book: null, chapter: null, from: null, to: null, ref: "" });
+  else if (step === "chapters") Object.assign(pick, { chapter: null, from: null, to: null, ref: "" });
+  else if (step === "verses") Object.assign(pick, { from: null, to: null, ref: "" });
+  renderBiblePicker();
+}
+
+function biblePickBack() {
+  const step = $("bible-picker").dataset.step;
+  biblePickGo(step === "verses" ? "chapters" : "books");
+}
+
+function onBiblePickerClick(event) {
+  const target = event.target.closest("button");
+  if (!target || target.disabled) return;
+  const pick = BIBLE.pick;
+  if (target.dataset.bpGo) return biblePickGo(target.dataset.bpGo);
+  if (target.dataset.bpBook) {
+    const book = BIBLE.books.books.find(entry => entry.code === target.dataset.bpBook);
+    Object.assign(pick, { book: book.code, chapter: null, from: null, to: null, ref: "" });
+    if (book.verses.length === 1) pick.chapter = 1;   // Judas, Obadja ...: straight to the verses
+    return renderBiblePicker();
+  }
+  if (target.dataset.bpChapter) {
+    Object.assign(pick, { chapter: Number(target.dataset.bpChapter), from: null, to: null, ref: "" });
+    return renderBiblePicker();
+  }
+  if (target.dataset.bpVerse) {
+    Object.assign(pick, bibleVerseTap(pick, Number(target.dataset.bpVerse)));
+    return applyBiblePick();
+  }
+}
+
+async function loadBibleBooks() {
+  const status = BIBLE.status;
+  const id = status && status.translation ? status.translation.id : null;
+  if (!id) {
+    BIBLE.books = null;
+    BIBLE.booksFor = null;
+    return renderBiblePicker();
+  }
+  if (BIBLE.booksFor === id) return;
+  BIBLE.booksFor = id;
+  const result = await api("GET", "/bible/books");
+  if (BIBLE.booksFor !== id) return;   // another translation meanwhile
+  BIBLE.books = result.ok && result.data.ok !== false ? result.data : null;
+  if (!BIBLE.books) BIBLE.booksFor = null;
+  renderBiblePicker();
 }
 
 // ---- server ---------------------------------------------------------------------
@@ -208,6 +422,7 @@ async function loadBibleStatus() {
   BIBLE.status = result.data;
   if (!BIBLE.live) BIBLE.live = result.data.live;
   renderBible();
+  loadBibleBooks();
 }
 
 async function followBibleLive() {
@@ -389,6 +604,7 @@ async function saveBibleSettings(changes) {
   BIBLE.status = result.data;
   renderBibleDialog();
   renderBible();
+  loadBibleBooks();
   if (typeof refreshObsStatus === "function") refreshObsStatus();
 }
 
@@ -471,7 +687,9 @@ function showBibleObsPlan(result) {
   lcd.hidden = false;
   if (result.data.ready) {
     lcd.className = "update-lcd ok";
-    lcd.textContent = "Alles eingerichtet: „Bibel (Mixer)“ ist in Cam 1 und Cam 2.";
+    const notes = result.data.steps.map(step => `• ${step.text}`);
+    lcd.replaceChildren(...[`Alles eingerichtet: „Bibel (Mixer)“ ist in ${(result.data.scenes || []).length} Szenen.`, ...notes]
+      .map(text => Object.assign(document.createElement("div"), { textContent: text })));
     $("bd-obs-apply").hidden = true;
     return;
   }
@@ -483,7 +701,7 @@ function showBibleObsPlan(result) {
     line.textContent = text;
     return line;
   }));
-  $("bd-obs-apply").hidden = BIBLE.manage === false || !result.data.steps.some(step => step.do !== "missing-scene");
+  $("bd-obs-apply").hidden = BIBLE.manage === false || !result.data.steps.some(step => !["missing-scene", "skip"].includes(step.do));
 }
 
 async function applyBibleObs() {
@@ -515,7 +733,14 @@ function initBible() {
     const doc = $("bible-frame").contentDocument;
     if (doc && doc.readyState === "complete" && doc.URL.includes("overlay/bible.html")) frameLoaded();
   } catch (_) {}
-  $("bible-ref").addEventListener("input", scheduleBibleLookup);
+  $("bible-ref").addEventListener("input", () => {
+    // Typed over the picker's choice: its verses are no longer what the field says.
+    if (BIBLE.pick.ref && $("bible-ref").value.trim() !== BIBLE.pick.ref) {
+      Object.assign(BIBLE.pick, { from: null, to: null, ref: "" });
+      renderBiblePicker();
+    }
+    scheduleBibleLookup();
+  });
   $("bible-ref").addEventListener("keydown", event => {
     if (event.key === "Escape") {
       $("bible-ref").value = "";
@@ -538,6 +763,18 @@ function initBible() {
     if (chip) turnBiblePage({ index: Number(chip.dataset.biblePage) });
   });
   $("bible-clear").addEventListener("click", clearBible);
+  $("bp-grid").addEventListener("click", onBiblePickerClick);
+  $("bp-crumbs").addEventListener("click", onBiblePickerClick);
+  $("bp-back").addEventListener("click", biblePickBack);
+  $("bp-whole").addEventListener("click", () => {
+    Object.assign(BIBLE.pick, { from: null, to: null });
+    applyBiblePick();
+  });
+  $("bp-live").addEventListener("click", () => {
+    const value = $("bible-ref").value.trim() || BIBLE.pick.ref;
+    clearTimeout(BIBLE.lookupTimer);
+    showBible(value);
+  });
   document.querySelectorAll("[data-bible-cam]").forEach(key => key.addEventListener("click", () => pressBibleCam(key)));
   $("bible-settings-btn").addEventListener("click", () => openBibleDialog(false));
   $("bible-translation").addEventListener("change", async event => {

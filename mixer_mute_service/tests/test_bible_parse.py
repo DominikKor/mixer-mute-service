@@ -6,7 +6,7 @@ clear reasons for everything else. Nothing here needs a translation."""
 
 import unittest
 
-from app.bible.books import BOOKS, BY_CODE, find_book, normalize
+from app.bible.books import BOOKS, BY_CODE, find_book, genre_of, grid_label, normalize, testament_of
 from app.bible.errors import BibleError
 from app.bible.parse import MAX_REFERENCE_LENGTH, MAX_REFERENCES, parse, parse_one
 
@@ -30,6 +30,29 @@ class BookTests(unittest.TestCase):
             for written in {book.name, book.short, book.name.upper(), book.short.replace(". ", ""), *book.aliases}:
                 with self.subTest(book=book.code, written=written):
                     self.assertEqual(find_book(written).book, book)
+
+    def test_every_book_parses_as_the_picker_writes_it(self):
+        """The book picker writes "<name> <chapter>,<verse>-<verse>"; every
+        book, also "4. Mose" / "5. Mose" (the number used to be only 1-3)."""
+        for book in BOOKS:
+            for written in (book.name, book.short, grid_label(book)):
+                for reference in (f"{written} 2", f"{written} 2,3", f"{written} 2,3-5"):
+                    with self.subTest(reference=reference):
+                        self.assertEqual(parse(reference)[0].book, book)
+        self.assertEqual(spans("4. Mose 6,24-26"), [("NUM", [(6, 24, 6, 26)])])
+        self.assertEqual(spans("5Mo 6,4"), [("DEU", [(6, 4, 6, 4)])])
+        self.assertEqual(spans("Joh 3,16; 4,1"), [("JHN", [(3, 16, 3, 16)]), ("JHN", [(4, 1, 4, 1)])])
+
+    def test_picker_genres_and_labels(self):
+        self.assertEqual([genre_of(code) for code in ("GEN", "DEU", "JOS", "EST", "JOB", "SNG", "ISA", "DAN", "HOS",
+                                                      "MAL", "MAT", "JHN", "ACT", "ROM", "PHM", "HEB", "JUD", "REV")],
+                         ["law", "law", "history", "history", "poetry", "poetry", "major-prophets", "major-prophets",
+                          "minor-prophets", "minor-prophets", "gospels", "gospels", "acts", "paul", "paul",
+                          "general-letters", "general-letters", "revelation"])
+        self.assertEqual(sum(testament_of(book.code) == "at" for book in BOOKS), 39)
+        self.assertEqual([grid_label(BY_CODE[c]) for c in ("GEN", "1CO", "1TH", "PSA", "REV")],
+                         ["1Mo", "1Kor", "1Thess", "Ps", "Offb"])
+        self.assertLessEqual(max(len(grid_label(book)) for book in BOOKS), 6)
 
     def test_no_alias_belongs_to_two_books(self):
         seen = {}

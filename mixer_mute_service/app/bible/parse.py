@@ -79,7 +79,7 @@ def format_spans(spans) -> str:
 
 
 _DASH = r"\s*(?:-|–|—|bis)\s*"
-_BOOK_RE = re.compile(r"^\s*((?:[1-3]|iii|ii|i)\s*\.?\s*)?([a-zäöüß][a-zäöüß.]*(?:\s+[a-zäöüß][a-zäöüß.]*)?)\s*(.*)$",
+_BOOK_RE = re.compile(r"^\s*((?:[1-5]|iii|ii|i)\s*\.?\s*)?([a-zäöüß][a-zäöüß.]*(?:\s+[a-zäöüß][a-zäöüß.]*)?)\s*(.*)$",
                       re.IGNORECASE)
 _NUM = r"(\d{1,3})"
 

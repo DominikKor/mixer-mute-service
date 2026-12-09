@@ -5,7 +5,7 @@
     store.py      translations stored on the service (offline) and their import
     pages.py      a passage in pages for the lower third / full slide
     service.py    settings, the live passage and page, the OBS source in use
-    obs_setup.py  the OBS browser source in the camera scenes
+    obs_setup.py  the OBS browser source in every scene
     online.py     a web API as fallback (BIBLE_API_URL)
 """
 

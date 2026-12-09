@@ -30,7 +30,7 @@ COMPANION_BUTTONS = [
 # (Cam 2 Live twice, PC2 Live three times, Start/Ende twice). Since v10 only
 # the native key is in Steuerung; program rows, shortcuts and own keys that
 # still name an old ID run the native key.
-BUTTON_ALIASES = {
+_V10_ALIASES = {
     "cam1-live": "native-obs-cam1-live",
     "cam2-live-top": "native-obs-cam2-live",
     "cam2-live-bottom": "native-obs-cam2-live",
@@ -40,12 +40,19 @@ BUTTON_ALIASES = {
     "start": "native-obs-start",
     "ende": "native-obs-end",
 }
+# v14: "Bibel Cam1/Cam2 Beamer" are one key, "Bibeltext live" (the scene on
+# air). Companion buttons, program rows, shortcuts and own keys that still
+# name an old ID run it.
+BIBLE_LIVE_ID = "native-obs-bible-live"
+_V14_ALIASES = {"native-obs-bible-cam1": BIBLE_LIVE_ID, "native-obs-bible-cam2": BIBLE_LIVE_ID}
+BUTTON_ALIASES = {**_V10_ALIASES, **_V14_ALIASES}
 # How those old keys came in the catalog (all in the OBS category): one the
 # user renamed or moved is kept as an own key (see _merge_duplicate_obs_keys).
 _OLD_DUPLICATE_LABELS = {
     "cam1-live": "Cam 1 Live", "cam2-live-top": "Cam 2 Live", "cam2-live-bottom": "Cam 2 Live",
     "pc2-live-top-left": "PC2 Live", "pc2-live-top-right": "PC2 Live", "cam1-toggle": "Cam1 ein/aus",
     "start": "Start", "ende": "Ende",
+    "native-obs-bible-cam1": "Bibel Cam1 Beamer", "native-obs-bible-cam2": "Bibel Cam2 Beamer",
 }
 
 _SHELLY_BUTTONS = [
@@ -125,8 +132,10 @@ NATIVE_BUTTONS.extend([
     {"id": "native-obs-cam1-presentation", "label": "Cam 1 & Präsi", "kind": "native", "category_id": "obs", "native_action": {"type": "obs-scene", "scene": "Cam 1 & Droidcam"}},
     {"id": "native-obs-cam2-presentation", "label": "Cam 2 & Präsi", "kind": "native", "category_id": "obs", "native_action": {"type": "obs-scene", "scene": "Cam 2 & Droidcam"}},
     {"id": "native-obs-picture", "label": "Bild", "kind": "native", "category_id": "obs", "native_action": {"type": "obs-scene", "scene": "Bild / Gebet"}},
-    {"id": "native-obs-bible-cam1", "label": "Bibel Cam1 Beamer", "kind": "native", "category_id": "obs", "native_action": {"type": "obs-overlay-toggle", "scene": "Cam 1", "source": "@bibel", "hide_beamer_while_shown": True, "preview_after": "Cam 2"}},
-    {"id": "native-obs-bible-cam2", "label": "Bibel Cam2 Beamer", "kind": "native", "category_id": "obs", "native_action": {"type": "obs-overlay-toggle", "scene": "Cam 2", "source": "@bibel", "hide_beamer_while_shown": True, "preview_after": "Cam 1"}},
+    # v14: one key shows / hides the Bible text in the scene on air ("@live",
+    # app/native_controls.py _overlay_toggle); it never cuts. It replaces
+    # "Bibel Cam1/Cam2 Beamer" (their IDs are aliases, BUTTON_ALIASES).
+    {"id": BIBLE_LIVE_ID, "label": "Bibeltext live", "kind": "native", "category_id": "obs", "native_action": {"type": "obs-overlay-toggle", "scene": "@live", "source": "@bibel", "hide_beamer_while_shown": True}},
     # v10: Companion's "Übergang Langsam/Schneller": OBS's transition time.
     {"id": "native-obs-transition-slower", "label": "Übergang Langsamer", "kind": "native", "category_id": "obs", "native_action": {"type": "obs-transition-adjust", "delta": 50}},
     {"id": "native-obs-transition-faster", "label": "Übergang Schneller", "kind": "native", "category_id": "obs", "native_action": {"type": "obs-transition-adjust", "delta": -50}},
@@ -256,8 +265,9 @@ def _stored_label(value) -> bool:
 # Bibel keys put the other camera in the OBS preview, as in Companion. v12
 # removes the Overall keys (_remove_overall_keys). v13: the Bibel keys switch
 # "@bibel", our own Bible overlay (BibleShow until a translation is installed,
-# app/bible/service.py).
-_NATIVE_CATALOG_VERSION = 13
+# app/bible/service.py). v14: the two Bibel keys become one, "Bibeltext
+# live", in the scene on air (_merge_duplicate_obs_keys with _V14_ALIASES).
+_NATIVE_CATALOG_VERSION = 14
 _NATIVE_CATALOG_V3_IDS = {
     "native-artnet-start-up", "native-artnet-start-down",
     "native-artnet-steps-up", "native-artnet-steps-down",
@@ -269,7 +279,7 @@ _NATIVE_CATALOG_V6_IDS = {"beamer-power-off", "beamer-power-on"}
 _NATIVE_CATALOG_V9_IDS = {
     "native-obs-cam1-cam2-small", "native-obs-cam2-cam1-small", "native-obs-droidcam-live",
     "native-obs-cam1-presentation", "native-obs-cam2-presentation", "native-obs-picture",
-    "native-obs-bible-cam1", "native-obs-bible-cam2",
+    BIBLE_LIVE_ID,   # was "Bibel Cam1/Cam2 Beamer" (v9 to v13)
 }
 _NATIVE_CATALOG_V10_IDS = {"native-obs-transition-slower", "native-obs-transition-faster"}
 
@@ -346,11 +356,12 @@ def resolve_alias(button_id: str) -> str:
     return BUTTON_ALIASES.get(button_id, button_id)
 
 
-def _merge_duplicate_obs_keys(buttons: List[dict]) -> List[dict]:
-    """v10: each old duplicate OBS key leaves Steuerung, unless the user made
-    it their own:
-    - its native key is gone (the user deleted it): the first old key becomes
-      the native key in its place, keeping its label and category;
+def _merge_duplicate_obs_keys(buttons: List[dict], aliases: dict = _V10_ALIASES) -> List[dict]:
+    """v10 (v14 with _V14_ALIASES): each old duplicate OBS key leaves
+    Steuerung, unless the user made it their own:
+    - its native key is gone (the user deleted it, or it is new): the first
+      old key becomes the native key in its place, keeping its category and
+      the label the user gave it (an unchanged one takes the catalog's);
     - the user renamed it or moved it to another category: it stays where it
       is, with its label, as an own key that runs the native key;
     - otherwise it is dropped (the native key is there).
@@ -358,14 +369,17 @@ def _merge_duplicate_obs_keys(buttons: List[dict]) -> List[dict]:
     present = {button.get("id") for button in buttons}
     merged = []
     for button in buttons:
-        target = BUTTON_ALIASES.get(button.get("id"))
+        target = aliases.get(button.get("id"))
         if target is None:
-            if button.get("kind") == "companion" and button.get("target_button_id") in BUTTON_ALIASES:
-                button["target_button_id"] = BUTTON_ALIASES[button["target_button_id"]]
+            if button.get("kind") == "companion" and button.get("target_button_id") in aliases:
+                button["target_button_id"] = aliases[button["target_button_id"]]
             merged.append(button)
         elif target not in present:
             present.add(target)
-            merged.append({**button, "id": target, "kind": "native",
+            label = button.get("label")
+            if label == _OLD_DUPLICATE_LABELS[button["id"]]:
+                label = COMPANION_BUTTONS_BY_ID[target]["label"]
+            merged.append({**button, "id": target, "kind": "native", "label": label,
                            "native_action": deepcopy(COMPANION_BUTTONS_BY_ID[target]["native_action"])})
         elif (button.get("label") != _OLD_DUPLICATE_LABELS[button["id"]]
               or button.get("category_id") != "obs"):
@@ -510,6 +524,8 @@ class CompanionButtonStore:
                     buttons = _merge_duplicate_obs_keys(buttons)
                 if self._catalog_version < 12:
                     buttons, categories, self.removed_overall_keys = _remove_overall_keys(buttons, categories)
+                if self._catalog_version < 14:
+                    buttons = _merge_duplicate_obs_keys(buttons, _V14_ALIASES)
                 self._catalog_version = _NATIVE_CATALOG_VERSION
                 migrated = True
             category_ids = {item["id"] for item in categories}
@@ -712,9 +728,9 @@ class CompanionButtonStore:
             self._persist()
 
 
-# The overlay sources the Bibel keys switch, for their live state in GET
-# /obs/status: (scene, source) pairs; "@bibel" is resolved when OBS is asked
-# (app/obs_status.py).
+# The overlay sources the Bibel key switches, for its live state in GET
+# /obs/status: (scene, source) pairs; "@live" is the scene on air and
+# "@bibel" is resolved when OBS is asked (app/obs_status.py).
 OVERLAY_SOURCES = sorted({
     (button["native_action"]["scene"], button["native_action"]["source"])
     for button in COMPANION_BUTTONS if button.get("native_action", {}).get("type") == "obs-overlay-toggle"

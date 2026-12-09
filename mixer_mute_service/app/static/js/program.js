@@ -1713,7 +1713,7 @@ async function showBibleReference(itemId, reference, element) {
   const result = await api("POST", `/program/items/${encodeURIComponent(itemId)}/bible/show`, { reference });
   element.removeAttribute("aria-busy");
   if (!result.ok || result.data.ok === false) toast(result.data.reason || "Bibelvers konnte nicht angezeigt werden", false);
-  else toast(`${(result.data.current && result.data.current.label) || reference} live · mit „Bibel Cam“ einblenden`, true);
+  else toast(`${(result.data.current && result.data.current.label) || reference} live · mit „Bibeltext live“ einblenden`, true);
   if (typeof applyBibleLive === "function" && result.data && result.data.version !== undefined) applyBibleLive(result.data);
 }
 

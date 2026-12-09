@@ -93,7 +93,7 @@ class CatalogTests(unittest.TestCase):
             path = Path(folder) / "buttons.json"
             store = CompanionButtonStore(path, COMPANION_BUTTONS)
             stored = json.loads(path.read_text(encoding="utf-8"))
-        self.assertEqual(stored["native_catalog_version"], 13)
+        self.assertEqual(stored["native_catalog_version"], 14)
         self.assertEqual([c["id"] for c in stored["categories"]], ["beamer", "obs"])
         self.assertEqual(store.removed_overall_keys, [])
 
@@ -103,7 +103,7 @@ class MigrationTests(unittest.TestCase):
         stored = v11_store()
         with self.assertLogs("mixer.companion_buttons", "INFO") as logs:
             store, again, migrated = migrate(stored)
-        self.assertEqual(migrated["native_catalog_version"], 13)
+        self.assertEqual(migrated["native_catalog_version"], 14)
         removed = {"native-overall-predigt", "native-overall-gebet", "native-overall-ende", RUNS_OVERALL["id"]}
         # Everything else stays exactly as it was, in its order.
         self.assertEqual(migrated["buttons"], [b for b in stored["buttons"] if b["id"] not in removed])
@@ -301,12 +301,13 @@ class SharedBehaviourTests(unittest.IsolatedAsyncioTestCase):
             native_controls=SimpleNamespace(press=press),
             camera_program=SimpleNamespace(cancel=lambda: cancelled.append(1)),
         )))
-        for button_id in ("native-obs-picture", "native-obs-cam1-live", "native-obs-bible-cam2"):
+        for button_id in ("native-obs-picture", "native-obs-cam1-live"):
             await actions.press_native(request, button_id, COMPANION_BUTTONS_BY_ID[button_id]["native_action"])
-        self.assertEqual(len(cancelled), 3)
-        for button_id in ("native-obs-cam1-toggle", "beamer-hide"):
+        self.assertEqual(len(cancelled), 2)
+        # "Bibeltext live" never cuts: a camera cut a row still waits for goes on.
+        for button_id in ("native-obs-cam1-toggle", "beamer-hide", "native-obs-bible-live"):
             await actions.press_native(request, button_id, COMPANION_BUTTONS_BY_ID[button_id]["native_action"])
-        self.assertEqual(len(cancelled), 3, "keys that do not change the program leave it alone")
+        self.assertEqual(len(cancelled), 2, "keys that do not change the program leave it alone")
 
     def test_only_channel_and_group_keys_switch_mutes(self):
         self.assertTrue(actions.switches_mutes(GROUP_KEY))

@@ -21,7 +21,7 @@ from pydantic import ValidationError
 
 from ..camera_program import CAMERAS, DEFAULT_WAIT_SECONDS, obs_scene_names
 from ..bible.errors import BibleError
-from ..companion_buttons import COMPANION_BUTTONS_BY_ID
+from ..companion_buttons import BIBLE_LIVE_ID, COMPANION_BUTTONS_BY_ID
 from ..actions import (
     program_area_problems,
     program_conflict_error,
@@ -38,7 +38,6 @@ from ..row_files import (KEY_PREFIX, STEP_BIBLE, STEP_FREEZE, STEP_SONG, STEP_UN
                          step_profile, streaming_pc_ips)
 from ..models import ProgramItemRequest, ShortcutRequest
 from ..program_file import Names, annotate, resolve
-from .. import native_controls
 from ..native_controls import NativeControlError
 from .bible import send_screens, show_key
 from ..fade_mutes import hold_for_row
@@ -327,7 +326,7 @@ async def program_obs_scenes():
 @router.post("/program/items/{item_id}/bible/show")
 async def show_program_bible(item_id: str, request: Request, body: dict = Body(...)):
     """One of a row's references (its key under the Bibel field) live: the
-    page of the Bible overlay (OBS shows it with "Bibel Cam N") and the same
+    page of the Bible overlay (OBS shows it with "Bibeltext live") and the same
     page on the screens of the row's Bibeltext Desktop keys."""
     reference = body.get("reference") if isinstance(body, dict) else None
     if not isinstance(reference, str) or not reference.strip():
@@ -363,27 +362,13 @@ def _bible_screens(request: Request, item: dict) -> list:
     return list(dict.fromkeys(step for step in item.get("desktop") or [] if _bible_step_profile(request, step)))
 
 
-# The "Bibel Cam N" keys (app/companion_buttons.py): "@bible" uses the one
-# whose camera scene is on air.
-BIBLE_KEYS = ("native-obs-bible-cam1", "native-obs-bible-cam2")
-
-
 async def _bible_on_air(request: Request):
-    """Row step "Bibel einblenden": the Bible overlay shown in the camera
-    scene that is on air (that scene's "Bibel Cam N" key, set to shown, so
-    the beamer hides as with the key). Another scene on air: refused, never
-    a cut to a camera the operator did not choose."""
-    try:
-        answer = await asyncio.to_thread(native_controls._obs_request, native_controls.OBS_HOST, native_controls.OBS_PORT,
-                                         "GetCurrentProgramScene")
-    except NativeControlError as exc:
-        return {"ok": False, "reason": f"OBS not reachable: {exc}"}, 503
-    scene = answer.get("currentProgramSceneName")
-    for button_id in BIBLE_KEYS:
-        action = COMPANION_BUTTONS_BY_ID[button_id]["native_action"]
-        if action.get("scene") == scene:
-            return await press_native(request, button_id, {**action, "set": True})
-    return {"ok": False, "reason": f"Bibel einblenden: „{scene}“ ist keine Kamera-Szene mit Bibel-Taste"}, 409
+    """Row step "Bibel einblenden": the Bible overlay shown in the scene on
+    air, whatever it is, through the "Bibeltext live" key set to shown (so
+    the beamer hides as with the key). Never a cut; refused when that scene
+    has no Bible source or no passage is chosen."""
+    action = COMPANION_BUTTONS_BY_ID[BIBLE_LIVE_ID]["native_action"]
+    return await press_native(request, BIBLE_LIVE_ID, {**action, "set": True})
 
 
 @router.get("/program/status")
@@ -723,7 +708,7 @@ async def _run_content(request, item, problems, guarded, done, linked_actions, r
         done("bible", True)
 
     # A row with a passage puts it live at its start (the operator then shows
-    # it with "Bibel Cam N" or the step "@bible"); its Bibeltext keys show it.
+    # it with "Bibeltext live" or the step "@bible"); its Bibeltext keys show it.
     # A row without one leaves the passage, but no longer on the last row's screens.
     bible_task = asyncio.ensure_future(guarded("bible", load_bible)) if item.get("bible") else None
     if bible_task is None and service is not None and service.source_row not in (None, item.get("id")):

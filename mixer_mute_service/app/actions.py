@@ -42,10 +42,10 @@ PROGRAM_ACTION_FIELDS = ("playback", "translation", "lyrics")
 # unknown keys).
 _AGENT_EXCLUDED_FIELDS = {"target_ip", "fade", "fade_seconds", "mixer_channels", "monitors", "mission_spotlight"}
 AUDIO_FADE_FULL_DB = 0.0  # audio fades always go up to full player volume
-# Catalog actions that change what OBS has on air.
-_OBS_PROGRAM_ACTIONS = {"obs-scene", "obs-live", "obs-overlay-toggle"}
+# Catalog actions that cut to another OBS scene ("Bibeltext live" never cuts).
+_OBS_PROGRAM_ACTIONS = {"obs-scene", "obs-live"}
 # ... and every action that changes what GET /obs/status reports.
-_OBS_STATUS_ACTIONS = _OBS_PROGRAM_ACTIONS | {"obs-transition-adjust"}
+_OBS_STATUS_ACTIONS = _OBS_PROGRAM_ACTIONS | {"obs-overlay-toggle", "obs-transition-adjust"}
 
 
 # -- keys ------------------------------------------------------------------
