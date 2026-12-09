@@ -50,6 +50,28 @@ makes one miss a share of the calls (a Shelly on poor Wi-Fi), `--fake-cameras` a
 cameras when the data folder has none (10.255.0.x, not in the mixer LAN; no picture, PTZ
 keys and presets work against the fake VISCA).
 
+### Tests
+
+```bash
+pip install -r requirements-dev.txt
+python -m unittest discover -s tests -t . -v   # all modules, each in its own process
+python -m tests.test_url_clock                 # one module
+```
+
+No test reaches the network (guard in `tests/__init__.py`). Tests that open
+real Tk windows (desktop agent: song window, clock, slides) are skipped on
+macOS, where every Tk window makes the Python icon bounce in the Dock. To run
+them there, set `MIXER_TK_TESTS=1`:
+
+```bash
+MIXER_TK_TESTS=1 python -m unittest discover -s tests -t . -v
+```
+
+CI sets `REQUIRE_TK=1`: the Tk tests always run there, and a Python without
+tkinter fails instead of skipping. Make real Tk roots in tests only with
+`tests.helpers.make_tk_root`; it frees each root on the main thread when its
+test ends (a Tcl interpreter freed in another thread aborts Python).
+
 ## Web UI
 
 The service serves a single-page control panel at `/`, built for a 13-inch
