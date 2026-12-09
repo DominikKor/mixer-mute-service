@@ -559,6 +559,23 @@ function drawSongSlides(container, song, settings) {
   }));
 }
 
+// A song of the library with this title (case and spaces aside), or undefined.
+function songWithTitle(title) {
+  const key = String(title || "").trim().replace(/\s+/g, " ").toLowerCase();
+  return key ? SONG_LIST.find(song => String(song.title || "").trim().replace(/\s+/g, " ").toLowerCase() === key) : undefined;
+}
+
+// The library folder is needed to save: said when the window opens, not after
+// the whole text was typed. Also the hint under the title when the library has it.
+function syncNewSongSetup() {
+  const missing = !(SONG_SETTINGS && SONG_SETTINGS.library_path);
+  $("ns-setup").hidden = !missing;
+  $("ns-save").disabled = missing;
+  const same = songWithTitle($("ns-title").value);
+  $("ns-title-hint").hidden = !same;
+  $("ns-title-hint").textContent = same ? `Ein Lied „${same.title}“ gibt es schon in der Bibliothek.` : "";
+}
+
 function openNewSongDialog() {
   NEW_SONG.refrain = null;
   NEW_SONG.manualOrder = false;
@@ -567,6 +584,7 @@ function openNewSongDialog() {
   $("ns-ref-each").checked = true;
   $("ns-ref-end").checked = true;
   $("ns-error").hidden = true;
+  syncNewSongSetup();
   $("new-song-dialog").showModal();
   renderNewSong();
   $("ns-title").focus();
@@ -574,6 +592,8 @@ function openNewSongDialog() {
 
 $("song-new-btn").addEventListener("click", openNewSongDialog);
 $("ns-cancel").addEventListener("click", () => $("new-song-dialog").close());
+$("ns-open-settings").addEventListener("click", () => { $("new-song-dialog").close(); openSongDialog(); });
+$("ns-title").addEventListener("input", syncNewSongSetup);
 $("new-song-form").addEventListener("input", event => {
   if (event.target.id === "ns-order") NEW_SONG.manualOrder = true;
   if (event.target.name === "ns-refrain") {
@@ -601,7 +621,7 @@ $("new-song-form").addEventListener("submit", async event => {
     }, { timeout: 15000 });
     if (!result.ok || result.data.ok === false) {
       $("ns-error").hidden = false;
-      $("ns-error").textContent = result.data.reason || `HTTP ${result.status}`;
+      $("ns-error").textContent = failText(result);
       return;
     }
     $("new-song-dialog").close();

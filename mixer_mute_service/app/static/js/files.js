@@ -167,7 +167,7 @@ async function showFolder(path) {
   const result = await api("GET", `/files/browse?path=${encodeURIComponent(path)}`);
   $("fb-error").hidden = result.ok;
   if (!result.ok) {
-    $("fb-error").textContent = result.data.reason || `HTTP ${result.status}`;
+    $("fb-error").textContent = failText(result);
     if (path) return showFolder("");  // a remembered folder is gone: back to the drives
     return;
   }

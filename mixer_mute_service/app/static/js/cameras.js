@@ -692,17 +692,45 @@ async function duplicateDesktopProfile(profileId) {
   if (DESKTOP_PROFILES.some(p => p.id === result.data.id)) openProfileDialog(result.data.id);
 }
 
+// How many program rows run this Action Button in a step.
+function programRowsUsingProfile(profileId) {
+  return PROGRAM_ITEMS.filter(item => (item.desktop || []).some(step => stepProfileId(step) === profileId)).length;
+}
+
+// The fields the service takes to create an Action Button again (same ID).
+function profileRestoreBody(profile) {
+  const body = {
+    id: profile.id, title: profile.title, type: profile.type || "path", args: profile.args || [],
+    target_ip: profile.target_ip, fullscreen: !!profile.fullscreen, monitor: profile.monitor,
+    monitors: profile.monitors || [], position: profile.position,
+    fade: !!profile.fade, fade_seconds: profile.fade_seconds, mixer_channels: profile.mixer_channels || [],
+  };
+  if (body.type === "path") body.path = profile.path;
+  return body;
+}
+
 async function deleteDesktopProfile(profileId, anchor) {
   const profile = DESKTOP_PROFILES.find(p => p.id === profileId);
-  const question = `„${profile ? profile.title : profileId}“ löschen?`;
+  const used = programRowsUsingProfile(profileId);
+  const question = `„${profile ? profile.title : profileId}“ löschen?`
+    + (used ? ` Er wird in ${used === 1 ? "einem Programmpunkt" : `${used} Programmpunkten`} benutzt; dort fehlt dann der Schritt.` : "");
   if (!anchor || !anchor.isConnected || !(await confirmDelete(anchor, question))) return;
   const result = await api("DELETE", `/desktop/profiles/${encodeURIComponent(profileId)}`);
   if (!result.ok || result.data.ok === false) {
-    toast(result.data.reason || `HTTP ${result.status}`, false);
+    toast(failText(result), false);
     return;
   }
   DESKTOP_PROFILES_SIGNATURE = "";
   await refresh();
+  if (profile) {
+    toastAction(`Action Button „${profile.title}“ gelöscht`, "Rückgängig", async () => {
+      const back = await api("POST", "/desktop/profiles", profileRestoreBody(profile));
+      if (!back.ok || back.data.ok === false) { toast(failText(back), false); return; }
+      DESKTOP_PROFILES_SIGNATURE = "";
+      await refresh();
+      toast(`„${profile.title}“ wiederhergestellt`, true);
+    });
+  }
 }
 
 const ICON_PRESET_SAVE = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/></svg>`;

@@ -667,8 +667,8 @@ async function openBibleDialog(openImport) {
 async function saveBibleSettings(changes) {
   const result = await api("PUT", "/bible/settings", changes);
   if (!result.ok || result.data.ok === false) {
-    if ($("bible-dialog").open) bibleDialogError(result.data.reason || "Nicht gespeichert");
-    else toast(result.data.reason || "Nicht gespeichert", false);
+    if ($("bible-dialog").open) bibleDialogError(reasonText(result.data.reason || "Nicht gespeichert"));
+    else toast(reasonText(result.data.reason || "Nicht gespeichert"), false);
     renderBibleTranslations(true);
     return;
   }
@@ -709,7 +709,7 @@ async function importBibleTranslation() {
       data = { reason: "Dienst nicht erreichbar" };
     }
     if (!answer || !answer.ok || data.ok === false) {
-      error = `${file.name}: ${data.reason || `HTTP ${answer ? answer.status : 0}`}`;
+      error = `${file.name}: ${reasonText(data.reason || `HTTP ${answer ? answer.status : 0}`)}`;
       break;
     }
     installed.push(...(data.translations || [data.translation]));
@@ -732,7 +732,7 @@ async function importBibleTranslation() {
 async function deleteBibleTranslation(id) {
   if (!window.confirm(`Übersetzung „${id}“ von diesem Dienst entfernen?`)) return;
   const result = await api("DELETE", `/bible/translations/${encodeURIComponent(id)}`);
-  if (!result.ok || result.data.ok === false) return bibleDialogError(result.data.reason || "Nicht entfernt");
+  if (!result.ok || result.data.ok === false) return bibleDialogError(reasonText(result.data.reason || "Nicht entfernt"));
   await loadBibleStatus();
   renderBibleDialog();
 }

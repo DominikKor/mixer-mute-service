@@ -95,6 +95,21 @@ function normalizeYoutubeUrl(value) {
   return lowered !== value && isYoutubeUrl(lowered) ? lowered : value;
 }
 
+// A web address typed without "https://" ("www.gemeinde.de", "youtu.be/abc"):
+// the scheme is added. Only text that cannot be a Windows path or a file
+// name: it starts with "www." or has a path after the host ("host.de/seite").
+function normalizeWebAddress(value) {
+  const text = (value || "").trim();
+  if (!text || /\s/.test(text) || /^[A-Za-z][A-Za-z0-9+.-]*:/.test(text) || text.startsWith("\\")) return text;
+  const host = /^((?:www\.)?[a-z0-9-]+(?:\.[a-z0-9-]+)+)(?::\d{1,5})?(\/\S*|\?\S*|#\S*)?$/i.exec(text);
+  if (!host) return text;
+  const wwwOnly = /^www\./i.test(host[1]);
+  const tld = host[1].split(".").pop().toLowerCase();
+  if (!wwwOnly && !host[2]) return text;  // "intro.mp4": a file name
+  if (!wwwOnly && !/^[a-z]{2,24}$/.test(tld)) return text;
+  return "https://" + text;
+}
+
 // ---- the kind comes from the path ---------------------------------------------
 // Same rules as the service (app/profile_kind.py, which decides on saving;
 // tests/test_profile_kind.py checks both agree): a YouTube link is audio,
@@ -393,7 +408,7 @@ async function saveTargetPcs(event) {
   $("tp-save").disabled = true;
   const result = await api("PUT", "/target-pcs", { pcs });
   $("tp-save").disabled = false;
-  if (!result.ok || result.data.ok === false) return targetPcsError(result.data.reason || `HTTP ${result.status}`);
+  if (!result.ok || result.data.ok === false) return targetPcsError(failText(result));
   TARGET_PCS = result.data.pcs;
   for (const select of [$("pf-ip"), $("sg-ip")]) {
     if (select.options.length) fillTargetPcSelect(select, moves[select.value] || select.value);
@@ -425,6 +440,8 @@ function openProfileDialog(profileId) {
   $("pf-title").value = p.title;
   $("pf-id").value = existing ? existing.id : "";
   $("pf-id").disabled = !!existing;
+  $("pf-id-field").hidden = !existing;
+  $("pf-id-field").parentElement.classList.toggle("single", !existing);  // a new key's ID is made from its name; no need to ask for it
   $("pf-id").title = existing ? "Die ID eines bestehenden Action Buttons bleibt gleich" : "Wird aus dem Namen erzeugt";
   $("pf-path").value = profileTypeOf(p) === "path" ? p.path || "" : "";
   $("pf-args").value = (p.args || []).join("\n");
@@ -459,22 +476,30 @@ function syncMixerChannelsHint() {
     : "Leer: beim Weiter mutet die nächste Mute Gruppe den Kanal sofort, die Musik bricht ab";
 }
 
+// Another Action Button with this name (case and spaces aside), or undefined.
+function profileWithName(title, exceptId) {
+  const key = title.trim().replace(/\s+/g, " ").toLowerCase();
+  return DESKTOP_PROFILES.find(p => p.id !== exceptId && (p.title || "").trim().replace(/\s+/g, " ").toLowerCase() === key);
+}
+
 function readProfileForm() {
   const title = $("pf-title").value.trim();
   const id = $("pf-id").value.trim();
   const type = PROFILE_FORM.type;
-  const path = normalizeYoutubeUrl($("pf-path").value.trim());
+  const path = normalizeYoutubeUrl(normalizeWebAddress($("pf-path").value.trim()));
   const ip = $("pf-ip").value.trim();
   syncProfileForm();
   const kind = PROFILE_FORM.kind;
   const args = type === "path" && kind === "program"
     ? $("pf-args").value.split(/\r?\n/).map(a => a.trim()).filter(Boolean) : [];
   if (!title) return profileFormError("Bitte einen Namen eingeben.", $("pf-title"));
+  const sameName = profileWithName(title, PROFILE_FORM.mode === "edit" ? PROFILE_FORM.id : null);
+  if (sameName) return profileFormError(`Es gibt schon einen Action Button „${sameName.title}“. Bitte einen anderen Namen wählen, damit die beiden im Programm nicht verwechselt werden.`, $("pf-title"));
   if (!PROFILE_ID_RE.test(id)) return profileFormError("ID: nur Buchstaben, Ziffern, - und _ (max. 64).", $("pf-id"));
   if (type === "path") {
     const youtube = isYoutubeUrl(path);
     if (youtube && kind !== "audio") return profileFormError("Ein YouTube-Link spielt nur als Audio.", $("pf-path"));
-    if (!youtube && !isWebUrl(path) && !WIN_ABS_PATH_RE.test(path)) return profileFormError("Pfad: vollständiger Windows-Pfad, z. B. " + KIND_INFO[kind].placeholder.split(" oder ")[0] + (kind === "audio" ? ", oder ein YouTube-Link" : ""), $("pf-path"));
+    if (!youtube && !isWebUrl(path) && !WIN_ABS_PATH_RE.test(path)) return profileFormError("Pfad: vollständiger Windows-Pfad, z. B. " + KIND_INFO[kind].placeholder.split(" oder ")[0] + (kind === "audio" ? ", oder ein YouTube-Link" : "") + " – oder eine Webadresse (https://…)", $("pf-path"));
     if (kind === "program" && !/(\.exe|\*)$/i.test(path)) return profileFormError("Ein Programm muss auf eine .exe zeigen, mit * z. B. obs64*.exe.", $("pf-path"));
   }
   if (!IPV4_RE.test(ip)) return profileFormError("Bitte einen Ziel-PC wählen.", $("pf-ip"));
@@ -509,7 +534,7 @@ async function saveProfile(event) {
     : await api("POST", "/desktop/profiles", body);
   $("pf-save").disabled = false;
   if (!r.ok || r.data.ok === false) {
-    return profileFormError("Nicht gespeichert: " + (r.data.reason || `HTTP ${r.status}`));
+    return profileFormError("Nicht gespeichert: " + (failText(r)));
   }
   $("profile-dialog").close();
   toast(`${body.title}: ${edit ? "geändert" : "angelegt"}`, true);
@@ -691,7 +716,7 @@ async function saveSpotlightFolder(event) {
   $("ms-save").disabled = true;
   const result = await api("PUT", "/desktop/spotlight", { folder });
   $("ms-save").disabled = false;
-  if (!result.ok || result.data.ok === false) return spotlightFolderError("Nicht gespeichert: " + (result.data.reason || `HTTP ${result.status}`));
+  if (!result.ok || result.data.ok === false) return spotlightFolderError("Nicht gespeichert: " + (failText(result)));
   MISSION_SPOTLIGHT_FOLDER = result.data.folder;
   $("spotlight-dialog").close();
   toast("Mission-Spotlight-Ordner gespeichert", true);
@@ -703,6 +728,12 @@ $("pf-type").addEventListener("click", event => {
   if (key) pickProfileType(key.dataset.type);
 });
 $("pf-spotlight-edit").addEventListener("click", openSpotlightDialog);
+// "www.gemeinde.de" typed: https:// is added when the field is left, so the
+// person sees what is saved.
+$("pf-path").addEventListener("change", () => {
+  const fixed = normalizeWebAddress($("pf-path").value);
+  if (fixed !== $("pf-path").value.trim()) { $("pf-path").value = fixed; syncProfileForm(); }
+});
 $("spotlight-form").addEventListener("submit", saveSpotlightFolder);
 $("ms-cancel").addEventListener("click", () => $("spotlight-dialog").close());
 $("ms-folder").addEventListener("input", syncSpotlightDialog);

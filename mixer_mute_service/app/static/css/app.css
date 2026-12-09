@@ -2368,3 +2368,20 @@ body.stage-on .companion-grid button.ghost-key { min-height: 50px; }
 /* Not while that object is being created */
 #lights-body:has(.light-scene-create.visible) button.ghost-add[data-ghost-add="preset"],
 #groups-body:has(.person-create-row.visible) button.ghost-add[data-ghost-add="person"] { display: none; }
+
+/* ---- Editors: field errors, undo toast, create dialogs ---------------------- */
+.field-error { display: block; margin-top: 4px; font: 600 12px/1.35 var(--sans, inherit); color: #ff8576; }
+.pf-grid.single { grid-template-columns: 1fr; }
+#pf-id-field[hidden] { display: none; }
+.program-edit-cell input.invalid, .program-edit-cell select.invalid, .program-edit-cell textarea.invalid { outline: 2px solid var(--red); outline-offset: 1px; }
+.toast.toast-action { padding-right: 4px; }
+.toast.toast-action button {
+  min-height: 44px; min-width: 44px; padding: 0 14px; margin-left: 6px; border-radius: 6px;
+  font: 700 12px/1 var(--mono); letter-spacing: .04em; color: var(--lcd-text); cursor: pointer;
+}
+.ns-setup {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
+  padding: 10px 12px; border-radius: 8px; border: 1px solid #7a5a1c; background: rgba(240,180,40,.10); color: #f3d089; font-size: 13px; line-height: 1.4;
+}
+.ns-setup[hidden] { display: none; }
+.ns-setup button { min-height: 44px; min-width: 44px; padding: 0 14px; }
