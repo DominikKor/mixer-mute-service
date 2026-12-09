@@ -2,10 +2,13 @@
 app/row_files.py) and the web API fallback (app/bible/online.py).
 
 Verifies: a row with a Bibelverse field puts its passage live when it starts
-(the overlay's first page) and shows that page through its picture keys in
-the agent's song window (in a form the agent takes), sound keys still play;
+(the overlay's first page) and shows that page through its Bibeltext keys
+(type "bible", path "bible:") in the agent's song window (in a form the
+agent takes); picture keys show their own picture, sound keys still play;
 turning the page or clearing follows on those screens; a row without a
-passage no longer drives them. The step "@bible" shows the overlay in the
+passage no longer drives them. A Bibeltext key pressed by hand shows the
+live page (refused when nothing is live), follows paging, a new passage
+from the Bibel panel and clearing, and its stop hides it. The step "@bible" shows the overlay in the
 camera scene on air (refused for any other scene). The keys under an open
 row's field put one reference live. Rows check their references, shortcuts
 carry none. The old Lower Third path is gone: its steps become "@bible"
@@ -44,6 +47,8 @@ PROFILES = (
     f"      obs_output: true\n      obs_lower_third_source: Bibeltext\n"
     f"    monitor1:\n      title: Anzeige Monitor 1\n      kind: image\n      path: 'C:\\Bilder\\logo.png'\n"
     f"      target_ip: {BEAMER_PC}\n      monitor: 1\n      fullscreen: false\n"
+    f"    bibel:\n      title: Bibeltext Beamer\n      kind: image\n      path: 'bible:'\n"
+    f"      target_ip: {BEAMER_PC}\n      monitor: 2\n      fullscreen: true\n"
     f"    musik:\n      title: Musik Streaming\n      kind: audio\n      path: 'C:\\Musik\\bg.mp3'\n"
     f"      target_ip: {STREAMING_PC}\n"
 )
@@ -111,39 +116,40 @@ class Fixture:
 
 
 class BibleRowTests(unittest.TestCase):
-    def test_a_row_puts_its_passage_live_and_on_its_picture_keys(self):
+    def test_a_row_puts_its_passage_live_and_on_its_bibeltext_keys(self):
         with Fixture(self) as f:
-            item = f.create(bible="Ps 23", desktop=["monitor1", "musik", "beamer2"])
+            item = f.create(bible="Ps 23", desktop=["monitor1", "musik", "bibel"])
             answer = f.play(item)
             self.assertTrue(answer["ok"], answer)
             self.assertEqual(answer["areas"]["bible"], {"ok": True})
             live = f.live()
             self.assertEqual((live["value"], live["row"], live["page"], live["screens"]),
-                             ("Ps 23", item["id"], 0, ["monitor1", "beamer2"]))
+                             ("Ps 23", item["id"], 0, ["bibel"]))
             shown = f.sent("/song")
-            self.assertEqual([(pc, p["monitor"], p["fullscreen"]) for pc, p in shown],
-                             [(BEAMER_PC, 1, False), (BEAMER_PC, 2, True)])
+            self.assertEqual([(pc, p["monitor"], p["fullscreen"]) for pc, p in shown], [(BEAMER_PC, 2, True)])
             payload = shown[0][1]
             self.assertEqual(payload["title"], "Psalm 23,1–2")
             self.assertTrue(payload["text"].startswith("1 Ein Psalm Davids. Der HERR ist mein Hirte"))
             self.assertEqual(payload["copyright"], "TEST")
             if _valid_song_request is not None:
                 self.assertTrue(_valid_song_request(payload), payload)  # the agent takes it
-            self.assertEqual(f.sent("/display"), [])                      # instead of the keys' own files
+            # A picture key shows its own picture, also in a row with a passage.
+            self.assertEqual([(p["id"], p["path"]) for _, p in f.sent("/display")], [("monitor1", "C:\\Bilder\\logo.png")])
+            self.assertFalse(any(p.get("path") == "bible:" for _, _, p in f.agent), "bible: never reaches an agent")
             self.assertEqual([p["path"] for _, p in f.sent("/audio")], ["C:\\Musik\\bg.mp3"])  # sound still plays
             self.assertEqual(f.obs.sent("SetSceneItemEnabled"), [], "going live is not showing it in OBS")
 
-            # The next page follows on those screens, clearing hides them
+            # The next page follows on that screen, clearing hides it
             f.agent.clear()
             self.assertEqual(f.client.post("/bible/page", json={"delta": 1}).status_code, 200)
-            self.assertEqual([p["title"] for _, p in f.sent("/song")], ["Psalm 23,3–4"] * 2)
+            self.assertEqual([p["title"] for _, p in f.sent("/song")], ["Psalm 23,3–4"])
             f.agent.clear()
             f.client.post("/bible/clear")
-            self.assertEqual([p for _, p in f.sent("/song")], [{"action": "hide"}] * 2)
+            self.assertEqual([p for _, p in f.sent("/song")], [{"action": "hide"}])
 
     def test_a_row_without_a_passage_runs_its_keys_and_leaves_the_screens(self):
         with Fixture(self) as f:
-            f.play(f.create(bible="Joh 3,16", desktop=["monitor1"]))
+            f.play(f.create(bible="Joh 3,16", desktop=["bibel"]))
             f.agent.clear()
             self.assertTrue(f.play(f.create(desktop=["monitor1"]))["ok"])
             self.assertEqual((len(f.sent("/display")), f.sent("/song")), (1, []))
@@ -151,6 +157,38 @@ class BibleRowTests(unittest.TestCase):
             self.assertEqual((live["value"], live["screens"]), ("Joh 3,16", []), "the passage stays for the keys")
             f.client.post("/bible/page", json={"index": 0})
             self.assertEqual(f.sent("/song"), [], "the last row's screens are not driven any more")
+            # A Bibeltext key in a row without a passage shows the one that is live.
+            self.assertTrue(f.play(f.create(desktop=["bibel"]))["ok"])
+            self.assertEqual([p["title"] for _, p in f.sent("/song")], ["Johannes 3,16"])
+            self.assertEqual(f.live()["screens"], ["bibel"])
+
+    def test_a_bibeltext_key_by_hand(self):
+        with Fixture(self) as f:
+            r = f.client.post("/desktop/bibel/open")
+            self.assertEqual(r.status_code, 409)
+            self.assertIn("Erst eine Bibelstelle", r.json()["reason"])
+            self.assertEqual(f.agent, [], "nothing live: nothing sent")
+            f.client.post("/bible/show", json={"ref": "Ps 23"})
+            r = f.client.post("/desktop/bibel/open")
+            self.assertEqual(r.status_code, 200, r.text)
+            (pc, payload), = f.sent("/song")
+            self.assertEqual((pc, payload["monitor"], payload["title"]), (BEAMER_PC, 2, "Psalm 23,1–2"))
+            self.assertEqual((f.sent("/display"), f.live()["screens"]), ([], ["bibel"]))
+            # Paging and a new passage from the Bibel panel follow
+            f.agent.clear()
+            f.client.post("/bible/page", json={"delta": 1})
+            r = f.client.post("/bible/show", json={"ref": "Joh 3,16"})
+            self.assertEqual((r.status_code, r.json()["screens"]), (200, ["bibel"]))
+            self.assertEqual([p["title"] for _, p in f.sent("/song")], ["Psalm 23,3–4", "Johannes 3,16"])
+            # Its stop hides the song window; it no longer follows
+            f.agent.clear()
+            r = f.client.post("/desktop/bibel/close")
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertEqual([(pc, path, p) for pc, path, p in f.agent], [(BEAMER_PC, "/song", {"action": "hide"})])
+            self.assertEqual(f.live()["screens"], [])
+            f.agent.clear()
+            f.client.post("/bible/show", json={"ref": "Ps 23"})
+            self.assertEqual(f.sent("/song"), [])
 
     def test_a_wrong_reference_is_reported_and_the_other_steps_run(self):
         with Fixture(self) as f:
@@ -180,15 +218,15 @@ class BibleRowTests(unittest.TestCase):
 
     def test_key_under_an_open_rows_field(self):
         with Fixture(self) as f:
-            item = f.create(bible="Joh 1,1\nJoh 3,16", desktop=["monitor1", "musik"])
+            item = f.create(bible="Joh 1,1\nJoh 3,16", desktop=["monitor1", "bibel", "musik"])
             r = f.client.post(f"/program/items/{item['id']}/bible/show", json={"reference": "Joh 3,16"})
             self.assertEqual(r.status_code, 200, r.text)
-            self.assertEqual((r.json()["current"]["label"], r.json()["screens"]), ("Johannes 3,16", ["monitor1"]))
+            self.assertEqual((r.json()["current"]["label"], r.json()["screens"]), ("Johannes 3,16", ["bibel"]))
             (pc, payload), = f.sent("/song")
             self.assertEqual((pc, payload["title"]), (BEAMER_PC, "Johannes 3,16"))
             self.assertEqual(f.client.post("/program/items/nix/bible/show", json={"reference": "Ps 23"}).status_code, 404)
             self.assertEqual(f.client.post(f"/program/items/{item['id']}/bible/show", json={}).status_code, 400)
-            sound = f.create(bible="Ps 23", desktop=["musik"])
+            sound = f.create(bible="Ps 23", desktop=["musik", "monitor1"])
             r = f.client.post(f"/program/items/{sound['id']}/bible/show", json={"reference": "Ps 23"})
             self.assertEqual((r.status_code, r.json()["screens"]), (200, []), "the overlay only")
 

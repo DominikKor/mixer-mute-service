@@ -528,13 +528,23 @@ button.pc-edit-btn { flex-shrink: 0; min-height: 44px; padding: 0 14px; }
 .pf-input.invalid { outline: 2px solid var(--red); outline-offset: 1px; }
 textarea.pf-input { resize: vertical; min-height: 64px; }
 .pf-hint { font-size: 12px; color: var(--muted); }
-/* The kind of a profile comes from its path: a read-only label under the path */
+/* The key's type, chosen first: a file or link (the path field), or one of
+   the special keys that need no path (Mission Spotlight, the clock, the
+   Bible page). Four keys in a row; two by two where the dialog is narrow. */
+.pf-type { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+@media (max-width: 560px) { .pf-type { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.pf-type button { min-height: 44px; padding: 6px 8px; font-weight: 700; line-height: 1.15; }
+.pf-type button[aria-checked="true"] {
+  color: #fff; border-color: var(--sel-border); background: var(--sel-bg);
+  box-shadow: var(--sel-glow), inset 0 1px 0 rgba(255,255,255,.28), 0 2px 3px rgba(0,0,0,.55);
+}
+.pf-path-block { display: flex; flex-direction: column; gap: 12px; }
+/* The kind of a file or link comes from its path: a read-only label under the path */
 .pf-kind-row { display: flex; flex-direction: column; gap: 6px; margin-top: -4px; }
-/* The detected kind and, at the end of the line, "Eigene Uhr" (path "clock:"). */
-.pf-kind-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; }
-.pf-kind-line .pf-kind-detected { min-width: 0; }
-/* An action (puts "clock:" into the path); what the profile is shows the "Erkannt: Uhr" label. */
-button.pf-clock-btn { flex: 0 0 auto; min-height: 44px; margin-left: auto; padding: 0 14px; }
+/* A setting shown, not edited here (the Spotlight folder: "Ordner…" changes it) */
+.pf-input.pf-readonly { flex: 1; min-width: 0; display: flex; align-items: center; overflow-wrap: anywhere; color: var(--lcd-text); }
+.pf-input.pf-readonly.unset { color: var(--lcd-dim); font-style: italic; }
+#spotlight-dialog .pf-input, #spotlight-dialog .update-actions button { min-height: 44px; }
 .pf-kind-detected {
   align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
   font-size: 12px; font-weight: 700; color: #cfe2ff; background: rgba(79,156,255,.12); border: 1px solid rgba(79,156,255,.35);

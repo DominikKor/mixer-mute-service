@@ -27,7 +27,8 @@ from .companion_buttons import CATALOG_ONLY_IDS, COMPANION_BUTTONS_BY_ID, resolv
 from .display_agent import AgentError
 from .file_actions import (PLAYER_FAILURE_PREFIX, is_file_action, no_file_reason, run_file_action,
                            runs_from_network_share, spotlight_search)
-from .mission_spotlight import profile_path
+from .mission_spotlight import NO_FOLDER_REASON, profile_path, state_folder
+from .profile_kind import is_bible
 from .native_controls import NativeControlError
 from .profile_stops import program_row
 from .responses import Result, controller_result
@@ -157,6 +158,14 @@ async def show_profile(request: Request, profile_id: str) -> Result:
         return {"ok": False, "reason": "unknown desktop profile"}, 404
     if profile.kind == "audio":
         return {"ok": False, "reason": "audio profiles use the audio endpoint"}, 400
+    if is_bible(profile.path):
+        # The live Bible page in the song window of the key's PC and monitor;
+        # it follows paging and clearing from then on (app/api/bible.py).
+        from .api.bible import show_key  # api imports this module
+        return await show_key(request, profile_id)
+    path = profile_path(profile, folder=state_folder(request.app.state))
+    if not path:
+        return {"ok": False, "reason": NO_FOLDER_REASON}, 409
     if network_program(profile.kind, profile.path):
         return {"ok": False, "reason": "programs must be on the target PC, not on a network share"}, 400
     # The clock and web links only to an agent that knows them (app/agent_features.py).
@@ -167,8 +176,7 @@ async def show_profile(request: Request, profile_id: str) -> Result:
             return {"ok": False, "reason": reason, "update_agent": True}, 409
     cfg = request.app.state.cfg.desktop_display
     # Exactly the keys the agent expects (it rejects any other).
-    payload = {"id": profile_id, **profile.model_dump(exclude=_AGENT_EXCLUDED_FIELDS),
-               "path": profile_path(profile)}
+    payload = {"id": profile_id, **profile.model_dump(exclude=_AGENT_EXCLUDED_FIELDS), "path": path}
     # A document the agent shows page by page (app/documents.py): like an
     # image, also on several monitors; its start is answered once the first
     # page is on screen.
@@ -295,7 +303,10 @@ async def control_audio(request: Request, profile_id: str, action: str) -> Resul
         return {"ok": False, "reason": "profile is not an audio profile"}, 400
     if action not in ("play", "stop"):
         return {"ok": False, "reason": "unknown audio action"}, 404
-    payload = {"id": profile_id, "action": action, "path": profile_path(profile) if action == "play" else None}
+    path = profile_path(profile, folder=state_folder(request.app.state)) if action == "play" else None
+    if action == "play" and not path:
+        return {"ok": False, "reason": NO_FOLDER_REASON}, 409
+    payload = {"id": profile_id, "action": action, "path": path}
     if profile.fade:
         # Play fades in from silence to full volume (0 dB = mpv 100 %), stop
         # fades out again. The agent's protocol still names the level; it is

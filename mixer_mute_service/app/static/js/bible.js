@@ -6,7 +6,7 @@
 // Our own Bible overlay (app/bible/): a reference typed here (or a row's key
 // under its Bibelverse field) goes live as pages; OBS shows the live page
 // with the "Bibel Cam 1/2" keys (here too, with their live colours), the
-// display PCs of a row's picture keys show it as well. The screen on the left
+// screens of the Bibeltext Desktop keys show it as well. The screen on the left
 // is the overlay page itself (overlay/bible.html?preview), so it looks
 // exactly like OBS: "Vorschau" while a reference is typed and not live yet,
 // otherwise "Live" (what the overlay shows). The live state comes by

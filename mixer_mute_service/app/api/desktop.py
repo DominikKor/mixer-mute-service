@@ -16,7 +16,7 @@ from ..actions import control_audio, network_program, show_profile
 from ..config import DesktopProfileConfig, default_config_path
 from ..desktop_profiles import ProfileEditError, add_profile, delete_profile, duplicate_profile, update_profile
 from ..models import StagePreferenceRequest
-from ..profile_kind import profile_kind
+from ..profile_kind import PROFILE_TYPES, is_bible, is_clock, profile_kind, type_fields, type_of
 from ..profile_stops import close_profile
 from ..youtube import normalize_youtube_url
 from ..responses import fail, reply
@@ -34,12 +34,16 @@ async def desktop_profiles(request: Request):
     cfg = request.app.state.cfg.desktop_display
     return {
         "ready": display_agent.is_ready(cfg),
-        # Today's quarter and week, for Mission Spotlight profiles.
+        # Today's quarter and week, for Mission Spotlight profiles, and the
+        # one folder they all use.
         "mission_spotlight": mission_spotlight.current(),
+        "mission_spotlight_folder": mission_spotlight.state_folder(request.app.state),
         "profiles": [
             {
                 "id": profile_id,
                 "title": profile.title,
+                # path / spotlight / clock / bible: what the dialog offers (app/profile_kind.py).
+                "type": type_of(profile),
                 "kind": profile.kind,
                 "path": profile.path,
                 "args": profile.args,
@@ -51,7 +55,8 @@ async def desktop_profiles(request: Request):
                 "fade": profile.fade,
                 "fade_seconds": profile.fade_seconds,
                 "mission_spotlight": profile.mission_spotlight,
-                "resolved_path": mission_spotlight.profile_path(profile),
+                "resolved_path": mission_spotlight.profile_path(
+                    profile, folder=mission_spotlight.state_folder(request.app.state)),
             }
             for profile_id, profile in cfg.profiles.items()
         ],
@@ -89,16 +94,30 @@ async def _edit_config(request: Request, profile_id: str, edit, *args, out: Opti
 async def _save_profile(request: Request, profile_id: str, body: dict, create: bool):
     if not isinstance(body, dict):
         return fail("profile must be a JSON object", 400)
-    fields = {k: v for k, v in body.items() if k != "id"}
-    # The kind comes from the path (app/profile_kind.py); a kind sent by an
-    # older page only counts where the path says nothing.
-    fields["path"] = normalize_youtube_url(fields.get("path"))
-    path = fields.get("path") if isinstance(fields.get("path"), str) else ""
+    fields = {k: v for k, v in body.items() if k not in ("id", "type")}
     stored = None
     if not create:
         old = request.app.state.cfg.desktop_display.profiles.get(profile_id)
         stored = old.model_dump() if old is not None else None
-    fields["kind"] = profile_kind(path, bool(fields.get("mission_spotlight")), sent=fields.get("kind"), stored=stored)
+    profile_type = body.get("type")
+    if profile_type is not None and profile_type not in PROFILE_TYPES:
+        return fail(f"type must be one of {', '.join(PROFILE_TYPES)}", 400)
+    if profile_type in ("spotlight", "clock", "bible"):
+        # Picked in the dialog: no path from the user (the Spotlight folder
+        # is the service's setting); path and kind are fixed by the type.
+        if fields.get("path") or fields.get("kind") or fields.get("mission_spotlight") is not None:
+            return fail(f"type {profile_type}: no path, kind or mission_spotlight", 400)
+        fields.update(type_fields(profile_type, stored))
+    else:
+        # A file or link (or a page from before the types): the kind comes
+        # from the path (app/profile_kind.py); a kind sent by an older page
+        # only counts where the path says nothing.
+        fields["path"] = normalize_youtube_url(fields.get("path"))
+        path = fields.get("path") if isinstance(fields.get("path"), str) else ""
+        if profile_type == "path" and (fields.get("mission_spotlight") or is_clock(path) or is_bible(path)):
+            return fail("type path: a file or link (Mission Spotlight, Uhr and Bibeltext are types)", 400)
+        fields["kind"] = profile_kind(path, bool(fields.get("mission_spotlight")), sent=fields.get("kind"),
+                                      stored=stored)
     try:
         profile = DesktopProfileConfig(**fields)
     except ValidationError as exc:
@@ -147,6 +166,22 @@ async def delete_desktop_profile(profile_id: str, request: Request):
         return failed
     log.info("Desktop profile %s deleted", profile_id)
     return {"ok": True, "id": profile_id, "deleted": True}
+
+
+@router.put("/desktop/spotlight")
+async def set_spotlight_folder(request: Request, body: dict = Body(...)):
+    """{"folder": "I:\\Mission Spotlight"}: the one folder of every Mission
+    Spotlight key (app/mission_spotlight.py)."""
+    settings = getattr(request.app.state, "spotlight", None)
+    if settings is None:
+        return fail("Mission Spotlight settings are unavailable", 503)
+    try:
+        folder = await asyncio.to_thread(settings.set, body.get("folder") if isinstance(body, dict) else None)
+    except ValueError as exc:
+        return fail(str(exc), 400)
+    except OSError as exc:
+        return fail(f"mission_spotlight.json not writable: {exc}", 500)
+    return {"ok": True, "folder": folder, "mission_spotlight": mission_spotlight.current()}
 
 
 @router.post("/desktop/{profile_id}/open")

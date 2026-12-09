@@ -61,6 +61,7 @@ from . import display_agent
 from .display_agent import AgentError
 from .documents import document_id, is_document
 from .file_actions import file_kind, is_file_action, parse_file_action
+from .profile_kind import is_bible
 from .row_files import is_via, parse_via, path_kind, profile_of_start, step_start_id
 
 log = logging.getLogger("mixer.profile_stops")
@@ -375,6 +376,9 @@ async def close_profile(state, profile_id: str) -> tuple:
         return {"ok": False, "reason": "programs are not closed from here"}, 400
     if profile.kind == "audio":
         return {"ok": False, "reason": "audio profiles use the audio stop"}, 400
+    if is_bible(profile.path):
+        from .api.bible import close_key  # api imports this module
+        return await close_key(state, profile_id)
     tracker: Optional[ShownProfiles] = getattr(state, "shown_profiles", None)
     starts = [profile_id]
     if tracker is not None:

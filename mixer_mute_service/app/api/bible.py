@@ -92,10 +92,10 @@ async def bible_show(request: Request, body: dict = Body(...)):
         await service.show(ref)
     except BibleError as exc:
         return fail(str(exc), 400)
-    # A passage from the panel: only the OBS overlay. A row's screens keep
-    # what they show (their song window may show a song by now).
-    service.screens = []
-    return {"ok": True, **service.live()}
+    # The Bibeltext keys that show the passage follow (their first page).
+    failures = await send_screens(request)
+    live = service.live()
+    return {"ok": True, **live, **({"screen_failures": failures} if failures else {})}
 
 
 @router.post("/bible/page")
@@ -295,3 +295,41 @@ async def send_screens(request: Request, screens: Optional[List[str]] = None, hi
         if status != 200:
             failures.append(f"{profile.title}: {result.get('reason')}")
     return failures
+
+
+async def show_key(request: Request, profile_id: str):
+    """A Bibeltext Desktop key (path "bible:", app/profile_kind.py): the live
+    page in the song window of its PC and monitor. From then on it follows
+    the Bibel panel and program rows (paging, a new passage, clearing) until
+    its stop key or a program row without a passage."""
+    service = _service(request)
+    if service is None:
+        return {"ok": False, "reason": "Bibelanzeige nicht verfügbar"}, 503
+    profile = request.app.state.cfg.desktop_display.profiles.get(profile_id)
+    if profile is None:
+        return {"ok": False, "reason": "unknown desktop profile"}, 404
+    page = service.current()
+    if page is None:
+        return {"ok": False, "reason": "Erst eine Bibelstelle wählen (Bibel)"}, 409
+    result, status = await show_on_screen(request, profile, page)
+    if status == 200 and profile_id not in service.screens:
+        service.screens = [*service.screens, profile_id]
+    return result, status
+
+
+async def close_key(request_state, profile_id: str):
+    """A Bibeltext key's stop: its song window hides, and it no longer follows
+    the passage."""
+    service = getattr(request_state, "bible", None)
+    profile = request_state.cfg.desktop_display.profiles.get(profile_id)
+    if profile is None:
+        return {"ok": False, "reason": "unknown desktop profile"}, 404
+    if service is not None and profile_id in service.screens:
+        service.screens = [screen for screen in service.screens if screen != profile_id]
+    try:
+        answer = await display_agent.call(request_state.cfg.desktop_display, profile.target_ip, "/song",
+                                          {"action": "hide"}, timeout=display_agent.AUDIO_TIMEOUT_SECONDS)
+    except display_agent.AgentError as exc:
+        return {"ok": False, "profile": profile_id, "reason": f"Bibelanzeige: {exc}"}, 503
+    log.info("Bibeltext key %s closed on %s", profile_id, profile.target_ip)
+    return {**answer, "ok": True, "profile": profile_id}, 200

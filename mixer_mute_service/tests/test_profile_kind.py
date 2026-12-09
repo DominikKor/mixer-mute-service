@@ -12,7 +12,7 @@ import re
 import unittest
 from pathlib import Path
 
-from app.profile_kind import detect_kind, profile_kind
+from app.profile_kind import PROFILE_TYPES, detect_kind, profile_kind, type_fields, type_of
 from app.youtube import normalize_youtube_url
 
 try:
@@ -49,6 +49,7 @@ CASES = [
     (r"C:\Links\Stream.url", False, "file"),
     ("clock:", False, "image"),                      # the display agent's own clock
     ("CLOCK:", False, "image"),
+    ("bible:", False, "image"),                      # the live Bible page (Bibeltext key)
     ("https://www.lifeofriley.de/", False, "file"),  # a web page in the agent's browser window
     ("http://example.org/seite?x=1", False, "file"),
     (r"D:\Daten\unbekannt.xyz", False, "file"),
@@ -60,6 +61,38 @@ CASES = [
     (r"C:\Ordner\.hidden", False, None),
     ("", False, None),
 ]
+
+
+# Saved profiles and their type (the dialog's choice).
+TYPED = [
+    ({"path": r"I:\Bilder\QR.png", "kind": "image", "mission_spotlight": False}, "path"),
+    ({"path": "https://www.lifeofriley.de/", "kind": "file", "mission_spotlight": False}, "path"),
+    ({"path": r"I:\Mission Spotlight", "kind": "audio", "mission_spotlight": True}, "spotlight"),
+    ({"path": "", "kind": "file", "mission_spotlight": True}, "spotlight"),
+    ({"path": "clock:", "kind": "image", "mission_spotlight": False}, "clock"),
+    ({"path": "bible:", "kind": "image", "mission_spotlight": False}, "bible"),
+]
+
+
+class TypeTests(unittest.TestCase):
+    def test_type_of_a_saved_profile(self):
+        for profile, expected in TYPED:
+            with self.subTest(profile=profile):
+                self.assertEqual(type_of(profile), expected)
+
+    def test_fixed_fields_of_the_special_types(self):
+        self.assertEqual(type_fields("clock"), {"path": "clock:", "kind": "image", "mission_spotlight": False})
+        self.assertEqual(type_fields("bible"), {"path": "bible:", "kind": "image", "mission_spotlight": False})
+        # A new Spotlight key: the week's file (a video), no folder of its own.
+        self.assertEqual(type_fields("spotlight"), {"path": "", "kind": "file", "mission_spotlight": True})
+        # One from before keeps its kind and its old folder (lossless).
+        old = {"path": r"I:\Mission Spotlight", "kind": "audio", "mission_spotlight": True}
+        self.assertEqual(type_fields("spotlight", old), {"path": r"I:\Mission Spotlight", "kind": "audio", "mission_spotlight": True})
+        # A picture key made a Spotlight key: the week's file, not the picture's kind.
+        self.assertEqual(type_fields("spotlight", {"path": r"I:\a.png", "kind": "image"})["kind"], "file")
+        with self.assertRaises(ValueError):
+            type_fields("path")
+        self.assertEqual(PROFILE_TYPES, ("path", "spotlight", "clock", "bible"))
 
 
 class NormaliseLinkTests(unittest.TestCase):
@@ -107,11 +140,11 @@ class PageAgreesTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         source = DESKTOP_JS.read_text(encoding="utf-8")
-        consts = ("YOUTUBE_URL_RE", "PROFILE_CLOCK_PATH", "WEB_URL_RE", "PROFILE_IMAGE_EXT", "PROFILE_AUDIO_EXT",
+        consts = ("YOUTUBE_URL_RE", "PROFILE_CLOCK_PATH", "PROFILE_BIBLE_PATH", "PROFILE_TYPES", "WEB_URL_RE", "PROFILE_IMAGE_EXT", "PROFILE_AUDIO_EXT",
                   "PROFILE_PROGRAM_EXT", "PROFILE_FILE_LABELS", "PROFILE_KIND_LABELS")
         parts = [re.search(rf"(?ms)^const {name} = .*?;$", source).group(0) for name in consts]
         parts += [re.search(rf"(?ms)^function {name}\(.*?\n\}}\n", source).group(0)
-                  for name in ("isClockPath", "isWebUrl", "isYoutubeUrl", "normalizeYoutubeUrl", "profileKindOf",
+                  for name in ("isClockPath", "isBiblePath", "profileTypeOf", "profileTypeKind", "isWebUrl", "isYoutubeUrl", "normalizeYoutubeUrl", "profileKindOf",
                                "profileKindFor")]
         cls.js = quickjs.Context()
         cls.js.eval("\n".join(parts))
@@ -126,6 +159,17 @@ class PageAgreesTests(unittest.TestCase):
                 self.assertEqual(found["kind"] if found else None, kind)
                 shown = self.call(f"profileKindFor({json.dumps(path)}, {json.dumps(spotlight)}, null)")
                 self.assertEqual(shown["kind"], profile_kind(path, spotlight))
+
+    def test_types_like_the_service(self):
+        self.assertEqual(self.call("PROFILE_TYPES"), list(PROFILE_TYPES))
+        for profile, expected in TYPED:
+            with self.subTest(profile=profile):
+                self.assertEqual(self.call(f"profileTypeOf({json.dumps(profile)})"), expected)
+        for profile_type in ("spotlight", "clock", "bible"):
+            for stored, _ in TYPED + [(None, None)]:
+                with self.subTest(profile_type=profile_type, stored=stored):
+                    self.assertEqual(self.call(f"profileTypeKind({json.dumps(profile_type)}, {json.dumps(stored)})"),
+                                     type_fields(profile_type, stored)["kind"])
 
     def test_edited_profile_like_the_service(self):
         stored = {"path": r"I:\Mission Spotlight", "kind": "audio", "mission_spotlight": True}

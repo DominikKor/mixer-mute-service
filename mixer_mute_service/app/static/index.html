@@ -671,28 +671,54 @@
   </form>
 </dialog>
 
+<dialog id="spotlight-dialog" class="update-dialog companion-create-dialog" aria-labelledby="spotlight-title">
+  <form id="spotlight-form" class="update-body" novalidate>
+    <h3 id="spotlight-title">Mission Spotlight</h3>
+    <label class="pf-field"><span>Ordner auf dem Ziel-PC</span>
+      <input id="ms-folder" class="pf-input mono" type="text" maxlength="260" autocomplete="off" spellcheck="false" placeholder="I:\Mission Spotlight" /></label>
+    <div id="ms-hint" class="pf-hint"></div>
+    <div id="ms-error" class="update-lcd err" hidden></div>
+    <div class="update-actions">
+      <button type="button" id="ms-cancel">Abbrechen</button>
+      <button type="submit" id="ms-save" class="primary">Speichern</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="profile-dialog" class="update-dialog profile-dialog" aria-labelledby="profile-title">
   <form id="profile-form" class="update-body" novalidate>
     <h3 id="profile-title">Neues Profil</h3>
+    <div class="pf-field">
+      <span class="pf-label" id="pf-type-label">Art</span>
+      <div id="pf-type" class="pf-type" role="radiogroup" aria-labelledby="pf-type-label">
+        <button type="button" role="radio" data-type="path">Datei / Link</button>
+        <button type="button" role="radio" data-type="spotlight">Mission Spotlight</button>
+        <button type="button" role="radio" data-type="clock">Uhr</button>
+        <button type="button" role="radio" data-type="bible">Bibeltext</button>
+      </div>
+      <span id="pf-type-hint" class="pf-hint"></span>
+    </div>
     <div class="pf-grid">
       <label class="pf-field"><span>Name</span>
         <input id="pf-title" class="pf-input" type="text" maxlength="80" autocomplete="off" placeholder="z. B. Gemeindegaben-QR" /></label>
       <label class="pf-field"><span>ID</span>
         <input id="pf-id" class="pf-input mono" type="text" maxlength="64" autocomplete="off" spellcheck="false" /></label>
     </div>
-    <div id="pf-spotlight-row" class="pf-field">
-      <span class="pf-label">Mission Spotlight</span>
-      <label class="compact-switch"><input id="pf-spotlight" type="checkbox" /><span class="track"></span><span id="pf-spotlight-text">Aus</span></label>
+    <div id="pf-spotlight-row" class="pf-field" hidden>
+      <span class="pf-label" id="pf-spotlight-label">Ordner für alle Mission-Spotlight-Tasten</span>
+      <div class="pc-select-row">
+        <span id="pf-spotlight-folder" class="pf-input mono pf-readonly" aria-labelledby="pf-spotlight-label"></span>
+        <button type="button" class="pc-edit-btn" id="pf-spotlight-edit" title="Ordner für alle Mission-Spotlight-Tasten ändern">Ordner…</button>
+      </div>
       <span id="pf-spotlight-hint" class="pf-hint"></span>
     </div>
-    <label class="pf-field"><span id="pf-path-label">Pfad auf dem Ziel-PC</span>
-      <input id="pf-path" class="pf-input mono" type="text" autocomplete="off" spellcheck="false" /></label>
-    <div class="pf-kind-row">
-      <div class="pf-kind-line">
+    <div id="pf-path-block" class="pf-path-block">
+      <label class="pf-field"><span id="pf-path-label">Pfad auf dem Ziel-PC</span>
+        <input id="pf-path" class="pf-input mono" type="text" autocomplete="off" spellcheck="false" /></label>
+      <div class="pf-kind-row">
         <span id="pf-kind-detected" class="pf-kind-detected" role="status" aria-live="polite" hidden></span>
-        <button type="button" id="pf-clock" class="pf-clock-btn">Eigene Uhr</button>
+        <span id="pf-path-hint" class="pf-hint"></span>
       </div>
-      <span id="pf-path-hint" class="pf-hint"></span>
     </div>
     <label id="pf-args-wrap" class="pf-field"><span>Argumente – eins pro Zeile (optional)</span>
       <textarea id="pf-args" class="pf-input mono" rows="3" spellcheck="false" placeholder="z. B. --startstreaming"></textarea></label>
@@ -718,7 +744,7 @@
         <span class="pf-label" style="margin-top: 10px">Vollbild</span>
         <label class="compact-switch"><input id="pf-fullscreen" type="checkbox" /><span class="track"></span><span id="pf-fullscreen-text">Aus</span></label>
       </div>
-      <div class="pf-field" style="flex: 1; min-width: 220px; align-items: center">
+      <div id="pf-position-field" class="pf-field" style="flex: 1; min-width: 220px; align-items: center">
         <span class="pf-label" id="pf-position-label" style="align-self: flex-start">Position</span>
         <div id="pf-position" class="screen-picker" role="radiogroup" aria-labelledby="pf-position-label">
           <div class="screen">

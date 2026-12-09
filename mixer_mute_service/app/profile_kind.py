@@ -10,6 +10,8 @@ path instead of being chosen by hand.
   .cmd open through Windows like any other file, which runs them),
 - the agent's own clock ("clock:"): image (shown in the agent's window and
   closed like an image),
+- the live Bible page ("bible:"): image (shown in the agent's song window;
+  the service sends the page, the agent never gets this path),
 - an http(s) link or a .url shortcut: file (the agent opens it in its own
   browser window, full screen on the monitor),
 - anything else (video, PDF, slides, ...): file, opened with the
@@ -17,6 +19,13 @@ path instead of being chosen by hand.
 
 A name without an extension (e.g. ``obs64*``) says nothing either; then the
 kind the profile already has is kept, and a new profile becomes a file.
+
+The dialog picks a key's **type** (PROFILE_TYPES) instead of a path for the
+special keys: "path" (a file or link, the kind as above), "spotlight"
+(Mission Spotlight: the week's file from the one folder in the service's
+settings, app/mission_spotlight.py), "clock" and "bible". The types are kept
+in the fields config.yaml always had (type_of / type_fields), so nothing new
+reaches config.yaml or an agent.
 
 The page shows the same result live (app/static/js/desktop.js,
 profileKindOf); tests/test_profile_kind.py checks both agree.
@@ -42,12 +51,20 @@ PROGRAM_EXTENSIONS = frozenset({".exe"})
 KINDS = ("image", "audio", "program", "file")
 # The display agent's own clock (desktop_agent/webpage.py CLOCK_PATH).
 CLOCK_PATH = "clock:"
+# A key that shows the live Bible page (app/api/bible.py). Only the service
+# reads it: the page goes to the agent's song window (/song), never /display.
+BIBLE_PATH = "bible:"
+PROFILE_TYPES = ("path", "spotlight", "clock", "bible")
 _WEB_URL_RE = re.compile(r"https?://[^\s\"<>]+", re.IGNORECASE)
 MAX_URL = 2000
 
 
 def is_clock(path) -> bool:
     return isinstance(path, str) and path.strip().lower() == CLOCK_PATH
+
+
+def is_bible(path) -> bool:
+    return isinstance(path, str) and path.strip().lower() == BIBLE_PATH
 
 
 def is_web_url(path) -> bool:
@@ -68,7 +85,7 @@ def detect_kind(path: str, mission_spotlight: bool = False) -> Optional[str]:
     value = normalize_youtube_url((path or "").strip())
     if is_youtube_url(value):
         return "audio"
-    if is_clock(value):
+    if is_clock(value) or is_bible(value):
         return "image"
     if is_web_url(value):
         return "file"
@@ -107,3 +124,40 @@ def profile_kind(path: str, mission_spotlight: bool = False, *, sent: Optional[s
         if kind in KINDS and not (mission_spotlight and kind == "program"):
             return kind
     return "file"
+
+
+def type_of(profile) -> str:
+    """The type of a saved profile (a DesktopProfileConfig or its dict)."""
+    get = profile.get if isinstance(profile, dict) else lambda key, default=None: getattr(profile, key, default)
+    if get("mission_spotlight", False):
+        return "spotlight"
+    path = get("path", "")
+    if is_clock(path):
+        return "clock"
+    if is_bible(path):
+        return "bible"
+    return "path"
+
+
+def type_fields(profile_type: str, stored: Optional[dict] = None) -> dict:
+    """path, kind and mission_spotlight of a special type, chosen in the
+    dialog (no path from the user).
+
+    - clock: "clock:", an image (the agent's own clock);
+    - bible: "bible:", an image (the live Bible page in the song window);
+    - spotlight: the week's file from the folder in the settings. A new
+      Spotlight key opens it as a file (the week's video: the agent plays a
+      video in mpv, anything else opens with its Windows app). A key that
+      already was one keeps its kind (an old image or audio Spotlight key
+      stays as it was) and its old folder, which only counts while no
+      folder is set (app/mission_spotlight.py).
+    """
+    if profile_type == "clock":
+        return {"path": CLOCK_PATH, "kind": "image", "mission_spotlight": False}
+    if profile_type == "bible":
+        return {"path": BIBLE_PATH, "kind": "image", "mission_spotlight": False}
+    if profile_type == "spotlight":
+        if stored and stored.get("mission_spotlight") and stored.get("kind") in ("image", "audio", "file"):
+            return {"path": stored.get("path") or "", "kind": stored["kind"], "mission_spotlight": True}
+        return {"path": "", "kind": "file", "mission_spotlight": True}
+    raise ValueError(f"no fixed fields for type {profile_type!r}")

@@ -9,9 +9,22 @@
 let DESKTOP_PROFILES = [];
 // Today's quarter and week from the service: {year, quarter, week, subfolder, file_prefix}.
 let MISSION_SPOTLIGHT = null;
-// kind: taken from the path (profileKindFor); stored: the edited profile as
-// it was ({path, kind, mission_spotlight}), null for a new one.
-const PROFILE_FORM = { mode: "create", id: null, idTouched: false, kind: "file", stored: null, monitors: [1], position: "top-left" };
+// The one folder of every Mission Spotlight key (a service setting), "" when unset.
+let MISSION_SPOTLIGHT_FOLDER = "";
+// type: what the key is (PROFILE_TYPES); kind: for a file or link taken from
+// the path (profileKindFor), fixed for the other types; stored: the edited
+// profile as it was ({path, kind, mission_spotlight}), null for a new one.
+const PROFILE_FORM = { mode: "create", id: null, idTouched: false, type: "path", kind: "file", stored: null, monitors: [1], position: "top-left" };
+// The key types of the dialog (app/profile_kind.py PROFILE_TYPES). Only
+// "path" asks for a path; the others are kept in the service's fields
+// ("clock:" / "bible:" / mission_spotlight), never typed or shown.
+const PROFILE_TYPES = ["path", "spotlight", "clock", "bible"];
+const PROFILE_TYPE_INFO = {
+  path: { title: "", hint: "Eine Datei auf dem Ziel-PC oder ein Link (Webseite, YouTube-Ton); die Art ergibt sich aus dem Pfad." },
+  spotlight: { title: "Mission Spotlight", hint: "Zeigt das Video der aktuellen Woche aus dem Mission-Spotlight-Ordner (für alle Spotlight-Tasten gleich)." },
+  clock: { title: "Uhrzeit", hint: "Die eigene Uhr des Display-Agenten: schwarzer Hintergrund, große weiße Uhrzeit mit Sekunden, ohne Bedienelemente. Schließt wie ein Bild." },
+  bible: { title: "Bibeltext", hint: "Zeigt die Bibelstelle, die gerade live ist (Bibel oder Programmzeile), im Liedfenster und im Aussehen der Liedanzeige. Blättern und Leeren folgen; Stop blendet sie aus." },
+};
 const MAX_MONITORS = 5;
 const KIND_INFO = {
   image: { placeholder: "I:\\Bilder\\GemeindegabenQR.png",
@@ -42,12 +55,26 @@ const YOUTUBE_HINT = "YouTube-Link erkannt: der Ziel-PC spielt den Ton ohne Fens
 // opens in its own browser window, full screen on the monitor. Same rules as
 // app/profile_kind.py.
 const PROFILE_CLOCK_PATH = "clock:";
+const PROFILE_BIBLE_PATH = "bible:";
 const WEB_URL_RE = /^https?:\/\/[^\s"<>]+$/i;
 const CLOCK_HINT = "Die eigene Uhr des Display-Agenten: schwarzer Hintergrund, große weiße Uhrzeit mit Sekunden, ohne Bedienelemente. Schließt wie ein Bild.";
 const WEB_HINT = "Webseite: der Ziel-PC öffnet sie in einem eigenen Edge- oder Chrome-Fenster auf dem gewählten Monitor (Vollbild als Kiosk), nie als Tab im Browser des Benutzers. Eine .url-Verknüpfung wird genauso geöffnet.";
 
 function isClockPath(value) {
   return value.trim().toLowerCase() === PROFILE_CLOCK_PATH;
+}
+
+function isBiblePath(value) {
+  return value.trim().toLowerCase() === PROFILE_BIBLE_PATH;
+}
+
+// The type of a saved profile (as app/profile_kind.type_of).
+function profileTypeOf(profile) {
+  if (profile.type && PROFILE_TYPES.includes(profile.type)) return profile.type;
+  if (profile.mission_spotlight) return "spotlight";
+  if (isClockPath(profile.path || "")) return "clock";
+  if (isBiblePath(profile.path || "")) return "bible";
+  return "path";
 }
 
 function isWebUrl(value) {
@@ -95,6 +122,7 @@ function profileKindOf(path, spotlight) {
   if (isYoutubeUrl(value)) return { kind: "audio", label: "YouTube-Audio" };
   if (spotlight) return null;  // a folder: the kind is not in the path
   if (isClockPath(value)) return { kind: "image", label: "Uhr", clock: true };
+  if (isBiblePath(value)) return { kind: "image", label: "Bibeltext", bible: true };
   if (isWebUrl(value)) return { kind: "file", label: "Webseite", web: true };
   const name = value.split(/[\\/]/).pop();
   if (!name || name.endsWith("*") || !name.replace(/^\.+|\.+$/g, "").includes(".")) return null;
@@ -122,10 +150,6 @@ function profileKindFor(path, spotlight, stored) {
   return { kind, label: PROFILE_KIND_LABELS[kind], kept: !!keep, unknown: true };
 }
 
-function syncProfilePath() {
-  syncProfileForm();
-}
-
 function slugifyProfileId(title) {
   const base = title.toLowerCase()
     .replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss")
@@ -151,7 +175,11 @@ function setRadio(groupEl, attr, value) {
 const PROFILE_DOCUMENT_RE = /\.(pdf|pptx?|pptm|ppsx?|ppsm|odp|docx?|docm|odt|rtf)$/i;
 
 function profileMultiMonitor() {
-  if (isClockPath($("pf-path").value)) return false;   // the clock shows on one monitor
+  // The clock and the Bible page show on one monitor; a Spotlight image may
+  // show on several (its path is not known here, so a document cannot).
+  if (PROFILE_FORM.type === "clock" || PROFILE_FORM.type === "bible") return false;
+  if (PROFILE_FORM.type === "spotlight") return PROFILE_FORM.kind === "image";
+  if (isClockPath($("pf-path").value) || isBiblePath($("pf-path").value)) return false;
   return PROFILE_FORM.kind === "image"
     || (PROFILE_FORM.kind === "file" && PROFILE_DOCUMENT_RE.test($("pf-path").value.trim()));
 }
@@ -190,39 +218,61 @@ function pickMonitor(n) {
   PROFILE_FORM.monitors = [...set].sort((a, b) => a - b);
 }
 
-function syncProfileForm() {
-  const pathValue = $("pf-path").value.trim();
-  const detected = profileKindFor(pathValue, $("pf-spotlight").checked, PROFILE_FORM.stored);
-  const kind = PROFILE_FORM.kind = detected.kind;
-  // What the path makes of the profile, read-only (there is no choice).
-  const label = $("pf-kind-detected");
-  label.hidden = !pathValue;
-  label.textContent = detected.unknown
-    ? `${detected.kept ? "Bleibt" : "Erkannt"}: ${detected.label} – keine Dateiendung erkannt`
-    : `Erkannt: ${detected.label}`;
-  label.dataset.kind = kind;
-  // Mission Spotlight: the path is a folder; the week's file is picked by date.
-  $("pf-spotlight-row").hidden = kind === "program" && !$("pf-spotlight").checked;
-  const spotlight = $("pf-spotlight").checked;
-  $("pf-spotlight-text").textContent = spotlight ? "Ein" : "Aus";
+// The kind of a special type: the clock and the Bible page are images; a
+// Mission Spotlight key opens the week's file (a video) and one from before
+// keeps its kind (app/profile_kind.type_fields).
+function profileTypeKind(type, stored) {
+  if (type === "clock" || type === "bible") return "image";
+  if (stored && stored.mission_spotlight && ["image", "audio", "file"].includes(stored.kind)) return stored.kind;
+  return "file";
+}
+
+function syncProfileType() {
+  const type = PROFILE_FORM.type;
+  setRadio($("pf-type"), "data-type", type);
+  $("pf-type-hint").textContent = PROFILE_TYPE_INFO[type].hint;
+  $("pf-path-block").hidden = type !== "path";
+  $("pf-spotlight-row").hidden = type !== "spotlight";
+  const folder = $("pf-spotlight-folder");
+  folder.textContent = MISSION_SPOTLIGHT_FOLDER || "noch nicht festgelegt";
+  folder.classList.toggle("unset", !MISSION_SPOTLIGHT_FOLDER);
   const now = MISSION_SPOTLIGHT;
   $("pf-spotlight-hint").textContent = now
     ? `Heute: ${now.year} · ${now.quarter}. Quartal · Woche ${now.week} des Quartals (Wechsel Sonntag 24:00)`
+      + (MISSION_SPOTLIGHT_FOLDER ? ` · gesucht: ${MISSION_SPOTLIGHT_FOLDER.replace(/[\\/]+$/, "")}\\${now.subfolder}\\${now.file_prefix}…` : "")
     : "Quartal und Woche werden geladen…";
-  $("pf-path-label").textContent = spotlight ? "Ordner auf dem Ziel-PC" : "Pfad auf dem Ziel-PC";
-  $("pf-path").placeholder = spotlight ? "I:\\Mission Spotlight" : "z. B. I:\\Bilder\\QR.png, D:\\Videos\\Intro.mp4 oder https://youtu.be/…";
-  const youtube = kind === "audio" && isYoutubeUrl($("pf-path").value.trim());
-  const folder = $("pf-path").value.trim().replace(/[\\/]+$/, "") || "Ordner";
-  $("pf-path-hint").textContent = spotlight
-    ? `Ordner mit den Unterordnern „${now ? now.year : "JJJJ"}_1.Quartal“ … „${now ? now.year : "JJJJ"}_4.Quartal“. Gewählt wird die Datei, deren Name mit der zweistelligen Woche beginnt`
-      + (now ? `, jetzt: ${folder}\\${now.subfolder}\\${now.file_prefix}… (z. B. ${now.file_prefix}_Video.mp4)` : "")
-      + ". Passen mehrere, gilt die neueste."
-    : youtube ? YOUTUBE_HINT : detected.clock ? CLOCK_HINT : detected.web ? WEB_HINT
-    : /\.url$/i.test(pathValue) ? WEB_HINT : pathValue ? KIND_INFO[kind].hint + WILDCARD_HINT
-      : "Die Art ergibt sich aus der Dateiendung: Bild, Audio (auch YouTube-Link), Programm (.exe), sonst öffnet Windows die Datei mit der Standard-App." + WILDCARD_HINT;
-  $("pf-path-hint").classList.toggle("youtube", youtube && !spotlight);
+}
+
+function syncProfileForm() {
+  syncProfileType();
+  const type = PROFILE_FORM.type;
+  const pathValue = $("pf-path").value.trim();
+  const label = $("pf-kind-detected");
+  let kind;
+  if (type !== "path") {
+    kind = PROFILE_FORM.kind = profileTypeKind(type, PROFILE_FORM.stored);
+    label.hidden = true;
+  } else {
+    // A file or link: the kind comes from the path, shown read-only.
+    const stored = PROFILE_FORM.stored && !PROFILE_FORM.stored.mission_spotlight ? PROFILE_FORM.stored : null;
+    const detected = profileKindFor(pathValue, false, stored);
+    kind = PROFILE_FORM.kind = detected.kind;
+    label.hidden = !pathValue;
+    label.textContent = detected.unknown
+      ? `${detected.kept ? "Bleibt" : "Erkannt"}: ${detected.label} – keine Dateiendung erkannt`
+      : `Erkannt: ${detected.label}`;
+    label.dataset.kind = kind;
+    $("pf-path").placeholder = "z. B. I:\\Bilder\\QR.png, D:\\Videos\\Intro.mp4 oder https://youtu.be/…";
+    const youtube = kind === "audio" && isYoutubeUrl(pathValue);
+    $("pf-path-hint").textContent = youtube ? YOUTUBE_HINT : detected.web ? WEB_HINT
+      : /\.url$/i.test(pathValue) ? WEB_HINT : pathValue ? KIND_INFO[kind].hint + WILDCARD_HINT
+        : "Die Art ergibt sich aus der Dateiendung: Bild, Audio (auch YouTube-Link), Programm (.exe), sonst öffnet Windows die Datei mit der Standard-App." + WILDCARD_HINT;
+    $("pf-path-hint").classList.toggle("youtube", youtube);
+  }
   $("pf-args-wrap").hidden = kind !== "program";
   $("pf-display-row").hidden = kind === "audio";
+  // The Bible page fills the song window on its monitor: no window position.
+  $("pf-position-field").hidden = type === "bible";
   $("pf-fade-row").hidden = kind !== "audio";
   const fade = $("pf-fade").checked;
   $("pf-fade-text").textContent = fade ? "Ein" : "Aus";
@@ -342,7 +392,7 @@ function openProfileDialog(profileId) {
   };
   Object.assign(PROFILE_FORM, {
     mode: existing ? "edit" : "create", id: existing ? existing.id : null, idTouched: false,
-    kind: p.kind, monitors: p.monitors && p.monitors.length ? [...p.monitors] : [p.monitor], position: p.position,
+    type: profileTypeOf(p), kind: p.kind, monitors: p.monitors && p.monitors.length ? [...p.monitors] : [p.monitor], position: p.position,
     stored: existing ? { path: existing.path || "", kind: existing.kind, mission_spotlight: !!existing.mission_spotlight } : null,
   });
   $("profile-title").textContent = existing ? `Profil bearbeiten` : "Neues Profil";
@@ -350,13 +400,12 @@ function openProfileDialog(profileId) {
   $("pf-id").value = existing ? existing.id : "";
   $("pf-id").disabled = !!existing;
   $("pf-id").title = existing ? "Die ID eines bestehenden Profils bleibt gleich" : "Wird aus dem Namen erzeugt";
-  $("pf-path").value = p.path || "";
+  $("pf-path").value = profileTypeOf(p) === "path" ? p.path || "" : "";
   $("pf-args").value = (p.args || []).join("\n");
   fillTargetPcSelect($("pf-ip"), p.target_ip);
   $("pf-fullscreen").checked = !!p.fullscreen;
   $("pf-fade").checked = !!p.fade;
   $("pf-fade-seconds").value = p.fade_seconds ?? 5;
-  $("pf-spotlight").checked = !!p.mission_spotlight;
   profileFormError(null);
   $("pf-save").disabled = false;
   syncProfileForm();
@@ -367,24 +416,21 @@ function openProfileDialog(profileId) {
 function readProfileForm() {
   const title = $("pf-title").value.trim();
   const id = $("pf-id").value.trim();
-  const typed = normalizeYoutubeUrl($("pf-path").value.trim());
-  const path = isClockPath(typed) ? PROFILE_CLOCK_PATH : typed;
+  const type = PROFILE_FORM.type;
+  const path = normalizeYoutubeUrl($("pf-path").value.trim());
   const ip = $("pf-ip").value.trim();
   syncProfileForm();
   const kind = PROFILE_FORM.kind;
-  const args = kind === "program"
+  const args = type === "path" && kind === "program"
     ? $("pf-args").value.split(/\r?\n/).map(a => a.trim()).filter(Boolean) : [];
   if (!title) return profileFormError("Bitte einen Namen eingeben.", $("pf-title"));
   if (!PROFILE_ID_RE.test(id)) return profileFormError("ID: nur Buchstaben, Ziffern, - und _ (max. 64).", $("pf-id"));
-  const youtube = isYoutubeUrl(path);
-  const spotlight = $("pf-spotlight").checked;
-  if (spotlight && (youtube || !WIN_ABS_PATH_RE.test(path) || path.includes("*"))) {
-    return profileFormError("Mission Spotlight: vollständigen Ordner angeben (ohne *), z. B. I:\\Mission Spotlight", $("pf-path"));
+  if (type === "path") {
+    const youtube = isYoutubeUrl(path);
+    if (youtube && kind !== "audio") return profileFormError("Ein YouTube-Link spielt nur als Audio.", $("pf-path"));
+    if (!youtube && !isWebUrl(path) && !WIN_ABS_PATH_RE.test(path)) return profileFormError("Pfad: vollständiger Windows-Pfad, z. B. " + KIND_INFO[kind].placeholder.split(" oder ")[0] + (kind === "audio" ? ", oder ein YouTube-Link" : ""), $("pf-path"));
+    if (kind === "program" && !/(\.exe|\*)$/i.test(path)) return profileFormError("Ein Programm muss auf eine .exe zeigen, mit * z. B. obs64*.exe.", $("pf-path"));
   }
-  if (youtube && kind !== "audio") return profileFormError("Ein YouTube-Link spielt nur als Audio.", $("pf-path"));
-  if ((isClockPath(path) || isWebUrl(path)) && spotlight) return profileFormError("Mission Spotlight braucht einen Ordner.", $("pf-path"));
-  if (!youtube && !isClockPath(path) && !isWebUrl(path) && !WIN_ABS_PATH_RE.test(path)) return profileFormError("Pfad: vollständiger Windows-Pfad, z. B. " + KIND_INFO[kind].placeholder.split(" oder ")[0] + (kind === "audio" ? ", oder ein YouTube-Link" : ""), $("pf-path"));
-  if (kind === "program" && !/(\.exe|\*)$/i.test(path)) return profileFormError("Ein Programm muss auf eine .exe zeigen, mit * z. B. obs64*.exe.", $("pf-path"));
   if (!IPV4_RE.test(ip)) return profileFormError("Bitte einen Ziel-PC wählen.", $("pf-ip"));
   // Only audio fades; other kinds keep the defaults (and config.yaml stays short).
   const fade = kind === "audio" && $("pf-fade").checked;
@@ -396,10 +442,10 @@ function readProfileForm() {
   if (PROFILE_FORM.monitors.some(m => m > MAX_MONITORS)) return profileFormError(`Monitor: 1 bis ${MAX_MONITORS}`, $("pf-monitor"));
   const monitors = profileMultiMonitor() ? PROFILE_FORM.monitors : PROFILE_FORM.monitors.slice(0, 1);
   return {
-    // No kind: the service takes it from the path (as shown in the dialog).
-    id, title, path, args, target_ip: ip, fullscreen: $("pf-fullscreen").checked,
+    // No kind: the service takes it from the path (a file or link) or the type.
+    id, title, type, ...(type === "path" ? { path } : {}), args, target_ip: ip, fullscreen: $("pf-fullscreen").checked,
     monitor: monitors[0], monitors: monitors.length > 1 ? monitors : [], position: PROFILE_FORM.position,
-    fade, fade_seconds: fadeSeconds, mission_spotlight: spotlight,
+    fade, fade_seconds: fadeSeconds,
   };
 }
 
@@ -536,13 +582,79 @@ function renderChannels(state) {
   for (const ch of keys) updateChannelCard(ch, chans[ch]);
 }
 
-// "Eigene Uhr": the profile shows the display agent's clock (path "clock:").
-$("pf-clock").addEventListener("click", () => {
-  $("pf-path").value = PROFILE_CLOCK_PATH;
-  $("pf-spotlight").checked = false;
-  if (!$("pf-title").value.trim()) {
-    $("pf-title").value = "Uhrzeit";
-    if (PROFILE_FORM.mode === "create" && !PROFILE_FORM.idTouched) $("pf-id").value = slugifyProfileId("Uhrzeit");
+// The key type: a file or link, or a special key without a path. A new
+// key without a name takes the type's name.
+function pickProfileType(type) {
+  if (!PROFILE_TYPES.includes(type)) return;
+  PROFILE_FORM.type = type;
+  const name = PROFILE_TYPE_INFO[type].title;
+  const known = Object.values(PROFILE_TYPE_INFO).map(info => info.title).filter(Boolean);
+  const current = $("pf-title").value.trim();
+  if (name && PROFILE_FORM.mode === "create" && (!current || known.includes(current))) {
+    $("pf-title").value = name;
+    if (!PROFILE_FORM.idTouched) $("pf-id").value = slugifyProfileId(name);
   }
   syncProfileForm();
+}
+
+// "clock:" or "bible:" typed into the path (as before the types): that type.
+function syncProfilePath() {
+  const value = $("pf-path").value;
+  if (isClockPath(value) || isBiblePath(value)) {
+    $("pf-path").value = "";
+    pickProfileType(isClockPath(value) ? "clock" : "bible");
+    return;
+  }
+  syncProfileForm();
+}
+
+// ---- Mission Spotlight folder (one for every Spotlight key) ---------------
+
+function spotlightFolderError(message) {
+  $("ms-error").hidden = !message;
+  $("ms-error").textContent = message || "";
+  $("ms-folder").classList.toggle("invalid", !!message);
+  if (message) $("ms-folder").focus();
+}
+
+function syncSpotlightDialog() {
+  const now = MISSION_SPOTLIGHT;
+  const folder = $("ms-folder").value.trim().replace(/[\\/]+$/, "") || "Ordner";
+  $("ms-hint").textContent = `Gilt für alle Mission-Spotlight-Tasten. Darin die Unterordner „${now ? now.year : "JJJJ"}_1.Quartal“ … „${now ? now.year : "JJJJ"}_4.Quartal“; gewählt wird die Datei, deren Name mit der zweistelligen Woche beginnt`
+    + (now ? `, jetzt: ${folder}\\${now.subfolder}\\${now.file_prefix}… (z. B. ${now.file_prefix}_Video.mp4)` : "")
+    + ". Passen mehrere, gilt die neueste.";
+}
+
+function openSpotlightDialog() {
+  $("ms-folder").value = MISSION_SPOTLIGHT_FOLDER;
+  spotlightFolderError(null);
+  $("ms-save").disabled = false;
+  syncSpotlightDialog();
+  $("spotlight-dialog").showModal();
+  $("ms-folder").focus();
+}
+
+async function saveSpotlightFolder(event) {
+  event.preventDefault();
+  const folder = $("ms-folder").value.trim();
+  if (!WIN_ABS_PATH_RE.test(folder) || /[*?]/.test(folder)) {
+    return spotlightFolderError("Vollständigen Ordner angeben (ohne *), z. B. I:\\Mission Spotlight");
+  }
+  $("ms-save").disabled = true;
+  const result = await api("PUT", "/desktop/spotlight", { folder });
+  $("ms-save").disabled = false;
+  if (!result.ok || result.data.ok === false) return spotlightFolderError("Nicht gespeichert: " + (result.data.reason || `HTTP ${result.status}`));
+  MISSION_SPOTLIGHT_FOLDER = result.data.folder;
+  $("spotlight-dialog").close();
+  toast("Mission-Spotlight-Ordner gespeichert", true);
+  if ($("profile-dialog").open) syncProfileForm();
+}
+
+$("pf-type").addEventListener("click", event => {
+  const key = event.target.closest("[data-type]");
+  if (key) pickProfileType(key.dataset.type);
 });
+$("pf-spotlight-edit").addEventListener("click", openSpotlightDialog);
+$("spotlight-form").addEventListener("submit", saveSpotlightFolder);
+$("ms-cancel").addEventListener("click", () => $("spotlight-dialog").close());
+$("ms-folder").addEventListener("input", syncSpotlightDialog);
