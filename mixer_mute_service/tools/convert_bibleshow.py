@@ -3,12 +3,21 @@
     cd mixer_mute_service
     python -m tools.convert_bibleshow ~/Bibles --out /some/folder/outside/the/repo
 
-A BibleShow .bib is a Microsoft Access (Jet 4) database with the table
-``Bible(Book, Chapter, Verse, Scripture, Sync)``. It is read with
-``mdb-export`` (mdbtools, on the Mac that converts; the service and the PC
-never read Access). Every .bib becomes ``<id>.json`` in --out, plus
-``bibles-bundle.zip`` with all of them and ``report.txt`` (verse counts
-compared with the books table and with each other).
+A BibleShow .bib is a Microsoft Access 2000 (Jet 4) database with the
+tables ``Bible(ID, Book, Chapter, Verse, Scripture, Sync)`` and
+``Info(Parameter, Value)`` (BibleFullName, Copyright ...). It is read with
+tools/jet_reader.py (pure Python, nothing to install; the service and the
+PC never read Access). Every .bib becomes ``<id>.json`` in --out, plus
+``bibles-bundle.zip`` with all of them and ``report.txt`` (notes and the
+verse counts compared with KJV1769).
+
+Cleaned from the text: HTML (<p>, <br>, <i>, <span class='Isus'> for the
+words of Jesus), footnote markers (``*``, NGÜ's ``|ba``), NGÜ's marks
+around added words (´Diener`), a space before a comma ("tausend ,").
+NLB's inner quotes `Männin´ become ›Männin‹. Kept: square brackets (words
+the translators added, printed so), ". . ." and "– ,"; ``{...}`` notes
+become ``(...)``. Books
+after the 66 (EÜ and Luther 2017 have the Apocrypha) are skipped.
 
 Install on the PC: Bibel -> Einstellungen... -> Übersetzung importieren...
 (on the service PC itself; the bundle installs all at once), or copy the
@@ -21,13 +30,9 @@ PUBLIC), and nothing here is ever committed (tests/test_no_bible_data.py).
 from __future__ import annotations
 
 import argparse
-import csv
 import html
-import io
 import json
 import re
-import shutil
-import subprocess
 import sys
 import unicodedata
 import zipfile
@@ -39,12 +44,19 @@ sys.path.insert(0, str(PROJECT))
 
 from app.bible.books import BOOKS  # noqa: E402
 from app.bible.store import TRANSLATION_ID_RE, _checked  # noqa: E402
+from tools.jet_reader import JetDatabase, JetError  # noqa: E402
 
 # A few chapter counts that every Protestant-order numbering has: a .bib
 # whose books do not match is refused instead of filed under wrong names.
 _ANCHORS = {1: 50, 19: 150, 23: 66, 40: 28, 43: 21, 45: 16, 66: 22}
-_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9]{0,15}(?:\s[^<>]{0,200})?/?>")
-_BRACKET_NOTE_RE = re.compile(r"\{[^{}]{0,400}\}")   # {footnote} markers in some exports
+_BREAK_RE = re.compile(r"</?(?:p|br|div|h\d)\b[^<>]{0,200}>", re.IGNORECASE)   # a line or paragraph: a space
+_TAG_RE = re.compile(r"</?[A-Za-z][A-Za-z0-9]{0,15}(?:\s[^<>]{0,200})?/?>")     # inline (<i>, <span>): nothing
+_NOTE_MARK_RE = re.compile(r"\s*\*+|\|[a-z]{1,3}\b")       # footnote markers: Gott* / Wasser** / Erde *. / ‹|ba
+_ADDED_RE = re.compile(r"(?<!\w)´([^´`]{1,60}?)[`´]")                  # NGÜ: ´Diener` = a word added for sense
+_INNER_QUOTE_RE = re.compile(r"`([^´`]{1,300})´")             # NLB: »… `Männin´ …« = inner quotes
+_STRONG_RE = re.compile(r"\b\w*>-[HG]\d+\s*|(?<=\w)#")          # Strong's numbers left in ELB1905 (Ri 6,31)
+_SPACE_BEFORE_RE = re.compile(r"(?<=\w)\s+([,;:!?]|\.(?!\s?\.))")  # "tausend ," (but ". . ." and "– ," stay)
+_BRACE_RE = re.compile(r"\{([^{}]{1,200})\}")                # {Zahl unsicher}
 
 
 class ConvertError(Exception):
@@ -62,18 +74,44 @@ def translation_id(stem: str) -> str:
     return text
 
 
-def clean(text: str) -> str:
+def quote_style(texts: Iterable[str]) -> str:
+    """Which of ´ and ` opens a pair in this translation: "´" (NGÜ: added
+    words) or "`" (NLB: inner quotes), by which one more often starts a word."""
+    acute = backtick = 0
+    for text in texts:
+        acute += len(re.findall(r"´\w", text or ""))
+        backtick += len(re.findall(r"`\w", text or ""))
+    return "`" if backtick > acute else "´"
+
+
+def clean(text: str, opening: str = "´") -> str:
     """A verse's text without markup, footnote markers and double spaces."""
-    text = _TAG_RE.sub(" ", text or "")
-    text = _BRACKET_NOTE_RE.sub(" ", text)
+    text = _BREAK_RE.sub(" ", text or "")
+    text = _TAG_RE.sub("", text)
     text = html.unescape(text)
-    return " ".join(text.split())
+    text = _NOTE_MARK_RE.sub("", text)
+    text = _STRONG_RE.sub("", text)
+    text = _BRACE_RE.sub(r"(\1)", text)
+    if opening == "`":   # NLB: ` always opens, ´ closes (also across verses)
+        text = _INNER_QUOTE_RE.sub(r"›\1‹", text)
+        text = re.sub(r"(?<!\w)`|`(?=\w)", "›", text)
+        text = re.sub(r"(?<!\w)´|´(?!\w)", "‹", text)
+    else:                # NGÜ: ´Diener` marks words added for sense (some typed ´a´, `a´ or inside a word)
+        text = _ADDED_RE.sub(r"\1", text)
+        text = re.sub(r"(?<!\w)`([^´`]{1,60}?)´(?!\w)", r"\1", text)
+        text = re.sub(r"(?<!\w)[´`](?=\w)", "", text)
+    text = re.sub(r"(?<=\w)[´`](?=\w)|(?<=[sxzß])[´`]", "’", text)   # apostrophes: "bin´s", "Kores`,"
+    text = re.sub(r"[´`]", "", text)                                   # anything left is a marker
+    text = " ".join(text.split())
+    return _SPACE_BEFORE_RE.sub(r"\1", text)
 
 
 def convert(rows: Iterable[Tuple[int, int, int, str]], meta: dict) -> Tuple[dict, List[str]]:
     """(book number, chapter, verse, text) rows -> a translation and notes."""
     numbered: Dict[int, Dict[int, Dict[int, str]]] = {}
     notes: List[str] = []
+    rows = list(rows)
+    opening = quote_style(text for _, _, _, text in rows)
     for book, chapter, verse, text in rows:
         numbered.setdefault(book, {}).setdefault(chapter, {})[verse] = text
     for number, chapters in sorted(numbered.items()):
@@ -99,12 +137,12 @@ def convert(rows: Iterable[Tuple[int, int, int, str]], meta: dict) -> Tuple[dict
                 notes.append(f"{code} {chapter}: Kapitel fehlt")
                 out.append([])
                 continue
-            heading = clean(verses.get(0, ""))
+            heading = clean(verses.get(0, ""), opening)
             if heading:
                 notes.append(f"{code} {chapter},0 (Überschrift) vor Vers 1 gesetzt")
             texts: List[str] = []
             for verse in range(1, max(verses) + 1):
-                text = clean(verses.get(verse, ""))
+                text = clean(verses.get(verse, ""), opening)
                 if verse == 1 and heading:
                     text = f"{heading} {text}".strip()
                 texts.append(text)
@@ -138,37 +176,29 @@ def compare(counts: Dict[str, List[int]], reference: Dict[str, List[int]], name:
     return out
 
 
-# -- reading the .bib (mdbtools) ------------------------------------------------------
-
-def mdb_table(path: Path, table: str) -> List[dict]:
-    tool = shutil.which("mdb-export")
-    if not tool:
-        raise ConvertError("mdb-export fehlt (brew install mdbtools)")
-    try:
-        result = subprocess.run([tool, str(path), table], capture_output=True, timeout=300, check=True)
-    except subprocess.CalledProcessError as exc:
-        raise ConvertError(f"{path.name}: Tabelle {table} nicht lesbar: {exc.stderr.decode(errors='replace')[:200]}")
-    return list(csv.DictReader(io.StringIO(result.stdout.decode("utf-8"))))
-
+# -- reading the .bib ------------------------------------------------------------------
 
 def read_bib(path: Path) -> Tuple[List[Tuple[int, int, int, str]], dict]:
-    rows = []
-    for row in mdb_table(path, "Bible"):
-        try:
-            rows.append((int(row["Book"]), int(row["Chapter"]), int(row["Verse"]), row.get("Scripture") or ""))
-        except (KeyError, TypeError, ValueError):
-            continue
+    """The verse rows and the Info table (Parameter -> Value) of a .bib."""
     try:
-        info = mdb_table(path, "Info")
-    except ConvertError:
-        info = []
-    return rows, (info[0] if info else {})
+        db = JetDatabase(path)
+        rows = [(row["Book"], row["Chapter"], row["Verse"], row.get("Scripture") or "")
+                for row in db.rows(db.table("Bible"))
+                if isinstance(row.get("Book"), int) and isinstance(row.get("Chapter"), int)
+                and isinstance(row.get("Verse"), int)]
+        try:
+            info = {str(row.get("Parameter") or ""): str(row.get("Value") or "") for row in db.rows(db.table("Info"))}
+        except JetError:
+            info = {}
+    except (JetError, KeyError) as exc:
+        raise ConvertError(f"{path.name}: {exc}") from exc
+    return rows, info
 
 
 def meta_for(path: Path, info: dict) -> dict:
     stem = unicodedata.normalize("NFC", path.stem)
     lowered = {str(k).lower(): (v or "").strip() for k, v in info.items()}
-    name = next((lowered[k] for k in ("title", "name", "description", "bible", "version") if lowered.get(k)), stem)
+    name = next((lowered[k] for k in ("biblefullname", "title", "name") if lowered.get(k)), stem)
     license = next((lowered[k] for k in ("copyright", "license", "licence") if lowered.get(k)), "")
     return {"id": translation_id(stem), "name": name[:80], "abbreviation": stem[:20],
             "license": license[:200], "source": f"BibleShow {path.name}"}

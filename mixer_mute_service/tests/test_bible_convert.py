@@ -7,7 +7,6 @@ Only invented verses ("Vers 3,16"); no Bible text and no .bib file is used
 Runs as: python -m tests.test_bible_convert
 """
 
-import io
 import json
 import tempfile
 import unicodedata
@@ -43,8 +42,28 @@ class ConvertTests(unittest.TestCase):
         self.assertEqual(cb.translation_id("Neue Genfer"), "neue-genfer")
 
     def test_clean(self):
-        self.assertEqual(cb.clean("<i>Und</i>  Gott sprach:{Fußnote 1} &quot;Es werde Licht&quot;! "),
+        self.assertEqual(cb.clean("<p><span class='Isus'><i>Und</i>  Gott* sprach:<br> &quot;Es werde Licht**&quot;! </span>"),
                          'Und Gott sprach: "Es werde Licht"!')
+        self.assertEqual(cb.clean("im Schweiße [dein] Brot"), "im Schweiße [dein] Brot")   # added words stay
+        self.assertEqual(cb.clean("Saul war {Zahl unsicher} Jahre alt"), "Saul war (Zahl unsicher) Jahre alt")
+        self.assertEqual(cb.clean("den heiligen ´Diener` nicht ... kommt‹|ba, der König"),
+                         "den heiligen Diener nicht ... kommt‹, der König")
+        self.assertEqual(cb.clean("die Erde *."), "die Erde.")
+        self.assertEqual(cb.clean("der <i>Herr</i>, und<br>dann"), "der Herr, und dann")
+        self.assertEqual(cb.clean("über tausend , Oberste über hundert ."), "über tausend, Oberste über hundert.")
+        self.assertEqual(cb.clean("Saul war . . . Jahre; nicht davon essen – , verflucht"),
+                         "Saul war . . . Jahre; nicht davon essen – , verflucht")
+        self.assertEqual(cb.clean("»Sie soll `Männin´ heißen.«", "`"), "»Sie soll ›Männin‹ heißen.«")
+        self.assertEqual(cb.quote_style(["soll `Männin´ heißen", "`Mensch´"]), "`")
+        self.assertEqual(cb.clean("befohlen: `Nimm meinem Sohn", "`"), "befohlen: ›Nimm meinem Sohn")
+        self.assertEqual(cb.clean("in deine Heimat zurück.´« Er geht´s an", "`"), "in deine Heimat zurück.‹« Er geht’s an")
+        self.assertEqual(cb.clean("Und Joas WNN>-H559 sprach# zu allen"), "Und Joas sprach zu allen")
+        self.assertEqual(cb.clean("»Ich bin´s.« Im Jahre Kores`, des Königs"), "»Ich bin’s.« Im Jahre Kores’, des Königs")
+        self.assertEqual(cb.clean("wer aber ´Bestechungs`geschenke ablehnt, bis heute ´verbreitet. Posaune ´geblasen´ hatte, "
+                                  "überlege, `was es bedeutet´.)"),
+                         "wer aber Bestechungsgeschenke ablehnt, bis heute verbreitet. Posaune geblasen hatte, "
+                         "überlege, was es bedeutet.)")
+        self.assertEqual(cb.quote_style(["den ´Diener` nicht", "bin´s"]), "´")
         self.assertEqual(cb.clean("3 < 4 und 5 > 2"), "3 < 4 und 5 > 2")   # no tag: kept
         self.assertEqual(cb.clean(None), "")
 
@@ -101,22 +120,21 @@ class ConvertTests(unittest.TestCase):
                 cb.main([str(source), "--out", str(cb.PROJECT / "bibles-out")])
             self.assertFalse((cb.PROJECT / "bibles-out").exists())
 
-    def test_read_bib_from_mdb_export(self):
-        csv_bible = 'Book,Chapter,Verse,Scripture,Sync\n43,3,16,"Vers, mit Komma",\nkaputt,1,1,x,\n'
-        csv_info = 'Title,Copyright\n"Erfunden","frei"\n'
-
-        def fake_run(command, **kwargs):
-            class Done:
-                stdout = (csv_bible if command[-1] == "Bible" else csv_info).encode()
-            return Done()
-
-        with patch.object(cb.shutil, "which", return_value="/x/mdb-export"), patch.object(cb.subprocess, "run", fake_run):
-            data, info = cb.read_bib(Path("X.bib"))
-        self.assertEqual(data, [(43, 3, 16, "Vers, mit Komma")])
-        self.assertEqual(info["Title"], "Erfunden")
-        with patch.object(cb.shutil, "which", return_value=None):
+    def test_read_bib(self):
+        from tests import jet_fixture
+        verses = [(book, chapter, verse, text) for book, chapter, verse, text in rows()]
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "NGÜ2011.bib"
+            path.write_bytes(jet_fixture.bible_file(verses, {"BibleFullName": "Erfundene Genfer (2011)",
+                                                             "BibleShortName": "NGÜ", "Copyright": "erfunden"}))
+            data, info = cb.read_bib(path)
+            self.assertEqual(data, verses)
+            meta = cb.meta_for(path, info)
+            self.assertEqual((meta["id"], meta["name"], meta["abbreviation"], meta["license"]),
+                             ("ngue2011", "Erfundene Genfer (2011)", "NGÜ2011", "erfunden"))
+            path.write_bytes(b"not a database" * 1000)
             with self.assertRaises(cb.ConvertError):
-                cb.read_bib(Path("X.bib"))
+                cb.read_bib(path)
 
 
 if __name__ == "__main__":

@@ -115,6 +115,30 @@ class TranslationTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaisesRegex(BibleError, reason):
                 self.bible.resolve(parse(value)[0])
 
+    def test_merged_verses_start_at_the_verse_with_their_text(self):
+        data = translation()
+        chapter = data["books"]["JHN"][2]
+        chapter[16] = "Vers 17 und 18 zusammen."   # like Hoffnung für alle: 18 is empty
+        chapter[17] = ""
+        bible = Translation(data)
+        verses = lambda value: [(v.chapter, v.verse) for v in bible.resolve(parse(value)[0])]
+        self.assertEqual(verses("Joh 3,18"), [(3, 17)])
+        self.assertEqual(verses("Joh 3,18-19"), [(3, 17), (3, 19)])
+        self.assertEqual(verses("Joh 3,17-19"), [(3, 17), (3, 19)])
+        self.assertEqual(verses("Joh 3,16.18"), [(3, 16), (3, 17)])
+        data["books"]["ACT"] = [[f"Apg 8,{v}" for v in range(1, 41)] for _ in range(8)]
+        data["books"]["ACT"][7][36] = ""   # Apg 8,37: left out on purpose, not merged into 8,36
+        with self.assertRaisesRegex(BibleError, "Apostelgeschichte 8,37 steht nicht in Testbibel .fehlt in den ältesten"):
+            Translation(data).resolve(parse("Apg 8,37")[0])
+        self.assertEqual([(v.chapter, v.verse) for v in Translation(data).resolve(parse("Apg 8,36-38")[0])],
+                         [(8, 36), (8, 38)])
+        for index in range(20, 30):   # a long gap (a verse the translation leaves out) is not filled
+            chapter[index] = ""
+        with self.assertRaisesRegex(BibleError, "Johannes 3,29 steht nicht in Testbibel$"):
+            Translation(data).resolve(parse("Joh 3,29")[0])
+        with self.assertRaisesRegex(BibleError, "keine Verse"):
+            Translation(data).resolve(parse("Joh 3,27-29")[0])
+
     def test_too_long_a_passage_is_refused_not_cut(self):
         with self.assertRaisesRegex(BibleError, str(MAX_VERSES_SHOWN)):
             self.bible.resolve(parse("Ps 1-23")[0])   # 238 verses

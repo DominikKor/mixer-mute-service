@@ -1030,21 +1030,27 @@ erste; gewählt wird mit dem Feld neben der Eingabe oder in den Einstellungen.
 Ohne Übersetzung arbeiten die Bibel-Tasten wie bisher mit BibleShow, und der
 Bereich sagt: „Keine Übersetzung installiert – BibleShow wird verwendet“.
 
-**BibleShow-Übersetzungen umwandeln** (einmal, auf einem Mac/PC mit
-`mdb-export` aus mdbtools; der Dienst liest nie Access):
+**BibleShow-Übersetzungen umwandeln** (einmal, auf einem Mac oder PC mit
+Python; der Dienst liest nie Access, nichts muss installiert werden):
 
 ```bash
 python -m tools.convert_bibleshow ~/Bibles --out ~/bibles-converted
 ```
 
-Jede `.bib` (Access-Datenbank, Tabelle `Bible(Book, Chapter, Verse,
-Scripture)`) wird `<id>.json` (`SCH2000.bib` → `sch2000`, `NGÜ2011.bib` →
-`ngue2011`), dazu `bibles-bundle.zip` mit allen (ein Import installiert
-alle) und `report.txt`: Hinweise je Übersetzung (übersprungene Bücher außerhalb
-der 66, Psalm-Überschriften als Vers 0, Verse ohne Text) und die Verszahlen
-gegenüber KJV1769. Die Buchnummern 1–66 werden geprüft (z. B. Buch 19 = 150
-Kapitel); passt die Nummerierung nicht, wird die Datei abgelehnt. `--out`
-muss außerhalb des Repositorys liegen.
+Eine `.bib` ist eine Access-2000-Datenbank (Tabellen `Bible(Book, Chapter,
+Verse, Scripture)` und `Info`); `tools/jet_reader.py` liest sie. Jede wird
+`<id>.json` (`SCH2000.bib` → `sch2000`, `NGÜ2011.bib` → `ngue2011`), dazu
+`bibles-bundle.zip` mit allen (ein Import installiert alle) und `report.txt`:
+übersprungene Bücher (Apokryphen), Verse ohne Text und die Verszahlen gegenüber
+KJV1769. Entfernt werden HTML, Fußnotenzeichen (`*`, `|ba`) und die Zeichen um
+ergänzte Wörter der NGÜ (´Diener`); NLB-Anführungen `…´ werden ›…‹, eckige
+Klammern (ergänzte Wörter) bleiben. Die Buchnummern 1–66 werden an bekannten
+Kapitelzahlen geprüft; passt die Nummerierung nicht, wird die Datei abgelehnt.
+`--out` muss außerhalb des Repositorys liegen.
+
+Zusammengezogene Verse (Hoffnung für alle: Text von „2–3“ bei Vers 2) findet
+die Stelle „1 Mo 2,3“ trotzdem; Verse, die moderne Übersetzungen auslassen
+(Apg 8,37, Mt 23,14 …), werden mit Grund abgelehnt („steht nicht in …“).
 
 **Stellen** werden wie gewohnt geschrieben: `Joh 3,16-18`, `Johannes 3,16–4,2`,
 `Röm 8,28.31-39`, `Mk 16,8f`, `Mt 5,3ff`, `Ps 23`, `Ps 23-24`, `1. Kor 13`,

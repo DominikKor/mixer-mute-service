@@ -41,6 +41,12 @@ TRANSLATION_ID_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,39}$")
 MAX_IMPORT_BYTES = 40 * 1024 * 1024
 MAX_VERSES_SHOWN = 200   # one passage (a long chapter range is refused, not cut)
 DEFAULT_TRANSLATION = "sch2000"   # Schlachter 2000, when nothing is chosen
+MERGED_BACK = 4          # how far a merged verse's text may lie before it
+# Verses that most modern translations leave out (not in the oldest
+# manuscripts): empty there on purpose, never "merged" into the verse before.
+OMITTED = {("MAT", 17, 21), ("MAT", 18, 11), ("MAT", 23, 14), ("MRK", 7, 16), ("MRK", 9, 44), ("MRK", 9, 46),
+           ("MRK", 11, 26), ("MRK", 15, 28), ("LUK", 17, 36), ("LUK", 23, 17), ("JHN", 5, 4), ("ACT", 8, 37),
+           ("ACT", 15, 34), ("ACT", 24, 7), ("ACT", 28, 29), ("ROM", 16, 24)}
 KEEP_LOADED = 2          # translations kept in memory (about 30 MB each)
 
 
@@ -87,6 +93,15 @@ class Translation:
                     raise BibleError(f"{book.name} {chapter} hat {len(verses)} Verse")
                 if last > len(verses) and last != END:
                     raise BibleError(f"{book.name} {chapter} hat {len(verses)} Verse")
+                # Merged verses (Hoffnung für alle keeps the text of "2-3" at 2,
+                # 3 is empty): a range starting on an empty verse starts at the
+                # verse holding its text, at most MERGED_BACK verses before.
+                if not verses[first - 1] and (book.code, chapter, first) not in OMITTED:
+                    back = first - 1
+                    while back >= max(1, first - MERGED_BACK) and not verses[back - 1]:
+                        back -= 1
+                    if back >= max(1, first - MERGED_BACK) and (chapter, back) not in {(v.chapter, v.verse) for v in out}:
+                        first = back
                 for number in range(first, min(last, len(verses)) + 1):
                     text = verses[number - 1]
                     if text:
@@ -94,6 +109,10 @@ class Translation:
                 if len(out) > MAX_VERSES_SHOWN:
                     raise BibleError(f"Zu viele Verse auf einmal (höchstens {MAX_VERSES_SHOWN})")
         if not out:
+            span = reference.spans[0]
+            if len(reference.spans) == 1 and span.c1 == span.c2 and span.v1 is not None and span.v1 == span.v2:
+                note = " (fehlt in den ältesten Handschriften)" if (book.code, span.c1, span.v1) in OMITTED else ""
+                raise BibleError(f"{reference.label} steht nicht in {self.name}{note}")
             raise BibleError(f"{reference.label}: keine Verse in {self.name}")
         return out
 
