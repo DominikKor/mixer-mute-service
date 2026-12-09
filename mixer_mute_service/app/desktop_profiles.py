@@ -27,8 +27,8 @@ from typing import List, Optional, Tuple
 import yaml
 from pydantic import ValidationError
 
+from . import monitors
 from .config import MAX_DESKTOP_MONITORS, Config, DesktopProfileConfig
-from .documents import is_document
 from .profile_kind import BIBLE_PATH, CLOCK_PATH, is_bible, is_clock, is_web_url
 from .youtube import is_youtube_url
 
@@ -68,8 +68,11 @@ def validate_profile(profile: DesktopProfileConfig) -> None:
         raise ProfileEditError("title is too long (max 80 characters)")
     if profile.monitor > MAX_DESKTOP_MONITORS:
         raise ProfileEditError(f"monitor must be 1 to {MAX_DESKTOP_MONITORS}")
-    if profile.monitors and profile.kind != "image" and not (profile.kind == "file" and is_document(profile.path)):
-        raise ProfileEditError("several monitors are only possible for images and documents")
+    if profile.monitors:
+        # app/monitors.py: images, documents, videos, web pages, the clock, Mission Spotlight.
+        refused = monitors.refusal(profile.kind, profile.path, profile.mission_spotlight)
+        if refused:
+            raise ProfileEditError(refused)
     # Before the early returns below: no special type may carry mixer channels.
     if profile.kind != "audio" and profile.mixer_channels:
         raise ProfileEditError("mixer channels are only used for audio profiles")
@@ -88,8 +91,6 @@ def validate_profile(profile: DesktopProfileConfig) -> None:
             raise ProfileEditError("arguments are only used for programs")
         if profile.fade:
             raise ProfileEditError("fading is only used for audio profiles")
-        if fixed and profile.monitors:
-            raise ProfileEditError(f"{what} shows on one monitor")
         return
     if profile.mission_spotlight and not profile.path:
         # The folder is the service's setting (app/mission_spotlight.py).

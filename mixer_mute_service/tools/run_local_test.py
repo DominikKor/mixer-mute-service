@@ -358,8 +358,8 @@ class FakeDevices:
                     "mpv": None if no_mpv else r"C:\Program Files\mpv\mpv.exe",
                     "ytdlp": None if no_mpv else r"C:\Program Files\mpv\yt-dlp.exe", "restored_env": [],
                     "restart": True, "started_at": self.agent_started.setdefault(url.split("/")[2], 1000.0),
-                    # The agent's own clock and web pages (app/agent_features.py).
-                    "features": ["clock", "web"]}
+                    # The agent's own clock, web pages and several monitors (app/agent_features.py).
+                    "features": ["clock", "web", "monitors"]}
         if path in ("/restart", "/update"):
             # A new agent process: its start time changes (the service waits for that).
             host = url.split("/")[2]

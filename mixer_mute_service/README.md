@@ -820,6 +820,25 @@ Agent das Fenster, schließt es, wenn das Programm weitergeht, und startet nie
 zwei Player für dasselbe Profil. Befehlszeile und Monitor stehen im Agent-Log.
 Ohne mpv (oder mit einem älteren Agent) öffnet die Standard-App das Video wie bisher.
 
+**Mehrere Monitore** (`monitors: [1, 2, 3]`, im Dialog mehrere Monitor-Tasten):
+jede sichtbare Quelle zeigt auf jedem gewählten Monitor ihres PCs dasselbe, startet
+zusammen und schließt zusammen (Stopp, `/close`, Programm geht weiter, Stopp im
+Medien-Dock) – `app/monitors.py`. Bild und Uhr: ein Agent-Fenster je Monitor;
+Dokument: ein Fenster je Monitor, geblättert wird auf allen; Video: ein mpv je
+Monitor, nur der erste mit Ton (`--no-audio` für die anderen), Pause, Springen
+und Neustart im Medien-Dock setzen die anderen auf Stelle und Zustand des ersten
+(bestmöglich synchron); Webseite: ein Edge/Chrome je Monitor mit eigenem
+Profilordner (`<Taste>` für den ersten, `<Taste>.m<N>` für Monitor N; ein Punkt
+kommt in keiner Taste vor, also gibt es keine Verwechslung), nur der erste mit Ton
+(`--mute-audio`); Mission Spotlight: je nach Datei der Woche (ein Bild in einem
+Datei-Profil zeigt der Agent dann selbst). Programme, Audio, der Bibeltext und
+Dateien, die Windows mit ihrer App öffnet (ein Fenster), bleiben auf einem
+Monitor; ein Programmpunkt-Schritt nimmt die Monitore seiner Taste, wenn seine
+Datei das kann. Videos, Webseiten und die Uhr auf mehreren Monitoren braucht
+einen Agent mit dem Merkmal `monitors` (`/info` „features“); ein älterer bekommt
+nur den ersten Monitor, und die Antwort (Toast) sagt „Nur auf Monitor N gezeigt …
+bitte über UPDATE aktualisieren“.
+
 **Platzhalter `*` in Pfaden:** In allen Pfaden (Profile, Datei-Aktionen im
 Programm, Liederbibliothek) steht `*` fuer einen unbekannten Teil eines Namens,
 auch eines Ordners, z. B. `I:\Musik\Ansage_*.mp3`,

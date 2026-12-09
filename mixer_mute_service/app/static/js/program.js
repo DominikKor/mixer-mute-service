@@ -1596,6 +1596,10 @@ function programPlayToast(result) {
     const camera = result.data.camera && result.data.camera.message ? ` · ${result.data.camera.message}` : "";
     toast(`${title} gestartet · ${formatProgramDelay(result.data.delay_seconds)}${camera}`, true);
     noteSongScreensFailed(result.data.song);   // js/song-screens.js: a lyrics screen that missed it
+    // A step meant for several monitors that showed on one (an older display agent, app/monitors.py).
+    for (const action of result.data.linked_actions || []) {
+      if (action.warning) toast(`${action.file ? action.file + ": " : ""}${action.warning}`, false);
+    }
     // Switching follows in the background: ask for the outcome once it is due.
     const wait = result.data.camera && result.data.camera.switch_in_seconds;
     if (wait) setTimeout(checkCameraProgram, (wait + 4) * 1000);

@@ -23,6 +23,7 @@ from typing import Optional
 from fastapi import Request
 
 from . import agent_features, display_agent, documents, fade_mutes, media
+from . import monitors as multi_monitor
 from .companion_buttons import CATALOG_ONLY_IDS, COMPANION_BUTTONS_BY_ID, resolve_alias
 from .display_agent import AgentError
 from .file_actions import (PLAYER_FAILURE_PREFIX, is_file_action, no_file_reason, run_file_action,
@@ -177,15 +178,15 @@ async def show_profile(request: Request, profile_id: str) -> Result:
     cfg = request.app.state.cfg.desktop_display
     # Exactly the keys the agent expects (it rejects any other).
     payload = {"id": profile_id, **profile.model_dump(exclude=_AGENT_EXCLUDED_FIELDS), "path": path}
-    # A document the agent shows page by page (app/documents.py): like an
-    # image, also on several monitors; its start is answered once the first
-    # page is on screen.
+    # A document the agent shows page by page (app/documents.py); its start
+    # is answered once the first page is on screen.
     document = profile.kind == "file" and documents.is_document(profile.path)
-    # Only sent when used, so a single-monitor profile still works with an older agent.
-    if profile.monitors:
-        if profile.kind != "image" and not document:
-            return {"ok": False, "reason": "several monitors are only possible for images and documents"}, 400
-        payload["monitors"] = profile.monitors
+    # Several monitors (app/monitors.py). Only sent when used, so a
+    # single-monitor profile still works with an older agent.
+    screens, warning = await _monitors_to_send(request, profile.target_ip, profile.kind, path, profile.monitors,
+                                               profile.monitor)
+    if screens:
+        payload["monitors"] = screens
     # A video plays in mpv on the right monitor if the agent finds mpv.exe
     # there (desktop_agent: its own choice, for every video).
     timeout = documents.DISPLAY_TIMEOUT_SECONDS if document else 3.0
@@ -218,7 +219,29 @@ async def show_profile(request: Request, profile_id: str) -> Result:
     if answer.get("clock") is True and profile.kind == "file":
         # Its .url points to the clock page: from now on the agent's own clock.
         await _switch_to_clock(request, profile_id, profile)
+    if warning and answer.get("ok") is not False:
+        answer = {**answer, "warning": warning}
     return answer, 200
+
+
+async def _monitors_to_send(request: Request, target_ip: str, kind: str, path: str, monitors: list,
+                            monitor: int):
+    """(the monitors a start sends, or None for its first one only; a
+    warning for the page when it was meant for several and shows on one).
+    Videos, web pages and the clock on several monitors need an agent that
+    knows it (app/monitors.py); an older one gets the first monitor."""
+    if not monitors:
+        return None, None
+    what = multi_monitor.content(kind, path)
+    if what is None:
+        # A Mission Spotlight week's file that opens in its Windows app.
+        log.info("%s opens in its Windows app: monitor %s only (of %s)", path, monitor, monitors)
+        return None, multi_monitor.first_only_warning(monitor, "die Datei öffnet in ihrer Windows-App (ein Fenster).")
+    if multi_monitor.needs_feature(what):
+        reason = await agent_features.missing_reason(request, target_ip, multi_monitor.FEATURE)
+        if reason:
+            return None, multi_monitor.first_only_warning(monitor, reason)
+    return list(monitors), None
 
 
 SHORTCUT_REFUSED = ("Die Verknüpfung (.url) zeigt auf keine Webseite (http/https); der Display Service "
@@ -239,7 +262,7 @@ async def _switch_to_clock(request: Request, profile_id: str, profile) -> bool:
     from .desktop_profiles import update_profile
     from .profile_kind import CLOCK_PATH
 
-    clock = profile.model_copy(update={"path": CLOCK_PATH, "kind": "image", "monitors": []})
+    clock = profile.model_copy(update={"path": CLOCK_PATH, "kind": "image"})
     failed = await _edit_config(request, profile_id, update_profile, clock)
     if failed is not None:
         log.warning("Desktop profile %s (%s) not switched to the own clock: %s", profile_id, profile.path,
@@ -377,6 +400,7 @@ async def run_via(request: Request, value: str) -> Result:
     name = PureWindowsPath(path).name
     output = SimpleNamespace(target_ip=profile.target_ip, kind=kind)  # what _tracked_start notes
     document = False
+    warning = None
     if kind == "audio":
         payload = {"id": start, "action": "play", "path": path}
         if profile.fade:
@@ -387,11 +411,16 @@ async def run_via(request: Request, value: str) -> Result:
                    # The key's arguments belong to its own program: only for a program.
                    "args": list(profile.args) if kind == "program" and profile.kind == "program" else [],
                    "fullscreen": profile.fullscreen, "monitor": profile.monitor, "position": profile.position}
-        # A document the agent shows page by page (app/documents.py): like an
-        # image, also on several monitors; answered once its first page shows.
+        # A document the agent shows page by page (app/documents.py):
+        # answered once its first page shows.
         document = kind == "file" and documents.is_document(path)
-        if (kind == "image" or document) and profile.monitors:
-            payload["monitors"] = profile.monitors
+        # The key's monitors for whatever the row's file can show on several
+        # (app/monitors.py); a program or a file in its Windows app: the first.
+        if multi_monitor.content(kind, path) is not None:
+            screens, warning = await _monitors_to_send(request, profile.target_ip, kind, path, profile.monitors,
+                                                       profile.monitor)
+            if screens:
+                payload["monitors"] = screens
         route = "/display"
         timeout = documents.DISPLAY_TIMEOUT_SECONDS if document else display_agent.AUDIO_TIMEOUT_SECONDS
 
@@ -425,6 +454,8 @@ async def run_via(request: Request, value: str) -> Result:
               "target": profile.target_ip, "monitor": profile.monitor, "profile": profile_id}
     if answer.get("kept"):
         result["kept"] = True
+    if warning and result["ok"]:
+        result["warning"] = warning
     if "shown" in answer:  # the agent drew it (true) or did not get it on screen in time (false)
         result["shown"] = answer["shown"] is True
     if document and result["ok"]:
