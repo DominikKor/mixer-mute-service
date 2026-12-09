@@ -156,7 +156,9 @@ class DesktopProfileConfig(BaseModel):
     fade: bool = False
     fade_seconds: float = Field(default=5.0, ge=0.5, le=30.0)
     # Mission Spotlight: ``path`` is a folder; in its "<year>_<Q>.Quartal"
-    # subfolder the file of the current quarter week is picked when the profile runs (app/mission_spotlight.py).
+    # subfolder the file of the current quarter week (calendar weeks from
+    # Monday 00:00, week 01 holds the quarter's first day) is picked when the
+    # profile runs (app/mission_spotlight.py).
     mission_spotlight: bool = False
     # Bible verses of a program row (app/bible.py) shown through this key also
     # go into this OBS text source of the live scene as a lower third, and the
