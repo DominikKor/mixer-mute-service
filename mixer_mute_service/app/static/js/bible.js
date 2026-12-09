@@ -18,6 +18,7 @@ const BIBLE = {
   status: null,          // GET /bible/status
   live: null,            // GET /bible/live
   previewError: "",      // the typed reference cannot be found
+  liveError: "",         // the last show / page / hide failed (OBS refused ...); gone with the next success
   lookupSeq: 0,
   lookupTimer: null,
   busy: false,
@@ -43,8 +44,9 @@ function bibleRowReferences() {
 // ---- drawing --------------------------------------------------------------------
 
 // What the live bar says: "Johannes 3,16–18" and "Seite 1/2", or "Kein Bibeltext".
-function bibleNowText(live) {
+function bibleNowText(live, anyOutput) {
   if (!live || !live.on_air || !live.current) return { label: "Kein Bibeltext", page: "" };
+  if (anyOutput === false) return { label: "Keine Ausgabe an", page: live.current.label || live.value };
   return { label: live.current.label || live.value, page: live.pages > 1 ? `Seite ${live.page + 1}/${live.pages}` : "" };
 }
 
@@ -63,8 +65,10 @@ function bibleOutChips(live, pcs) {
 
 function renderBible() {
   const live = BIBLE.live || { pages: 0, page: 0, labels: [] };
-  const onAir = !!(live.on_air && live.current);
-  const now = bibleNowText(live);
+  const chips = bibleOutChips(live, BIBLE.pcs);
+  // On air: shown, and at least one output not switched off for the moment.
+  const onAir = !!(live.on_air && live.current) && chips.some(chip => chip.on);
+  const now = bibleNowText(live, onAir);
   $("bible-livebar").classList.toggle("on-air", onAir);
   $("bible-now-label").textContent = now.label;
   $("bible-now-page").textContent = now.page;
@@ -73,7 +77,6 @@ function renderBible() {
   $("bible-hide").disabled = !onAir;
 
   const outs = $("bible-outs");
-  const chips = bibleOutChips(live, BIBLE.pcs);
   const outSignature = JSON.stringify(chips);
   if (outs.dataset.signature !== outSignature) {
     outs.dataset.signature = outSignature;
@@ -91,8 +94,9 @@ function renderBible() {
 
   // The line under the field: the error of a typed reference, else a hint.
   const status = $("bible-status");
-  status.textContent = BIBLE.previewError || "";
-  status.className = "bible-status" + (BIBLE.previewError ? " err" : "");
+  const error = BIBLE.previewError || BIBLE.liveError;
+  status.textContent = error || "";
+  status.className = "bible-status" + (error ? " err" : "");
   $("bible-ref").setAttribute("aria-invalid", String(!!BIBLE.previewError));
 
   const pages = $("bible-pages");
@@ -147,7 +151,8 @@ function renderBibleRefs() {
   const rowRefs = new Set(row.map(entry => entry.reference));
   const live = BIBLE.live || {};
   const recent = (live.recent || []).filter(reference => !rowRefs.has(reference));
-  const shown = live.on_air && live.current ? live.value : null;
+  const anyOn = (live.targets || []).some(t => !(live.off || []).includes(t.key));
+  const shown = live.on_air && live.current && anyOn ? live.value : null;
   const signature = JSON.stringify([row.map(entry => [entry.row.id, entry.reference]), recent, shown]);
   const box = $("bible-refs");
   if (box.dataset.signature === signature) return;   // never replace a key under a finger
@@ -449,13 +454,16 @@ async function showBible(value, rowId) {
   $("bible-go").disabled = false;
   if (result.data && typeof result.data.version === "number") applyBibleLive(result.data);
   if (!result.ok || result.data.ok === false) {
-    if (!rowId && $("bible-ref").value.trim() === value) {
-      BIBLE.previewError = result.data.reason || "Stelle nicht gefunden";
-      renderBible();
-    }
-    toast(result.data.reason || "Bibelstelle konnte nicht gezeigt werden", false);
+    const reason = result.data.reason || "Bibelstelle konnte nicht gezeigt werden";
+    // Not found (400): said under the typed reference; anything else (OBS
+    // refused, no output reached) until the next action that works.
+    if (result.status === 400 && !rowId && $("bible-ref").value.trim() === value) BIBLE.previewError = reason;
+    else if (result.status !== 400) BIBLE.liveError = reason;
+    renderBible();
+    toast(reason, false);
     return;
   }
+  BIBLE.liveError = "";
   const problems = [result.data.warning, ...(result.data.screen_failures || [])].filter(Boolean);
   if (problems.length) toast(problems.join("; "), false);
   if ($("bible-ref").value.trim() === value) {
@@ -468,11 +476,15 @@ async function showBible(value, rowId) {
 async function bibleLiveCall(path, body, failed) {
   const result = await api("POST", path, body);
   if (result.data && typeof result.data.version === "number") applyBibleLive(result.data);
-  if (!result.ok || result.data.ok === false) toast(result.data.reason || failed, false);
-  else {
+  if (!result.ok || result.data.ok === false) {
+    BIBLE.liveError = result.data.reason || failed;
+    toast(BIBLE.liveError, false);
+  } else {
+    BIBLE.liveError = "";
     const problems = [result.data.warning, ...(result.data.screen_failures || [])].filter(Boolean);
     if (problems.length) toast(problems.join("; "), false);
   }
+  renderBible();
 }
 
 const turnBiblePage = body => bibleLiveCall("/bible/page", body, "Seite nicht gewechselt");

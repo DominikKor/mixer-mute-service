@@ -74,11 +74,36 @@ class BibleService:
         # by the overlay page itself (it is transparent otherwise), the
         # monitors through their agents (app/api/bible.py apply_live).
         self.on_air = False
+        # Our browser source in OBS reloaded since OBS (re)connected (app/api/bible.py refresh_overlay).
+        self.overlay_fresh = False
         self.off: set = set()
         self.recent: List[str] = []    # the passages shown last, newest first
-        self.agent_shown: dict = {}    # PC -> how its Bible windows were shown ("bible" / "song")
+        # PC -> how its Bible windows were shown ("bible" / "song"); kept in
+        # bible_screens.json, so windows left open by a restart are closed
+        # at the next start (app/api/bible.py hide_left_over).
+        self._screens_path = data_dir / "bible_screens.json"
+        self.agent_shown: dict = {}
+        try:
+            if self._screens_path.exists():
+                self.agent_shown = {ip: how for ip, how in read_json(self._screens_path, dict).items()
+                                    if isinstance(ip, str) and how in ("bible", "song")}
+        except Exception as exc:  # noqa: BLE001 - only the clean-up after a restart is lost
+            log.error("Bible screens of the last run unreadable: %s", exc)
+        self._screens_saved = dict(self.agent_shown)
         self.source_row: Optional[str] = None
         self._changed = asyncio.Event()
+        # One show / hide / page / output change at a time (app/api/bible.py).
+        self.lock = asyncio.Lock()
+
+    def note_agents(self) -> None:
+        """agent_shown into bible_screens.json, when it changed (best effort)."""
+        if self.agent_shown == self._screens_saved:
+            return
+        try:
+            write_json_atomic(self._screens_path, self.agent_shown)
+            self._screens_saved = dict(self.agent_shown)
+        except OSError as exc:
+            log.error("Bible screens not saved: %s", exc)
 
     # -- settings ----------------------------------------------------------------
 
@@ -212,8 +237,6 @@ class BibleService:
         self.value, self.pages, self.page = found["value"], found["pages"], 0
         self.translation_name = found["translation"]
         self.source_row = source_row
-        if self.on_air:
-            self._note_recent()
         self._bump()
         log.info("Bible live: %s (%d page%s)", "; ".join(found["references"]), len(self.pages), "" if len(self.pages) == 1 else "s")
         return self.live()
@@ -229,14 +252,15 @@ class BibleService:
         return self.live()
 
     def set_on_air(self, shown: bool) -> None:
-        if shown and self.value:
-            self._note_recent()
         if shown != self.on_air:
             self.on_air = shown
             self._bump()
 
-    def _note_recent(self) -> None:
-        self.recent = [self.value, *[v for v in self.recent if v != self.value]][:RECENT]
+    def note_shown(self) -> None:
+        """The passage reached an output: first in "Zuletzt gezeigt"."""
+        if self.value:
+            self.recent = [self.value, *[v for v in self.recent if v != self.value]][:RECENT]
+            self._bump()
 
     def set_off(self, key: str, off: bool) -> None:
         """An output left out for the moment (the chips of the live bar), or back."""

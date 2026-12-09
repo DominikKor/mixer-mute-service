@@ -727,9 +727,11 @@ async def _run_content(request, item, problems, guarded, done, linked_actions, r
                 raise BibleError("Bibelanzeige nicht verfügbar")
 
             async def show():
-                await service.show(item["bible"], item.get("id"))
-                if service.on_air:   # a passage is shown: the outputs show the new one
-                    await send_screens(request)
+                async with service.lock:
+                    await service.show(item["bible"], item.get("id"))
+                    if service.on_air:   # a passage is shown: the outputs show the new one
+                        await send_screens(request)
+                        service.note_shown()
             bible["task"] = asyncio.ensure_future(show())
         await bible["task"]
 

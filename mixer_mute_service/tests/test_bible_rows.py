@@ -78,11 +78,15 @@ class Fixture:
         self.test = test
         self.install = install
         self.agent = []         # (pc, path, payload)
+        self.features = ["clock", "web", "monitors", "song_monitors", "bible"]   # an up-to-date agent
         self.obs = FakeObs()
 
     def post_agent(self, url, _token, payload, timeout):
         pc, path = url.removeprefix("http://").split(":", 1)
-        self.agent.append((pc, "/" + path.split("/", 1)[1], payload))
+        path = "/" + path.split("/", 1)[1]
+        if path == "/info":   # what the agent can show (app/agent_features.py)
+            return {"ok": True, "version": "dev", "features": list(self.features)}
+        self.agent.append((pc, path, payload))
         return {"ok": True}
 
     def __enter__(self):

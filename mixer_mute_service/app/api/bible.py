@@ -113,11 +113,12 @@ async def bible_show(request: Request, body: dict = Body(...)):
     ref = body.get("ref") if isinstance(body, dict) else None
     if not isinstance(ref, str) or not ref.strip():
         return fail("ref is required", 400)
-    try:
-        await service.show(ref)
-    except BibleError as exc:
-        return fail(str(exc), 400)
-    result, status = await apply_live(request.app.state, True)
+    async with service.lock:
+        try:
+            await service.show(ref)
+        except BibleError as exc:
+            return fail(str(exc), 400)
+        result, status = await _apply_live(request.app.state, service, True)
     return _answer(service, result, status)
 
 
@@ -132,11 +133,12 @@ async def bible_page(request: Request, body: dict = Body(...)):
     if not isinstance(delta, int) or isinstance(delta, bool) or (index is not None and (
             not isinstance(index, int) or isinstance(index, bool))):
         return fail("delta / index must be whole numbers", 400)
-    try:
-        live = service.turn(delta, index)
-    except BibleError as exc:
-        return fail(str(exc), 409)
-    failures = await send_screens(request)
+    async with service.lock:
+        try:
+            live = service.turn(delta, index)
+        except BibleError as exc:
+            return fail(str(exc), 409)
+        failures = await send_screens(request)
     return {"ok": True, **live, **({"screen_failures": failures} if failures else {})}
 
 
@@ -400,19 +402,40 @@ def agent_page(service) -> dict:
                         "cont": bool(v.get("cont"))} for v in page["verses"][:60]]}
 
 
+AGENT_FEATURE = "bible"
+# One PC or OBS that hangs never holds up the other outputs for longer.
+PC_TIMEOUT_SECONDS = display_agent.AUDIO_TIMEOUT_SECONDS + 2
+OBS_TIMEOUT_SECONDS = 6.0   # desktop_agent/show_image_agent.py FEATURES
+
+
+async def _agent_lacks_bible(state, ip: str) -> bool:
+    """The agent at ip does not name "bible" in its features (its /info):
+    an older one. One that cannot be asked counts as able (the show then
+    fails as any other would)."""
+    from types import SimpleNamespace
+    from .. import agent_features
+    shim = SimpleNamespace(app=SimpleNamespace(state=state), client=None)   # missing_reason reads app.state
+    try:
+        return await agent_features.missing_reason(shim, ip, AGENT_FEATURE) is not None
+    except Exception:  # noqa: BLE001 - asking is best effort
+        log.debug("Features of the agent on %s not asked", ip, exc_info=True)
+        return False
+
+
 async def _show_on_pc(state, service, ip: str, monitors: List[dict], name: str) -> dict:
     """The current page on these monitors of one PC: {"ok", "reason"?, "warning"?}."""
     page = service.current()
     display = state.cfg.desktop_display
-    try:
-        await display_agent.call(display, ip, "/bible", {"action": "show", "screens": monitors, "page": agent_page(service)},
-                                 timeout=display_agent.AUDIO_TIMEOUT_SECONDS)
-        service.agent_shown[ip] = "bible"
-        return {"ok": True}
-    except display_agent.AgentError as exc:
-        if exc.agent_status not in OLD_AGENT:
+    if not await _agent_lacks_bible(state, ip):
+        try:
+            await display_agent.call(display, ip, "/bible",
+                                     {"action": "show", "screens": monitors, "page": agent_page(service)},
+                                     timeout=display_agent.AUDIO_TIMEOUT_SECONDS)
+            service.agent_shown[ip] = "bible"
+            return {"ok": True}
+        except display_agent.AgentError as exc:
             return {"ok": False, "reason": f"{name}: {_reason(exc)}"}
-    # An agent from before /bible: the song window, full screen, one monitor.
+    # An agent from before /bible (no "bible" feature): the song window, full screen, one monitor.
     first = next((m for m in monitors if not m["band"]), monitors[0])
     numbers = service.settings.get("numbers", True)
     base = {"style": _screen_style(state), "text": page_text(page, numbers)[:8000],
@@ -465,9 +488,15 @@ async def push_screens(state, only: Optional[set] = None, hide: Iterable[str] = 
     async def hide_pc(ip: str) -> dict:
         return {**await _hide_on_pc(state, service, ip, names.get(ip, ip)), "hidden": True}
 
-    results = await asyncio.gather(*(
-        _show_on_pc(state, service, ip, wanted[ip], names.get(ip, ip)) if ip in wanted else hide_pc(ip)
-        for ip in targets))
+    async def bounded(ip: str) -> dict:
+        job = _show_on_pc(state, service, ip, wanted[ip], names.get(ip, ip)) if ip in wanted else hide_pc(ip)
+        try:
+            return await asyncio.wait_for(job, PC_TIMEOUT_SECONDS)
+        except asyncio.TimeoutError:
+            return {"ok": False, "reason": f"{names.get(ip, ip)}: keine Antwort", **({} if ip in wanted else {"hidden": True})}
+
+    results = await asyncio.gather(*(bounded(ip) for ip in targets))
+    service.note_agents()
     return dict(zip(targets, results))
 
 
@@ -480,11 +509,68 @@ async def send_screens(request: Request, screens: Optional[List[str]] = None, hi
     return _problems(await push_screens(request.app.state))
 
 
+async def hide_left_over(state) -> None:
+    """Start: Bible windows the last run left open on agents (a restart or an
+    update while the text showed; bible_screens.json) are closed, best
+    effort; nothing is on air after a start."""
+    service = getattr(state, "bible", None)
+    if service is None or not service.agent_shown:
+        return
+    left = sorted(service.agent_shown)
+    async with service.lock:
+        results = await push_screens(state, hide=left)
+    closed = [ip for ip, outcome in results.items() if outcome["ok"]]
+    log.info("Bible windows left open by the last run closed on %s%s", ", ".join(closed) or "no PC",
+             f" (not reached: {', '.join(ip for ip in left if ip not in closed)})" if len(closed) < len(left) else "")
+
+
+def refresh_overlay_blocking(service, why: str) -> bool:
+    """Reload our browser source in OBS ("refresh cache of current page"):
+    the item is always enabled, so a page that failed to load (OBS started
+    before the service, at boot) would otherwise stay broken in every scene.
+    Done once per OBS connection: when OBS comes up (ObsStatus.on_up) and
+    before the first show through OBS. True when reloaded; False without the
+    source (nothing to reload) or in BibleShow mode. Raises
+    NativeControlError when OBS does not answer (then still due)."""
+    if service.overlay_mode() != "mixer":
+        return False
+    try:
+        answer = _obs("PressInputPropertiesButton",
+                      {"inputName": bible_service.MIXER_SOURCE, "propertyName": "refreshnocache"})
+    except NativeControlError:
+        service.overlay_fresh = False
+        raise
+    service.overlay_fresh = True
+    if answer is not None:
+        log.info("Bible overlay page reloaded in OBS (%s)", why)
+    return answer is not None
+
+
+async def refresh_overlay(state, why: str) -> None:
+    """refresh_overlay_blocking in the background; OBS away: said in the debug log only."""
+    service = getattr(state, "bible", None)
+    if service is None or service.overlay_fresh:   # reloaded on this connection already
+        return
+    try:
+        await asyncio.to_thread(refresh_overlay_blocking, service, why)
+    except NativeControlError as exc:
+        log.debug("Bible overlay not reloaded (%s): %s", why, exc)
+
+
+def obs_went_down(state) -> None:
+    """OBS stopped answering: the page is reloaded again once it is back."""
+    service = getattr(state, "bible", None)
+    if service is not None:
+        service.overlay_fresh = False
+
+
 def _obs_ready_blocking(service) -> dict:
     """Showing on OBS: the scene on air has our source, enabled. Items the
     old key left hidden are enabled once (every scene). Raises
     NativeControlError when OBS does not answer."""
     source = bible_service.MIXER_SOURCE
+    if not service.overlay_fresh:
+        refresh_overlay_blocking(service, "first show since OBS connected")
     program, items = native_controls.overlay_items(source)
     hidden = [scene for scene, item in items.items() if not item.get("sceneItemEnabled")]
     note = None
@@ -518,7 +604,12 @@ async def _obs_output(state, service, shown: bool) -> dict:
             if not shown:
                 return {"ok": True}   # the page goes transparent by itself
             return await asyncio.to_thread(_obs_ready_blocking, service)
-        # BibleShow: its own source, switched in the scene on air.
+        # BibleShow: its own source, switched in the scene on air. It cannot
+        # stay enabled like ours: it is a capture of BibleShow's window, which
+        # we do not draw and which is not transparent when empty, so it would
+        # show BibleShow's window in every scene. In OBS studio mode this
+        # switch reaches the program only with the next transition; with a
+        # translation installed our own overlay is used (README "Bibel").
         await state.native_controls.press({"type": "obs-overlay-toggle", "scene": "@live",
                                            "source": bible_service.OVERLAY_TOKEN, "set": shown})
         return {"ok": True}
@@ -529,13 +620,26 @@ async def _obs_output(state, service, shown: bool) -> dict:
             obs_status.invalidate()
 
 
+async def _obs_bounded(state, service, shown: bool) -> dict:
+    try:
+        return await asyncio.wait_for(_obs_output(state, service, shown), OBS_TIMEOUT_SECONDS)
+    except asyncio.TimeoutError:
+        return {"ok": False, "reason": "OBS: keine Antwort"}
+
+
 async def apply_live(state, shown: Optional[bool] = None) -> Tuple[dict, int]:
     """Show (True), hide (False) or toggle (None) the passage on every output
     that is not switched off. Best effort: ok while one output did it; every
-    failure is in the answer ("outputs", "warning")."""
+    failure is in the answer ("outputs", "warning"). One change at a time
+    (service.lock); OBS and the PCs at once, each with its time limit."""
     service = getattr(state, "bible", None)
     if service is None:
         return {"ok": False, "reason": "Bibelanzeige nicht verfügbar"}, 503
+    async with service.lock:
+        return await _apply_live(state, service, shown)
+
+
+async def _apply_live(state, service, shown: Optional[bool]) -> Tuple[dict, int]:
     if shown is None:
         shown = not service.on_air
     # BibleShow (no translation) shows its own text: no passage of ours needed.
@@ -548,10 +652,16 @@ async def apply_live(state, shown: Optional[bool] = None) -> Tuple[dict, int]:
     was = service.on_air
     service.set_on_air(shown)
     report: List[dict] = []
-    if obs is not None and (bible_outputs.OBS not in service.off or not shown):
-        report.append({"output": "OBS", **await _obs_output(state, service, shown)})
+    use_obs = obs is not None and (bible_outputs.OBS not in service.off or not shown)
+
+    async def nothing() -> None:
+        return None
     names = await _pc_names(state)
-    pcs = await push_screens(state, hide={o["ip"] for o in screens} if not shown else ())
+    obs_outcome, pcs = await asyncio.gather(
+        _obs_bounded(state, service, shown) if use_obs else nothing(),
+        push_screens(state, hide={o["ip"] for o in screens} if not shown else ()))
+    if obs_outcome is not None:
+        report.append({"output": "OBS", **obs_outcome})
     for ip, outcome in pcs.items():
         report.append({"output": names.get(ip, ip), **outcome})
     # Showing counts where the text shows (a PC hidden on the way does not).
@@ -563,6 +673,8 @@ async def apply_live(state, shown: Optional[bool] = None) -> Tuple[dict, int]:
             service.set_on_air(was)   # nothing shows it anywhere
         return {"ok": False, "shown": service.on_air, "outputs": report,
                 "reason": "; ".join(p for p in problems if p) or "Keine Ausgabe erreicht"}, 503
+    if shown:
+        service.note_shown()   # only what reached an output goes into "Zuletzt gezeigt"
     log.info("Bible text %s%s", "shown: " + (service.current() or {}).get("label", "BibleShow") if shown else "hidden",
              f" ({'; '.join(p for p in problems if p)})" if problems else "")
     result = {"ok": True, "shown": shown, "outputs": report}
@@ -598,8 +710,9 @@ async def bible_weiter(request: Request, row_id: Optional[str], expected: Option
     if expected is not None and expected != state["key"]:
         return JSONResponse({"ok": False, "reason": "program moved on", "weiter": state}, 409)
     if state["step"] == "page":
-        service.turn(1)
-        failures = await send_screens(request)
+        async with service.lock:
+            service.turn(1)
+            failures = await send_screens(request)
         return {"ok": True, "weiter_step": "page", "bible": service.live(),
                 **({"screen_failures": failures} if failures else {})}
     result, status = await apply_live(request.app.state, False)
@@ -614,21 +727,22 @@ async def set_off(state, key: str, off: bool) -> Tuple[dict, int]:
     known = {bible_outputs.key(o): o for o in service.outputs()}
     if key not in known:
         return {"ok": False, "reason": "unknown output"}, 404
-    service.set_off(key, off)
-    result: dict = {"ok": True}
-    if service.on_air:
-        output = known[key]
-        if output["kind"] == bible_outputs.OBS:
-            if not off:
-                outcome = await _obs_output(state, service, True)
-                if not outcome["ok"]:
-                    result["warning"] = outcome["reason"]
-            elif service.overlay_mode() != "mixer":
-                await _obs_output(state, service, False)
-        else:
-            problems = _problems(await push_screens(state, only={output["ip"]}, hide=[output["ip"]]))
-            if problems:
-                result["warning"] = "; ".join(problems)
+    async with service.lock:
+        service.set_off(key, off)
+        result: dict = {"ok": True}
+        if service.on_air:
+            output = known[key]
+            if output["kind"] == bible_outputs.OBS:
+                if not off:
+                    outcome = await _obs_bounded(state, service, True)
+                    if not outcome["ok"]:
+                        result["warning"] = outcome["reason"]
+                elif service.overlay_mode() != "mixer":
+                    await _obs_bounded(state, service, False)
+            else:
+                problems = _problems(await push_screens(state, only={output["ip"]}, hide=[output["ip"]]))
+                if problems:
+                    result["warning"] = "; ".join(problems)
     return result, 200
 
 
@@ -642,50 +756,116 @@ async def press_bible_key(state, action: dict) -> Tuple[dict, int]:
         delta = action.get("delta")
         if not isinstance(delta, int) or isinstance(delta, bool):
             return {"ok": False, "reason": "invalid Bible page action"}, 400
-        try:
-            service.turn(delta)
-        except BibleError as exc:
-            return {"ok": False, "reason": str(exc)}, 409
-        problems = _problems(await push_screens(state))
+        async with service.lock:
+            try:
+                service.turn(delta)
+            except BibleError as exc:
+                return {"ok": False, "reason": str(exc)}, 409
+            problems = _problems(await push_screens(state))
         return {"ok": True, "page": service.page, **({"warning": "; ".join(problems)} if problems else {})}, 200
     wanted = action.get("set")
     return await apply_live(state, wanted if isinstance(wanted, bool) else None)
+
+
+BIBLE_KEYS_BACKUP = "bibeltext_keys_backup.json"
+
+
+def _backup_keys(config_path, entries: List[dict]) -> None:
+    """The full entries of the Bibeltext keys about to be deleted, added to
+    bibeltext_keys_backup.json next to config.yaml (config.yaml.bak only
+    holds the last state). Raises OSError / ValueError when it cannot."""
+    import json
+    import os
+    import time
+    path = config_path.with_name(BIBLE_KEYS_BACKUP)
+    kept = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+    if not isinstance(kept, list):
+        raise ValueError(f"{path.name} is not a list")
+    stamp = time.strftime("%Y-%m-%dT%H:%M:%S")
+    kept += [{"deleted": stamp, **entry} for entry in entries]
+    temp = path.with_name(path.name + ".tmp")
+    temp.write_text(json.dumps(kept, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(temp, path)
+
+
+def deleted_bible_keys() -> Dict[str, str]:
+    """The Bibeltext keys deleted by migrate_bible_keys, {id: title}, from
+    bibeltext_keys_backup.json: an old program file's step that ran one
+    becomes the row step "Bibeltext" (app/program_file.py)."""
+    import json
+    from ..config import default_config_path
+    path = default_config_path().with_name(BIBLE_KEYS_BACKUP)
+    try:
+        entries = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    keys = {}
+    for entry in entries if isinstance(entries, list) else ():
+        if isinstance(entry, dict) and isinstance(entry.get("id"), str):
+            profile = entry.get("profile") if isinstance(entry.get("profile"), dict) else {}
+            keys[entry["id"]] = profile.get("title") if isinstance(profile.get("title"), str) else ""
+    return keys
 
 
 async def migrate_bible_keys(state) -> List[str]:
     """The Bibeltext key type is gone: where the Bible text shows is set in
     the Bibel settings only. At start, each such key's PC and monitors become
     Bible outputs (Vollbild, as it showed them; a monitor already an output
-    stays as it is) and the key is deleted; its row steps became the one
-    step "Bibeltext" before (app/row_files.py). Logged. Returns the deleted
-    key IDs."""
+    stays as it is); only a key whose outputs were saved is deleted, after
+    its full entry went into bibeltext_keys_backup.json. A key whose outputs
+    could not be saved (no Bible service, a refused PC address, too many
+    outputs) stays, said in the log, and is tried again at the next start.
+    Its row steps became the one step "Bibeltext" before (app/row_files.py).
+    Returns the deleted key IDs."""
     from ..config import default_config_path
     from ..desktop_profiles import ProfileEditError, delete_profile
     profiles = state.cfg.desktop_display.profiles
     keys = [pid for pid, profile in profiles.items() if is_bible(getattr(profile, "path", ""))]
     if not keys:
         return []
-    add_key_monitors(state, keys)
-    deleted = []
+    if getattr(state, "bible", None) is None:
+        log.error("Bibeltext keys %s kept: the Bible display is not available, their monitors cannot become "
+                  "Bible outputs (next start tries again)", ", ".join(keys))
+        return []
+    moved = []
     for pid in keys:
+        saved = add_key_monitors(state, [pid])
+        if saved is None:
+            log.error("Bibeltext key %s kept: its monitors could not be saved as Bible outputs "
+                      "(see above; set them in Bibel → Einstellungen → Ausgaben, next start tries again)", pid)
+            continue
+        moved.append(pid)
+    if not moved:
+        return []
+    config_path = default_config_path()
+    try:
+        await asyncio.to_thread(_backup_keys, config_path, [
+            {"id": pid, "profile": profiles[pid].model_dump(mode="json")} for pid in moved])
+    except (OSError, ValueError) as exc:
+        log.error("Bibeltext keys %s kept: no backup in %s (%s)", ", ".join(moved), BIBLE_KEYS_BACKUP, exc)
+        return []
+    deleted = []
+    for pid in moved:
         try:
-            cfg = await asyncio.to_thread(delete_profile, default_config_path(), pid)
+            cfg = await asyncio.to_thread(delete_profile, config_path, pid)
         except (ProfileEditError, OSError) as exc:
             log.error("Bibeltext key %s not deleted (it does nothing any more): %s", pid, exc)
             continue
         state.cfg.desktop_display.profiles = cfg.desktop_display.profiles
         deleted.append(pid)
-        log.info("Bibeltext key %s deleted: its monitors are Bible outputs now (Bibel → Einstellungen)", pid)
+        log.info("Bibeltext key %s deleted (backup in %s): its monitors are Bible outputs now "
+                 "(Bibel → Einstellungen)", pid, BIBLE_KEYS_BACKUP)
     return deleted
 
 
-def add_key_monitors(state, profile_ids: List[str]) -> int:
+def add_key_monitors(state, profile_ids: List[str]) -> Optional[int]:
     """Bibeltext keys (rows' steps, or the keys themselves at start): their
     monitors become Bible outputs (Vollbild, as they showed it). Monitors
-    already outputs stay as they are. Returns how many were added (logged)."""
+    already outputs stay as they are. Returns how many were added (logged),
+    None when they could not be saved (no Bible service, refused settings)."""
     service = getattr(state, "bible", None)
     if service is None:
-        return 0
+        return None
     profiles = state.cfg.desktop_display.profiles
     outputs = service.outputs()
     taken = {(o["ip"], o["monitor"]) for o in bible_outputs.screens(outputs)}
@@ -695,13 +875,15 @@ def add_key_monitors(state, profile_ids: List[str]) -> int:
         for monitor in (profile.monitors or [profile.monitor]) if profile is not None else ():
             if (profile.target_ip, monitor) not in taken and 1 <= monitor <= MAX_DESKTOP_MONITORS:
                 taken.add((profile.target_ip, monitor))
-                added.append({"kind": bible_outputs.SCREEN, "ip": profile.target_ip, "monitor": monitor, "mode": "full"})
-                log.info("Bibeltext key %s: monitor %s on %s is now a Bible output (Vollbild)",
-                         profile_id, monitor, profile.target_ip)
+                added.append((profile_id, {"kind": bible_outputs.SCREEN, "ip": profile.target_ip, "monitor": monitor,
+                                           "mode": "full"}))
     if added:
         try:
-            service.save_settings({"outputs": [*outputs, *added]})
+            service.save_settings({"outputs": [*outputs, *(output for _pid, output in added)]})
         except (BibleError, OSError) as exc:
-            log.error("Bible outputs of the Bibeltext keys not saved: %s", exc)
-            return 0
+            log.error("Bible outputs of the Bibeltext keys %s not saved: %s", ", ".join(profile_ids), exc)
+            return None
+        for profile_id, output in added:
+            log.info("Bibeltext key %s: monitor %s on %s is now a Bible output (Vollbild)",
+                     profile_id, output["monitor"], output["ip"])
     return len(added)

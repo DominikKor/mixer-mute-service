@@ -150,8 +150,13 @@ function render(state) {
   front = 1 - front;
 }
 
+// The service away for this long (stopped, not just restarting for an
+// update): nothing stays on the stream.
+const AWAY_HIDE_MS = 20000;
+
 async function follow() {
   let version = null;
+  let failingSince = 0;
   for (;;) {
     try {
       const url = version === null ? "/bible/live" : `/bible/live?after=${version}`;
@@ -159,11 +164,17 @@ async function follow() {
       if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
       const state = await answer.json();
       version = state.version;
+      failingSince = 0;
       render(state);
     } catch (_) {
       // The service restarts (an update) or is not there yet: keep what is
       // shown and try again; from scratch, since its numbering starts anew.
+      // The page itself never failing to load is the service's job: it
+      // reloads this browser source when OBS connects (app/api/bible.py
+      // refresh_overlay), the body stays transparent meanwhile.
       version = null;
+      failingSince = failingSince || Date.now();
+      if (Date.now() - failingSince > AWAY_HIDE_MS) render({ current: null });
       await new Promise(resolve => setTimeout(resolve, 1500));
     }
   }

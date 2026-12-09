@@ -170,6 +170,61 @@ class StudioModeTests(unittest.TestCase):
         self.assertIn("const page = state.obs === false ? null : state.current;", page)
 
 
+class OverlayReloadTests(unittest.TestCase):
+    """The item is always enabled: a page that failed to load (OBS started
+    before the service) is reloaded once per OBS connection, when OBS
+    answers the first time (GET /obs/status) and before the first show."""
+
+    def reloads(self, f):
+        return [d for kind, d in f.obs.log if kind == "PressInputPropertiesButton"]
+
+    def test_reloaded_when_obs_comes_up_and_before_the_first_show(self):
+        with LiveObs(self) as f:
+            f.outputs([{"kind": "obs", "mode": "lower"}])
+            with self.assertLogs("mixer.bible", "INFO") as logs:
+                self.assertEqual(f.post("/bible/show", {"ref": "Joh 3,16"}).status_code, 200)
+            self.assertEqual(self.reloads(f), [{"inputName": MIXER_SOURCE, "propertyName": "refreshnocache"}])
+            self.assertIn("Bible overlay page reloaded in OBS (first show since OBS connected)", "\n".join(logs.output))
+            f.post("/bible/hide")
+            f.post("/bible/show", {"ref": "Ps 23"})
+            f.client.get("/obs/status")
+            self.assertEqual(len(self.reloads(f)), 1, "once per connection")
+            # OBS away, then back (restarted): reloaded again as soon as it answers
+            f.obs.down = True
+            f.state.obs_status.invalidate()
+            self.assertFalse(f.client.get("/obs/status").json()["ok"])
+            f.obs.down = False
+            f.state.obs_status.invalidate()
+            self.assertTrue(f.client.get("/obs/status").json()["ok"])
+            self.assertEqual(len(self.reloads(f)), 2)
+
+    def test_bibleshow_mode_and_no_source_reload_nothing(self):
+        with Live(self, install=False) as f:   # no translation: BibleShow
+            f.client.get("/obs/status")
+            self.assertEqual(self.reloads(f), [])
+
+
+class ObsStatusHookTests(unittest.TestCase):
+    def test_up_and_down(self):
+        import asyncio
+        from app.native_controls import NativeControlError
+        from app.obs_status import ObsStatus
+        answers = [NativeControlError("weg"), {"program": "Cam 1"}, {"program": "Cam 1"}, NativeControlError("weg"),
+                   {"program": "Cam 2"}]
+
+        def fetch():
+            answer = answers.pop(0)
+            if isinstance(answer, Exception):
+                raise answer
+            return answer
+        status, calls = ObsStatus(fetch, clock=lambda: 0.0), []
+        status.on_up, status.on_down = (lambda: calls.append("up")), (lambda: calls.append("down"))
+        for _ in range(5):
+            status.invalidate()
+            asyncio.run(status.get())
+        self.assertEqual(calls, ["up", "down", "up"])
+
+
 class TapIsLiveTests(unittest.TestCase):
     OUTPUTS = [{"kind": "obs", "mode": "lower"},
                {"kind": "screen", "ip": BEAMER_PC, "monitor": 1, "mode": "lower"},
@@ -263,6 +318,74 @@ class TapIsLiveTests(unittest.TestCase):
             self.assertIn("Keine Ausgabe", r.json()["reason"])
 
 
+class RobustOutputsTests(unittest.TestCase):
+    SCREEN = [{"kind": "screen", "ip": BEAMER_PC, "monitor": 2, "mode": "full"}]
+
+    def test_old_agent_by_its_features_gets_the_song_window(self):
+        with Live(self) as f:
+            f.outputs(self.SCREEN)
+            f.features = ["clock", "web"]   # an agent from before the Bible windows
+            r = f.post("/bible/show", {"ref": "Joh 3,16"})
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertIn("Display Service zu alt", r.json()["warning"])
+            self.assertEqual([path for _, path, _ in f.agent], ["/song"])
+
+    def test_a_refusal_of_an_up_to_date_agent_is_no_fallback(self):
+        from app.display_agent import AgentError
+        with Live(self) as f:
+            f.outputs(self.SCREEN)
+            post = f.post_agent
+
+            def refusing(url, token, payload, timeout):
+                if url.endswith("/bible"):
+                    raise AgentError("bad request", 502, agent_status=400, body={"reason": "monitor 2 fehlt"})
+                return post(url, token, payload, timeout)
+            with patch("app.display_agent._post", refusing):
+                r = f.post("/bible/show", {"ref": "Joh 3,16"})
+            self.assertEqual(r.status_code, 503, r.text)
+            self.assertEqual(f.sent("/song"), [], "no song window for a refusal")
+            # Shown nowhere: not on air, not in "Zuletzt gezeigt"
+            self.assertEqual((f.live()["on_air"], f.live()["recent"]), (False, []))
+
+    def test_a_hanging_obs_does_not_hold_up_the_monitors(self):
+        import time
+        from app.api import bible as bible_api
+        with LiveObs(self) as f:
+            f.outputs([{"kind": "obs", "mode": "lower"}, *self.SCREEN])
+
+            def hanging(*_args):
+                time.sleep(1.0)
+                return {"ok": True}
+            with patch.object(bible_api, "_obs_ready_blocking", hanging), \
+                    patch.object(bible_api, "OBS_TIMEOUT_SECONDS", 0.2):
+                started = time.monotonic()
+                r = f.post("/bible/show", {"ref": "Joh 3,16"})
+                took = time.monotonic() - started
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertLess(took, 0.9)
+            self.assertIn("OBS: keine Antwort", r.json()["warning"])
+            self.assertEqual(len(f.sent("/bible")), 1, "the monitor shows it")
+
+    def test_windows_left_open_by_the_last_run_are_closed_at_start(self):
+        with Live(self) as f:
+            f.outputs(self.SCREEN)
+            f.post("/bible/show", {"ref": "Joh 3,16"})
+            screens = json.loads((f.folder / "bible_screens.json").read_text(encoding="utf-8"))
+            self.assertEqual(screens, {BEAMER_PC: "bible"})
+            # A service started on this data folder knows them
+            from app.bible.service import BibleService
+            self.assertEqual(BibleService(f.folder).agent_shown, {BEAMER_PC: "bible"})
+        # ... and closes them at start, best effort
+        with Live(self) as f:
+            f.state.bible.agent_shown = {BEAMER_PC: "bible"}
+            from app.api.bible import hide_left_over
+            with self.assertLogs("mixer.bible", "INFO") as logs:
+                f.client.portal.call(hide_left_over, f.state)
+            self.assertEqual(f.sent("/bible"), [(BEAMER_PC, {"action": "hide"})])
+            self.assertIn("left open by the last run closed on 192.168.188.11", "\n".join(logs.output))
+            self.assertEqual(f.state.bible.agent_shown, {})
+
+
 class CatalogV15Tests(unittest.TestCase):
     def test_keys_and_aliases(self):
         from app.companion_buttons import (BUTTON_ALIASES, COMPANION_BUTTONS_BY_ID, COMPANION_BUTTONS,
@@ -319,9 +442,41 @@ class BibleKeyMigrationTests(unittest.TestCase):
                                                              "target_ip": BEAMER_PC, "monitor": 1})
                 self.assertEqual(r.status_code, 400)
                 self.assertIn("Bibeltext-Tasten gibt es nicht mehr", r.json()["reason"])
+                # The full entry is kept in a backup file of its own next to config.yaml
+                backup = json.loads((f.folder / "bibeltext_keys_backup.json").read_text(encoding="utf-8"))
+                self.assertEqual([(e["id"], e["profile"]["path"], e["profile"]["target_ip"]) for e in backup],
+                                 [("bibel", "bible:", BEAMER_PC)])
+                self.assertIn("deleted", backup[0])
         text = "\n".join(logs.output)
         self.assertIn("Bibeltext key bibel: monitor 2 on 192.168.188.11 is now a Bible output", text)
-        self.assertIn("Bibeltext key bibel deleted", text)
+        self.assertIn("Bibeltext key bibel deleted (backup in bibeltext_keys_backup.json)", text)
+
+    def test_an_old_program_file_step_of_a_deleted_key_becomes_the_bible_step(self):
+        with OldKeys(self) as f:
+            payload = f.client.get("/program/export").json()   # the file format of this version
+            payload["items"] = [{"time": "10:00", "title": "Lesung", "bible": "Joh 3,16", "desktop": ["bibel", "musik"]},
+                                {"time": "10:10", "title": "Lesung 2", "desktop": ["lesung-alt", "@bible"],
+                                 "desktop_names": ["Bibeltext Beamer", "Bibeltext"]}]
+            with self.assertLogs("mixer.program_file", "INFO") as logs:
+                r = f.client.post("/program/import", json=payload)
+            self.assertEqual((r.status_code, r.json()["warnings"]), (200, []), r.text)
+            self.assertEqual([i["desktop"] for i in f.client.get("/program/items").json()],
+                             [["@bible", "musik"], ["@bible"]])   # by its ID, or by its title; once
+            self.assertIn("'bibel' -> '@bible'", "\n".join(logs.output))
+
+    def test_a_key_whose_outputs_are_not_saved_stays(self):
+        from app.bible.errors import BibleError
+        from app.bible.service import BibleService
+        with self.assertLogs("mixer.bible", "INFO") as logs, \
+                patch.object(BibleService, "save_settings", side_effect=BibleError("zu viele Ausgaben")):
+            with OldKeys(self) as f:
+                self.assertIn("bibel", {p["id"] for p in f.client.get("/desktop/profiles").json()["profiles"]})
+                self.assertIn("bible:", (f.folder / "config.yaml").read_text(encoding="utf-8"))
+                self.assertFalse((f.folder / "bibeltext_keys_backup.json").exists())
+        text = "\n".join(logs.output)
+        self.assertIn("Bible outputs of the Bibeltext keys bibel not saved: zu viele Ausgaben", text)
+        self.assertIn("Bibeltext key bibel kept", text)
+        self.assertNotIn("deleted", text)
 
 
 if __name__ == "__main__":

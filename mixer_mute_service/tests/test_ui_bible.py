@@ -176,6 +176,20 @@ class LiveBarTests(unittest.TestCase):
         self.assertEqual(self.run_js(f"bibleNowText({json.dumps({**live, 'pages': 1})})")["page"], "")
         # Chosen but hidden: nothing on air
         self.assertEqual(self.run_js(f"bibleNowText({json.dumps({**live, 'on_air': False})})")["label"], "Kein Bibeltext")
+        # Shown, but every output switched off for the moment: not on air either (no red)
+        self.assertEqual(self.run_js(f"bibleNowText({json.dumps(live)}, false)"),
+                         {"label": "Keine Ausgabe an", "page": "Johannes 3,16–18"})
+        render = js_function(BIBLE_JS, "renderBible")
+        self.assertIn("const onAir = !!(live.on_air && live.current) && chips.some(chip => chip.on);", render)
+        self.assertIn('classList.toggle("on-air", onAir)', render)
+
+    def test_a_refusal_is_said_until_the_next_action_that_works(self):
+        show = js_function(BIBLE_JS, "showBible")
+        self.assertIn("else if (result.status !== 400) BIBLE.liveError = reason;", show)
+        self.assertIn('BIBLE.liveError = "";', show)
+        call = js_function(BIBLE_JS, "bibleLiveCall")
+        self.assertIn('BIBLE.liveError = "";', call)
+        self.assertIn("const error = BIBLE.previewError || BIBLE.liveError;", js_function(BIBLE_JS, "renderBible"))
 
     def test_output_chips(self):
         live = {"targets": [{"key": "obs", "kind": "obs", "mode": "lower"},

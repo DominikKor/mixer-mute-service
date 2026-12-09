@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import time
-from typing import Callable
+from typing import Callable, Optional
 
 from .bible.service import resolve_source
 from .companion_buttons import OVERLAY_SOURCES
@@ -37,6 +37,12 @@ class ObsStatus:
         self._lock = asyncio.Lock()
         self._value: dict = {}
         self._expires = 0.0
+        # Called when OBS answers for the first time since the start or
+        # since it stopped answering (on_up), and when it stops (on_down):
+        # the Bible overlay page is reloaded then (app/main.py).
+        self.on_up: Optional[Callable[[], None]] = None
+        self.on_down: Optional[Callable[[], None]] = None
+        self._up = False
 
     async def get(self) -> dict:
         async with self._lock:
@@ -49,6 +55,10 @@ class ObsStatus:
                 value = {"ok": False, "reason": str(exc), "program": None, "preview": None}
                 ttl = ERROR_TTL_SECONDS
             self._value, self._expires = value, self._clock() + ttl
+            was, self._up = self._up, value["ok"]
+            hook = self.on_up if value["ok"] and not was else self.on_down if was and not value["ok"] else None
+            if hook is not None:
+                hook()
             return value
 
     def invalidate(self) -> None:

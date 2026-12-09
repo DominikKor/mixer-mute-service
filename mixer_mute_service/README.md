@@ -778,10 +778,25 @@ Display-Agenten geht nichts Neues: Uhr und Spotlight wie bisher.
 
 Die frühere Art **Bibeltext** (`path: "bible:"`) ist entfallen: Beim Start des
 Dienstes werden vorhandene Bibeltext-Tasten zu Bibel-Ausgaben (ihr PC, ihre
-Monitore, Vollbild); die Tasten und ihre Schritte in Programmzeilen werden
-gelöscht, mit Logzeile („Bibeltext key X deleted…“). Eine neue anlegen: 400;
-eine alte drücken oder schließen: 410. Zeilen haben einen Schritt „Bibeltext“
-(`@bible`).
+Monitore, Vollbild); ihre Schritte in Programmzeilen werden zum Schritt
+„Bibeltext“ (`@bible`). Gelöscht wird eine Taste erst, wenn ihre Ausgaben
+gespeichert sind und ihr ganzer Eintrag in `bibeltext_keys_backup.json` neben
+`config.yaml` steht (Logzeile „Bibeltext key X deleted (backup in …)“);
+sonst bleibt sie, das Log sagt warum, und der nächste Start versucht es
+wieder. Ein Schritt einer gelöschten Bibeltext-Taste in einer alten
+Programmdatei (gefunden über ihre ID oder ihren Namen in der Sicherung) wird
+beim Import ebenfalls „Bibeltext“. Eine neue anlegen: 400; eine alte drücken
+oder schließen: 410.
+
+Bibel-Fenster, die ein Neustart auf Anzeige-PCs offen gelassen hat
+(`bible_screens.json`), schließt der Dienst beim nächsten Start (best effort).
+Zeigen, Blättern, Ausblenden und das Abschalten einer Ausgabe laufen einzeln
+nacheinander; OBS und die PCs werden dabei gleichzeitig angesprochen, jedes
+mit eigener Zeitgrenze, so hält ein hängendes OBS die Monitore nicht auf. Ein
+Agent ohne das Feature `bible` (älterer Display Service) bekommt den Text im
+Liedfenster; eine Ablehnung eines aktuellen Agenten ist ein Fehler, kein
+Rückfall. In „Zuletzt gezeigt“ steht nur, was mindestens eine Ausgabe
+erreicht hat.
 
 `kind` ist `image`,
 `program`, `file` oder `audio`. Im Profilfenster wird die Art nicht mehr
@@ -1405,14 +1420,25 @@ Beim Zeigen und Ausblenden wird in OBS nichts geschaltet, deshalb geht es auch
 im Studio-Modus (der frühere Schalter änderte nur die Vorschau-Kopie der Szene:
 der Fehler „Bibeltext live nur in der Vorschau“). Zeilen, die der alte
 Schalter ausgeblendet hatte, blendet der Dienst beim ersten Einblenden einmal
-ein (Flag `obs_items_on` in `bible_settings.json`, mit Logzeile). Steckt eine
+ein (Flag `obs_items_on` in `bible_settings.json`, mit Logzeile). Weil die
+Quelle immer an ist, lädt der Dienst sie einmal je OBS-Verbindung neu
+(`PressInputPropertiesButton` „refreshnocache“): sobald OBS zum ersten Mal
+(oder nach einem Ausfall wieder) antwortet und vor dem ersten Zeigen. So
+erholt sich eine Seite, die nicht laden konnte, weil OBS vor dem Dienst
+gestartet ist (PC-Start). Die Seite selbst versucht es bei jedem Fehler
+weiter und bleibt dabei durchsichtig; ist der Dienst länger als 20 s weg,
+nimmt sie den Text vom Bild. Steckt eine
 Kamera-Szene verkleinert in einer anderen
 (Bild-in-Bild), zeigt sie den Text dort verkleinert mit: dann die Quelle in
 dieser Szene in OBS von Hand entfernen. Nur im BibleShow-Modus (ohne
 Übersetzung oder in den Einstellungen gewählt, „bibleshow“) schaltet der Dienst
 weiter die Quelle „BibleShow“ in der Szene auf Sendung ein und aus; die steckt
 meist nur in Cam 1 und Cam 2, in einer anderen Live-Szene wird deshalb mit
-Grund abgelehnt (OBS einrichten legt nur „Bibel (Mixer)“ an). In den
+Grund abgelehnt (OBS einrichten legt nur „Bibel (Mixer)“ an). Diese Quelle
+kann nicht wie unsere immer an bleiben: sie nimmt das Fenster von BibleShow
+auf, das der Dienst nicht zeichnet und das leer nicht durchsichtig ist. Im
+Studio-Modus erreicht das Umschalten deshalb erst mit dem nächsten Übergang
+das Programmbild; mit einer installierten Übersetzung gilt das nicht. In den
 Einstellungen lässt sich auch
 BibleShow wieder wählen (dann nur OBS, ohne die Monitore) und die
 Versnummern.

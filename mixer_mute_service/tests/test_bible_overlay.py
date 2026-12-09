@@ -62,6 +62,8 @@ class FakeObs:
         if request_type in self.refuse:
             return None
         scene = data.get("sceneName")
+        if request_type == "PressInputPropertiesButton":   # the overlay page reloaded
+            return {} if data.get("inputName") in self.inputs else None
         if request_type == "GetSceneList":
             names = list(self.items)
             return {"currentProgramSceneName": self.program,

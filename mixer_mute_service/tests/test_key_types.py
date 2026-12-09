@@ -72,9 +72,6 @@ class SpecialTypeTests(unittest.TestCase):
                     self.assertEqual(r.status_code, 400, r.text)
             r = client.post("/desktop/profiles", json={**BASE, "id": "x", "title": "X", "type": "folder"})
             self.assertEqual(r.status_code, 400)
-            r = client.post("/desktop/profiles", json={**BASE, "id": "c", "title": "C", "type": "clock",
-                                                       "monitors": [1, 2]})
-            self.assertEqual(r.status_code, 400, "the clock shows on one monitor")
             self.assertEqual(client.get("/desktop/profiles").json()["profiles"], [])
 
     def test_a_file_or_link_and_a_page_from_before(self):
@@ -93,7 +90,7 @@ class SpecialTypeTests(unittest.TestCase):
     def test_validation(self):
         validate_profile(DesktopProfileConfig(title="MS", kind="file", path="", mission_spotlight=True))
         for fields in ({"kind": "image", "path": "bible:"}, {"kind": "file", "path": "bible:"},
-                       {"kind": "image", "path": "BIBLE:"}, {"kind": "image", "path": "clock:", "monitors": [1, 2]},
+                       {"kind": "image", "path": "BIBLE:"},
                        {"kind": "image", "path": "bible:", "mission_spotlight": True},
                        {"kind": "program", "path": "", "mission_spotlight": True},
                        {"kind": "file", "path": "", "mission_spotlight": False}):

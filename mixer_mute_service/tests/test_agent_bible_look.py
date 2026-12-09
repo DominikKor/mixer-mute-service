@@ -26,7 +26,7 @@ import unittest
 from http.server import ThreadingHTTPServer
 from unittest.mock import patch
 
-from tests.helpers import require_tk
+from tests.helpers import make_tk_root, require_tk
 
 tkinter = require_tk()
 if tkinter is not None:
@@ -253,11 +253,7 @@ class LayoutTests(unittest.TestCase):
 @unittest.skipIf(tkinter is None, "the desktop agent needs tkinter")
 class WindowTests(unittest.TestCase):
     def test_windows(self):
-        try:
-            root, _label, _canvas = agent.create_root()
-        except tkinter.TclError as exc:
-            self.skipTest(f"no display: {exc}")
-        self.addCleanup(root.destroy)
+        root, _label, _canvas = make_tk_root(self, make=agent.create_root)
         self.addCleanup(agent._close_bible_windows)
         bounds = {1: (0, 0, 800, 600), 2: (800, 0, 1600, 600)}
         with patch.object(agent, "monitor_bounds", lambda m: bounds[m]), patch.object(agent, "_place_song_window"):
