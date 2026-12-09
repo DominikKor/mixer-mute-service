@@ -369,7 +369,7 @@ async function openSettingsDialog(personId) {
   if (!person) return;
   SETTINGS_GROUP = person.name;
   $("settings-title").textContent = `Kanal-Einstellungen · ${person.name}`;
-  $("settings-lcd").textContent = "Wird geladen …";
+  $("settings-lcd").textContent = "Wird geladen…";
   $("settings-table").innerHTML = "";
   $("settings-dialog").showModal();
   const r = await api("GET", `/groups/${encodeURIComponent(person.name)}/settings-snapshot`);
@@ -721,7 +721,7 @@ function buildPersonsHtml() {
     const addSelect = editing
       ? `<div class="add-ch-row">
           ${availableChs.length ? `<select id="add-ch-${pid}" aria-label="Kanal hinzufügen">
-            <option value="">Kanal hinzufügen …</option>
+            <option value="">Kanal hinzufügen…</option>
             ${availableChs.map(ch => `<option value="${ch}">${escapeHtml(getChannelDisplayName(ch, chans[ch] && chans[ch].name))} (ch ${ch})</option>`).join("")}
           </select>
           <button data-action="person-add-ch" data-pid="${pid}">Hinzufügen</button>` : ""}

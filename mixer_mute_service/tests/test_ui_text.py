@@ -49,6 +49,10 @@ class UiTextTests(unittest.TestCase):
     def test_button_only_as_action_button(self):
         self.assertEqual(findings(r"(?<!Action )(?<!Action-)\bButtons?\b"), [])
 
+    def test_ellipsis_sits_right_after_the_word(self):
+        # "Wird geladen…", "Vorlagen…": never "Wird geladen …"
+        self.assertEqual(findings(r"[A-Za-zäöüßÄÖÜ)] …"), [])
+
     def test_no_direct_address(self):
         self.assertEqual(findings(r"\b(dein\w*|dich|euch|eure\w*|Ihre\w*|Ihnen)\b", skip=SAMPLE_TEXT_FILES), [])
 

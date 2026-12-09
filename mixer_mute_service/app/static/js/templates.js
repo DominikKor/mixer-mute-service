@@ -402,7 +402,7 @@ function showLastAblauf(ablauf) {
 }
 
 async function importAblaufPdf(file) {
-  $("tp-pdf-status").textContent = "PDF wird gelesen …";
+  $("tp-pdf-status").textContent = "PDF wird gelesen…";
   templateError("tp-apply-error", "");
   let res, data = {};
   try {
@@ -427,7 +427,7 @@ async function loadPlannerDates() {
   button.disabled = true;
   $("tp-planner-controls").hidden = true;
   templateError("tp-apply-error", "");
-  $("tp-pdf-status").textContent = "PrivatePlanner wird geladen …";
+  $("tp-pdf-status").textContent = "PrivatePlanner wird geladen…";
   try {
     const result = await api("GET", "/program/planner");
     if (!result.ok) {
@@ -466,7 +466,7 @@ async function importPlanner() {
   if (!day) return;
   button.disabled = true;
   templateError("tp-apply-error", "");
-  $("tp-pdf-status").textContent = "PrivatePlanner-Ablauf wird geladen …";
+  $("tp-pdf-status").textContent = "PrivatePlanner-Ablauf wird geladen…";
   try {
     const result = await api("POST", `/program/planner?day=${encodeURIComponent(day)}`, undefined, { timeout: 30000 });
     if (!result.ok || !result.data.ablauf) {
