@@ -139,6 +139,9 @@ NATIVE_BUTTONS.extend([
     # v10: Companion's "Übergang Langsam/Schneller": OBS's transition time.
     {"id": "native-obs-transition-slower", "label": "Übergang Langsamer", "kind": "native", "category_id": "obs", "native_action": {"type": "obs-transition-adjust", "delta": 50}},
     {"id": "native-obs-transition-faster", "label": "Übergang Schneller", "kind": "native", "category_id": "obs", "native_action": {"type": "obs-transition-adjust", "delta": -50}},
+    # v15: the program's Weiter and Zurück (app/api/program.py; app/actions.py press_button).
+    {"id": "native-program-back", "label": "Programm zurück", "kind": "native", "category_id": "program", "native_action": {"type": "program-step", "direction": "back"}},
+    {"id": "native-program-next", "label": "Programm weiter", "kind": "native", "category_id": "program", "native_action": {"type": "program-step", "direction": "next"}},
 ])
 
 # The Overall keys (native-overall-*, catalog v4 to v11) are gone since v12:
@@ -267,7 +270,9 @@ def _stored_label(value) -> bool:
 # "@bibel", our own Bible overlay (BibleShow until a translation is installed,
 # app/bible/service.py). v14: the two Bibel keys become one, "Bibeltext
 # live", in the scene on air (_merge_duplicate_obs_keys with _V14_ALIASES).
-_NATIVE_CATALOG_VERSION = 14
+# v15 adds "Programm weiter" and "Programm zurück" (category Programm): the
+# program's Weiter and Zurück (POST /program/next, /program/back).
+_NATIVE_CATALOG_VERSION = 15
 _NATIVE_CATALOG_V3_IDS = {
     "native-artnet-start-up", "native-artnet-start-down",
     "native-artnet-steps-up", "native-artnet-steps-down",
@@ -282,10 +287,13 @@ _NATIVE_CATALOG_V9_IDS = {
     BIBLE_LIVE_ID,   # was "Bibel Cam1/Cam2 Beamer" (v9 to v13)
 }
 _NATIVE_CATALOG_V10_IDS = {"native-obs-transition-slower", "native-obs-transition-faster"}
+PROGRAM_NEXT_ID, PROGRAM_BACK_ID = "native-program-next", "native-program-back"
+_NATIVE_CATALOG_V15_IDS = {PROGRAM_NEXT_ID, PROGRAM_BACK_ID}
 
 DEFAULT_CATEGORIES = [
     {"id": "beamer", "name": "Beamer", "visible": True},
     {"id": "obs", "name": "OBS", "visible": True},
+    {"id": "program", "name": "Programm", "visible": True},
 ]
 
 
@@ -500,6 +508,7 @@ class CompanionButtonStore:
                 add_v6 = self._catalog_version < 6
                 add_v9 = self._catalog_version < 9
                 add_v10 = self._catalog_version < 10
+                add_v15 = self._catalog_version < 15
                 for seed_button in self._buttons:
                     current = button_map.get(seed_button["id"])
                     add_button = (
@@ -508,6 +517,7 @@ class CompanionButtonStore:
                         or (add_v6 and seed_button["id"] in _NATIVE_CATALOG_V6_IDS)
                         or (add_v9 and seed_button["id"] in _NATIVE_CATALOG_V9_IDS)
                         or (add_v10 and seed_button["id"] in _NATIVE_CATALOG_V10_IDS)
+                        or (add_v15 and seed_button["id"] in _NATIVE_CATALOG_V15_IDS)
                     )
                     if current is None and add_button:
                         current = deepcopy(seed_button)

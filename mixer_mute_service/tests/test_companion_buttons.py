@@ -6,7 +6,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from app.companion_buttons import (
-    _NATIVE_CATALOG_V9_IDS, _NATIVE_CATALOG_V10_IDS, CAMERA_BUTTON_IDS, COMPANION_BUTTONS, COMPANION_BUTTONS_BY_ID, DEFAULT_CATEGORIES,
+    _NATIVE_CATALOG_V9_IDS, _NATIVE_CATALOG_V10_IDS, _NATIVE_CATALOG_V15_IDS, CAMERA_BUTTON_IDS, COMPANION_BUTTONS, COMPANION_BUTTONS_BY_ID, DEFAULT_CATEGORIES,
     CompanionButtonStore,
 )
 
@@ -35,7 +35,7 @@ class CompanionButtonCatalogTests(unittest.TestCase):
 
         migrated_ids = {button["id"] for button in migrated["buttons"]}
         migrated_live = next(button for button in migrated["buttons"] if button["id"] == live["id"])
-        self.assertEqual(migrated["native_catalog_version"], 14)
+        self.assertEqual(migrated["native_catalog_version"], 15)
         self.assertEqual(migrated_live["native_action"]["scene"], "Cam 1")
         self.assertIn("native-obs-cam1-toggle", migrated_ids)
         self.assertIn("beamer-unhide", migrated_ids)
@@ -55,11 +55,12 @@ class CompanionButtonCatalogTests(unittest.TestCase):
             CompanionButtonStore(path, COMPANION_BUTTONS)
             migrated = json.loads(path.read_text(encoding="utf-8"))
 
-        self.assertEqual(migrated["native_catalog_version"], 14)
+        self.assertEqual(migrated["native_catalog_version"], 15)
         self.assertEqual([b["id"] for b in migrated["buttons"]][:4], [
             "native-obs-cam1-live", "beamer-unhide", "beamer-power-off", "beamer-power-on",
         ])
-        self.assertEqual({b["id"] for b in migrated["buttons"][4:]}, _NATIVE_CATALOG_V9_IDS | _NATIVE_CATALOG_V10_IDS)
+        self.assertEqual({b["id"] for b in migrated["buttons"][4:]},
+                         _NATIVE_CATALOG_V9_IDS | _NATIVE_CATALOG_V10_IDS | _NATIVE_CATALOG_V15_IDS)
 
     def test_v4_migration_updates_hide_and_adds_unhide(self):
         hide = deepcopy(next(button for button in COMPANION_BUTTONS if button["id"] == "beamer-hide"))
@@ -73,7 +74,7 @@ class CompanionButtonCatalogTests(unittest.TestCase):
             migrated = json.loads(path.read_text(encoding="utf-8"))
 
         by_id = {button["id"]: button for button in migrated["buttons"]}
-        self.assertEqual(migrated["native_catalog_version"], 14)
+        self.assertEqual(migrated["native_catalog_version"], 15)
         self.assertEqual(by_id["beamer-hide"]["native_action"], {"type": "beamer-set", "hidden": True})
         self.assertEqual(by_id["beamer-unhide"]["native_action"], {"type": "beamer-set", "hidden": False})
 
@@ -89,7 +90,7 @@ class CompanionButtonCatalogTests(unittest.TestCase):
             migrated = json.loads(path.read_text(encoding="utf-8"))
 
         by_id = {button["id"]: button for button in migrated["buttons"]}
-        self.assertEqual(migrated["native_catalog_version"], 14)
+        self.assertEqual(migrated["native_catalog_version"], 15)
         self.assertEqual(by_id["beamer-freeze"]["native_action"], {"type": "beamer-command", "command": "freeze"})
         self.assertEqual(by_id["beamer-power-off"]["native_action"]["command"], "power-off")
         self.assertEqual(by_id["beamer-power-on"]["native_action"]["command"], "power-on")
@@ -101,7 +102,7 @@ class CompanionButtonCatalogTests(unittest.TestCase):
             stored = json.loads(path.read_text(encoding="utf-8"))
             camera_buttons = asyncio.run(store.camera_buttons())
 
-        self.assertEqual(stored["native_catalog_version"], 14)
+        self.assertEqual(stored["native_catalog_version"], 15)
         self.assertFalse(CAMERA_BUTTON_IDS & {button["id"] for button in stored["buttons"]})
         self.assertNotIn("cameras", {category["id"] for category in stored["categories"]})
         self.assertIn("native-obs-cam1-live", {button["id"] for button in stored["buttons"]})
@@ -124,7 +125,7 @@ class CompanionButtonCatalogTests(unittest.TestCase):
             reloaded = asyncio.run(CompanionButtonStore(path, COMPANION_BUTTONS).camera_buttons())
 
         migrated_ids = [button["id"] for button in migrated["buttons"]]
-        self.assertEqual(migrated["native_catalog_version"], 14)
+        self.assertEqual(migrated["native_catalog_version"], 15)
         self.assertFalse(CAMERA_BUTTON_IDS & set(migrated_ids))
         self.assertNotIn("cameras", {category["id"] for category in migrated["categories"]})
         # The camera section keeps the user's label.
@@ -147,7 +148,7 @@ class CompanionButtonCatalogTests(unittest.TestCase):
             migrated = json.loads(path.read_text(encoding="utf-8"))
             self.assertEqual(list(Path(temp_dir).glob("*.corrupt*")), [])
 
-        self.assertEqual([b for b in migrated["buttons"] if b["id"] not in _NATIVE_CATALOG_V9_IDS | _NATIVE_CATALOG_V10_IDS], [own])
+        self.assertEqual([b for b in migrated["buttons"] if b["id"] not in _NATIVE_CATALOG_V9_IDS | _NATIVE_CATALOG_V10_IDS | _NATIVE_CATALOG_V15_IDS], [own])
         self.assertIn("cameras", {category["id"] for category in migrated["categories"]})
 
 

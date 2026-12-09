@@ -26,6 +26,7 @@ from ..actions import (
     program_area_problems,
     program_conflict_error,
     program_reference_error,
+    is_program_step,
     press_button,
     press_native,
     pressable_button,
@@ -46,7 +47,8 @@ from ..profile_stops import program_starts, running_steps, stop_previous, stop_s
 from ..program_items import ProgramItemError, retired_group_faders, unlink_shortcut
 from ..responses import fail, respond, unwrap
 from ..lights import apply_scene
-from ..songs import SONG_DOWN_REASON, show_slide, song_screens_down, song_weiter, song_weiter_state
+from ..program_steps import row_state, row_step
+from ..songs import SONG_DOWN_REASON, show_slide, song_screens_down
 
 router = APIRouter()
 log = logging.getLogger("mixer.program")
@@ -385,8 +387,9 @@ async def program_status(request: Request):
             "started": len(shown.shown()) if shown is not None else 0,
             # The running row's steps among them (a stop key on their chips).
             "running": running_steps(request.app.state, current),
-            # What Weiter does next: a slide or black in the running row's song, or the next row.
-            "weiter": _weiter_view(request, status, current)}
+            # What Weiter / Zurück do next: a slide or black in the running row's song, or a row.
+            "weiter": _weiter_view(request, status, current),
+            "zurueck": _zurueck_view(request, status, current)}
 
 
 @router.post("/program/stop")
@@ -424,24 +427,35 @@ async def reset_program(request: Request):
     return {"ok": True, "reset": count}
 
 
-@router.post("/program/next")
-async def play_next_program_item(request: Request, body: Optional[dict] = Body(None)):
-    """Weiter. While the running row's song is on screen: its next slide,
-    after the last one black (the window stays); the press after that
-    starts the next row. With {"expected_next_id": id} a row is started
-    only if it is still the next one; with {"expected_step": key} (GET
-    /program/status "weiter") only if Weiter is still in that state: a
-    double tap, or a second device, then neither skips a row nor a slide."""
-    expected = (body or {}).get("expected_next_id")
+def _expected_step(body) -> tuple:
     expected_step = (body or {}).get("expected_step")
     if expected_step is not None and (not isinstance(expected_step, str) or len(expected_step) > 500):
-        return fail("expected_step must be the \"key\" of GET /program/status \"weiter\"", 400)
+        return None, fail("expected_step must be the \"key\" of GET /program/status \"weiter\" or \"zurueck\"", 400)
+    return expected_step, None
+
+
+async def _running(store) -> tuple:
+    status = await store.status()
+    current = await store.get(status["current_id"]) if status["current_id"] else None
+    return status, current
+
+
+@router.post("/program/next")
+async def play_next_program_item(request: Request, body: Optional[dict] = Body(None)):
+    """Weiter. First what steps inside the running row (app/program_steps.py:
+    its song on screen shows the next slide, after the last one black, the
+    window stays); when nothing does, the next row starts. With
+    {"expected_next_id": id} a row is started only if it is still the next
+    one; with {"expected_step": key} (GET /program/status "weiter") only if
+    Weiter is still in that state: a double tap, or a second device, then
+    neither skips a row nor a slide."""
+    expected = (body or {}).get("expected_next_id")
+    expected_step, error = _expected_step(body)
+    if error is not None:
+        return error
     async with _program_lock:
-        store = request.app.state.program_items
-        status = await store.status()
-        current = await store.get(status["current_id"]) if status["current_id"] else None
-        # The running row's song first: every slide, then black (app/songs.py song_weiter).
-        answer = await song_weiter(request, (current or {}).get("song"), expected_step)
+        status, current = await _running(request.app.state.program_items)
+        answer = await row_step(request, current, "next", expected_step)
         if answer is not None:
             return answer
         if status["next_id"] is None:
@@ -453,25 +467,80 @@ async def play_next_program_item(request: Request, body: Optional[dict] = Body(N
         return await _play(status["next_id"], request)
 
 
+@router.post("/program/back")
+async def program_back(request: Request, body: Optional[dict] = Body(None)):
+    """Zurück, the mirror of Weiter. First what steps inside the running row
+    (its song: the previous slide; from black the slide it hid; on the
+    first slide it stays, with a hint). Otherwise the row before becomes
+    "Als Nächstes" (GET /program/status "back_id"): nothing starts, the
+    next Weiter starts it. A row is never restarted by Zurück: it would set
+    mutes, light and cameras again live, and a presenter's back key is
+    pressed by mistake easily. {"expected_step": key} as with Weiter."""
+    expected_step, error = _expected_step(body)
+    if error is not None:
+        return error
+    async with _program_lock:
+        store = request.app.state.program_items
+        status, current = await _running(store)
+        answer = await row_step(request, current, "back", expected_step)
+        if answer is not None:
+            return answer
+        if expected_step is not None and expected_step != _row_key(status["next_id"]):
+            return fail("program moved on", 409, next_id=status["next_id"])
+        if status["back_id"] is None:
+            return fail("nothing before", 409, next_id=status["next_id"])
+        await store.choose_next(status["back_id"])
+        chosen = await store.get(status["back_id"])
+        log.info("PROGRAM Zurück: next is %r", chosen["title"] if chosen else status["back_id"])
+        return {"ok": True, "zurueck_step": "row", "next_id": status["back_id"],
+                "title": chosen["title"] if chosen else None}
+
+
+async def program_key_press(request: Request, direction: str):
+    """"Programm weiter" / "Programm zurück" (Steuerung, Companion): Weiter or
+    Zurück without an expected state, as (answer, status)."""
+    if direction not in ("next", "back"):
+        return {"ok": False, "reason": "unknown program step"}, 400
+    answer = await (play_next_program_item(request, None) if direction == "next" else program_back(request, None))
+    return unwrap(answer)
+
+
 def _row_key(next_id: Optional[str]) -> str:
     return f"row:{next_id}" if next_id else "end"
 
 
-def _weiter_view(request: Request, status: dict, current: Optional[dict]) -> dict:
-    """What the next Weiter does: {"step": "slide"|"blank"|"row"|"end", "key"}
-    ("slide": the slide it shows; "row": next_id). The page and a remote send
-    "key" back as "expected_step" with POST /program/next."""
-    state = song_weiter_state(request.app.state.songs, (current or {}).get("song"))
-    if state is not None:
-        return state
+def _song_down(request: Request, current: Optional[dict]) -> dict:
+    """The row's song is on screen but no song window answers: the program goes on (and says why)."""
     songs = request.app.state.songs
     song = (current or {}).get("song")
-    # The row's song is on screen but no song window answers: Weiter goes on (and says why).
-    down = ({"song_down": SONG_DOWN_REASON}
+    return ({"song_down": SONG_DOWN_REASON}
             if song and songs.live["song_id"] == song and song_screens_down(songs) else {})
+
+
+def _weiter_view(request: Request, status: dict, current: Optional[dict]) -> dict:
+    """What the next Weiter does: {"step": "slide"|"blank"|"row"|"end", "key"}
+    ("slide": the slide it shows, "by": what in the row steps; "row":
+    next_id). The page and a remote send "key" back as "expected_step"
+    with POST /program/next."""
+    state = row_state(request.app.state, current, "next")
+    if state is not None:
+        return state
+    down = _song_down(request, current)
     if status["next_id"] is None:
         return {"step": "end", "key": "end", **down}
     return {"step": "row", "key": _row_key(status["next_id"]), "next_id": status["next_id"], **down}
+
+
+def _zurueck_view(request: Request, status: dict, current: Optional[dict]) -> dict:
+    """What the next Zurück does: {"step": "slide"|"start"|"row"|"none", "key"}
+    ("row": back_id becomes "Als Nächstes"; "none": nothing before)."""
+    state = row_state(request.app.state, current, "back")
+    if state is not None:
+        return state
+    key = _row_key(status["next_id"])
+    if status["back_id"] is None:
+        return {"step": "none", "key": key}
+    return {"step": "row", "key": key, "back_id": status["back_id"], **_song_down(request, current)}
 
 
 @router.post("/program/items/{item_id}/play")
@@ -778,6 +847,8 @@ async def _run_content(request, item, problems, guarded, done, linked_actions, r
                 return {"ok": False, "reason": "unknown button"}, 404
             if item.get("group") and switches_mutes(button):
                 return {"ok": False, "reason": "this key switches mutes; the row's mute group sets them itself"}, 409
+            if is_program_step(button):   # it would wait for the program, which waits for this row
+                return {"ok": False, "reason": "Programm weiter/zurück geht nicht als Schritt einer Zeile oder eines Shortcuts"}, 409
             return await press_button(request, step.removeprefix(KEY_PREFIX))
         return await run_profile(request, step)
 

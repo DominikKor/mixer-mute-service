@@ -350,22 +350,36 @@ new ResizeObserver(() => { if (SONG_LIVE.song && SONG_SETTINGS) renderSongLive()
 
 // ---- Presenter keys (whenever the page is open) ----------------------------
 // Clickers send Page Down / Page Up, many also "b" or "." for a black screen.
-//   Page Down: the big Weiter key (in the running row's song: next slide,
-//        black, then the next row); a song shown by hand (not the running
-//        row's) steps first, as before
-//   →, space: next slide only -- never a program row (a stray key on a
-//        keyboard must not switch mute groups live)
-//   back (Page Up, ←): previous slide (the program never goes back)
+//   forward (Page Down, →): the big Weiter key (in the running row's song:
+//        next slide, black, then the next row)
+//   back (Page Up, ←): the Zurück key (in the song the previous slide; else
+//        the row before becomes "Als Nächstes", nothing starts)
+//   space: next slide of the song on screen only, never a program row
 //   b or .: black screen and back on;  h: Beamer hide / unhide
 // Not while typing in a field or with a dialog open.
 
 function presenterNext() {
-  const song = SONG_LIVE.song;
-  const rowStep = ["slide", "blank"].includes(programWeiter().step);
-  if (!rowStep && song && !(SONG_LIVE.blank && SONG_LIVE.slide >= songDisplaySlides(song, SONG_SETTINGS || {}).length - 1)) return songNext();
   const go = $("program-go-btn");
   if (go.disabled) return toast(PROGRAM_BUSY.size ? "Programmpunkt startet noch" : "Kein weiterer Programmpunkt", false);
   programWeiterGo();
+}
+
+function presenterBack() {
+  const back = $("program-back-btn");
+  if (back.disabled) return toast(PROGRAM_BUSY.size ? "Programmpunkt startet noch" : "Kein Punkt davor", false);
+  programZurueckGo();
+}
+
+// Which presenter action a key is (null: none). Only outside fields and
+// dialogs (the keydown handler below checks that first): there arrows and
+// Page Up/Down keep their own meaning.
+function presenterKeyAction(key) {
+  if (key === "PageDown" || key === "ArrowRight") return "next";
+  if (key === "PageUp" || key === "ArrowLeft") return "back";
+  if (key === " ") return "song-next";
+  if (key === "b" || key === ".") return "blank";
+  if (key === "h") return "beamer";
+  return null;
 }
 
 let BEAMER_KEY_BUSY = false;
@@ -399,11 +413,12 @@ document.addEventListener("keydown", event => {
   // Space on a focused key would also press that key.
   if (event.key === " " && t.closest && t.closest("button")) return;
   const key = event.key.length === 1 ? event.key.toLowerCase() : event.key;
-  if (key === "PageDown") { event.preventDefault(); presenterNext(); }
-  else if (["ArrowRight", " "].includes(key)) { if (SONG_LIVE.song) { event.preventDefault(); songNext(); } }
-  else if (["PageUp", "ArrowLeft"].includes(key)) { if (SONG_LIVE.song) { event.preventDefault(); songPrev(); } }
-  else if (key === "b" || key === ".") { event.preventDefault(); songBlankToggle(); }
-  else if (key === "h") { event.preventDefault(); presenterBeamerToggle(); }
+  const action = presenterKeyAction(key);
+  if (action === "next") { event.preventDefault(); presenterNext(); }
+  else if (action === "back") { event.preventDefault(); presenterBack(); }
+  else if (action === "song-next") { if (SONG_LIVE.song) { event.preventDefault(); songNext(); } }
+  else if (action === "blank") { event.preventDefault(); songBlankToggle(); }
+  else if (action === "beamer") { event.preventDefault(); presenterBeamerToggle(); }
 });
 
 // ---- new song -----------------------------------------------------------------

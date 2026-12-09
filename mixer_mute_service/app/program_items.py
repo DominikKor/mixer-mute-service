@@ -295,6 +295,13 @@ class ProgramItemStore:
         self._lock = asyncio.Lock()
         self._items: List[dict] = []
         self.migration: Optional[dict] = None  # what the last load migrated (unlink_shortcut)
+        # Zurück without a song: the row chosen as "Als Nächstes" instead of
+        # the one after the current row. Nothing starts; Weiter (or any start)
+        # ends the choice. Not stored: after a restart "next" follows the run.
+        self._chosen_next: Optional[str] = None
+        # Order of today's starts in this process: two starts within one
+        # second (stored to the second) still tell which ran last.
+        self._play_seq: dict = {}
         self._load(shortcuts)
 
     def _load(self, shortcuts: Optional[dict]) -> None:
@@ -380,13 +387,21 @@ class ProgramItemStore:
         async with self._lock:
             ordered = self._ordered()
             played = [
-                (item["last_played_at"], index) for index, item in enumerate(ordered)
+                (item["last_played_at"], self._play_seq.get(item["id"], 0), index) for index, item in enumerate(ordered)
                 if isinstance(item.get("last_played_at"), str) and item["last_played_at"].startswith(today)
             ]
-            current = max(played)[1] if played else None
+            current = max(played)[2] if played else None
             following = 0 if current is None else current + 1
             upcoming = (item for item in ordered[following:] if not item.get("hidden"))
             next_item = next(upcoming, None)
+            chosen = self._chosen_index(ordered)
+            if chosen is not None:
+                next_item = ordered[chosen]
+            # What Zurück would choose: the visible row before the chosen one
+            # (before the current one while nothing is chosen).
+            base = chosen if chosen is not None else current
+            back_item = (next((item for item in reversed(ordered[:base]) if not item.get("hidden")), None)
+                         if base is not None else None)
             current_item = ordered[current] if current is not None else None
             live_seconds = None
             if current_item is not None:
@@ -399,8 +414,23 @@ class ProgramItemStore:
             return {
                 "current_id": None if current is None else ordered[current]["id"],
                 "next_id": None if next_item is None else next_item["id"],
+                # Zurück chose "next" (it is not simply the row after the current one).
+                "next_chosen": chosen is not None,
+                "back_id": None if back_item is None else back_item["id"],
                 "live_seconds": live_seconds,
             }
+
+    def _chosen_index(self, ordered: List[dict]) -> Optional[int]:
+        """The index of the row Zurück chose, while it is there and visible."""
+        if self._chosen_next is None:
+            return None
+        index = next((i for i, item in enumerate(ordered) if item["id"] == self._chosen_next), None)
+        return None if index is None or ordered[index].get("hidden") else index
+
+    async def choose_next(self, item_id: Optional[str]) -> None:
+        """Zurück: this row is "Als Nächstes" (None: the row after the current one again)."""
+        async with self._lock:
+            self._chosen_next = item_id
 
     async def get(self, item_id: str) -> Optional[dict]:
         async with self._lock:
@@ -521,6 +551,8 @@ class ProgramItemStore:
     async def reset_played(self) -> int:
         """Forget all start times and delays (a new service or a rehearsal)."""
         async with self._lock:
+            self._chosen_next = None
+            self._play_seq.clear()
             count = 0
             for item in self._items:
                 if item.get("last_played_at") or item.get("last_delay_seconds") is not None:
@@ -602,5 +634,7 @@ class ProgramItemStore:
             except ValueError:  # a row without a usable time has no delay
                 item["last_delay_seconds"] = None
             item["last_played_at"] = now.isoformat(timespec="seconds")
+            self._play_seq[item_id] = max(self._play_seq.values(), default=0) + 1
+            self._chosen_next = None   # a start ends what Zurück chose
             self._persist()
             return deepcopy(item)

@@ -114,7 +114,7 @@ class SongWeiterTest(unittest.TestCase):
     def test_slides_then_black_then_next_row(self):
         self.assertEqual(self.weiter(), {"step": "row", "key": f"row:{self.song_row}", "next_id": self.song_row})
         self.start_song_row()
-        self.assertEqual(self.weiter(), {"step": "slide", "key": f"song:{SONG_ID}:0:0", "slide": 1, "slide_count": 3})
+        self.assertEqual(self.weiter(), {"step": "slide", "key": f"song:{SONG_ID}:0:0", "slide": 1, "slide_count": 3, "by": "song"})
         r = self.press()
         self.assertEqual((r.status_code, r.json()["weiter_step"], r.json()["slide"]), (200, "slide", 1))
         self.assertEqual(self.press().json()["slide"], 2)
@@ -141,7 +141,7 @@ class SongWeiterTest(unittest.TestCase):
     def test_blanked_slide_comes_back_first(self):
         self.start_song_row()
         self.client.post("/songs/blank")
-        self.assertEqual(self.weiter(), {"step": "slide", "key": f"song:{SONG_ID}:0:1", "slide": 0, "slide_count": 3})
+        self.assertEqual(self.weiter(), {"step": "slide", "key": f"song:{SONG_ID}:0:1", "slide": 0, "slide_count": 3, "by": "song"})
         r = self.press()
         self.assertEqual((r.json()["slide"], r.json()["blank"]), (0, False))
 

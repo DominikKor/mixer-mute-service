@@ -198,8 +198,9 @@ class CatalogV14Tests(unittest.TestCase):
         before = {"id": "native-obs-start", "label": "Start", "kind": "native", "category_id": "obs",
                   "native_action": COMPANION_BUTTONS_BY_ID["native-obs-start"]["native_action"]}
         migrated, _ = _migrate([before, _old(1), _old(2)])
-        self.assertEqual(migrated["native_catalog_version"], 14)
-        self.assertEqual([b["id"] for b in migrated["buttons"]], ["native-obs-start", LIVE])
+        self.assertEqual(migrated["native_catalog_version"], 15)
+        self.assertEqual([b["id"] for b in migrated["buttons"]],
+                         ["native-obs-start", LIVE, "native-program-back", "native-program-next"])   # v15 adds those
         key = migrated["buttons"][1]
         self.assertEqual((key["label"], key["kind"], key["category_id"], key["native_action"]),
                          ("Bibeltext live", "native", "obs", COMPANION_BUTTONS_BY_ID[LIVE]["native_action"]))

@@ -63,7 +63,7 @@ class SongDockWiringTest(unittest.TestCase):
             self.assertIn(("POST", path), routes, path)
         # Stepping goes through songs.js (the same calls as the Liedanzeige keys);
         # Weiter is the cue bar's (program.js, tests/test_ui_song_weiter.py).
-        for call in ("songPrev()", "programWeiterGo()", "songBlankToggle()", "songAction("):
+        for call in ("programZurueckGo()", "programWeiterGo()", "songBlankToggle()", "songAction("):
             self.assertIn(call, DOCK_JS)
 
 

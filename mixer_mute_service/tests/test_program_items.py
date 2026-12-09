@@ -24,16 +24,19 @@ class ProgramStoreTests(unittest.IsolatedAsyncioTestCase):
         now = datetime(2026, 11, 8, 10, 5).astimezone()
         await self.store.mark_played(first["id"], now - timedelta(days=7))
         status = await self.store.status(now)
-        self.assertEqual(status, {"current_id": None, "next_id": first["id"], "live_seconds": None})
+        self.assertEqual(status, {"current_id": None, "next_id": first["id"], "next_chosen": False, "back_id": None,
+                                  "live_seconds": None})
 
         await self.store.mark_played(first["id"], now - timedelta(seconds=75))
         status = await self.store.status(now)
         # live_seconds: how long the current row has been running (the live time in its summary)
-        self.assertEqual(status, {"current_id": first["id"], "next_id": second["id"], "live_seconds": 75})
+        self.assertEqual(status, {"current_id": first["id"], "next_id": second["id"], "next_chosen": False,
+                                  "back_id": None, "live_seconds": 75})
 
         await self.store.mark_played(second["id"], now + timedelta(minutes=5))
         status = await self.store.status(now)
-        self.assertEqual(status, {"current_id": second["id"], "next_id": None, "live_seconds": 0})  # never negative
+        self.assertEqual(status, {"current_id": second["id"], "next_id": None, "next_chosen": False,
+                                  "back_id": first["id"], "live_seconds": 0})  # never negative
 
     async def test_order_by_time_keeps_insertion_order_on_ties(self):
         a = await self.store.create(row("10:00", "A"))
@@ -78,7 +81,8 @@ class ProgramHiddenTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await self.store.status(self.now))["next_id"], b["id"])
         await self.store.mark_played(b["id"], self.now)
         await self.store.set_hidden(c["id"], True)
-        self.assertEqual(await self.store.status(self.now), {"current_id": b["id"], "next_id": d["id"], "live_seconds": 0})
+        self.assertEqual(await self.store.status(self.now), {"current_id": b["id"], "next_id": d["id"], "next_chosen": False,
+                                                               "back_id": None, "live_seconds": 0})   # A is hidden
         await self.store.set_hidden(d["id"], True)
         self.assertEqual((await self.store.status(self.now))["next_id"], None)   # only hidden rows left
         await self.store.set_hidden(c["id"], False)
