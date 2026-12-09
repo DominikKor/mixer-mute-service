@@ -8,7 +8,11 @@ path instead of being chosen by hand.
 - an image or audio extension: image / audio,
 - .exe: program (only .exe files are started as programs; .lnk, .bat and
   .cmd open through Windows like any other file, which runs them),
-- anything else (video, PDF, slides, .url, ...): file, opened with the
+- the agent's own clock ("clock:"): image (shown in the agent's window and
+  closed like an image),
+- an http(s) link or a .url shortcut: file (the agent opens it in its own
+  browser window, full screen on the monitor),
+- anything else (video, PDF, slides, ...): file, opened with the
   Windows default app.
 
 A name without an extension (e.g. ``obs64*``) says nothing either; then the
@@ -20,8 +24,10 @@ profileKindOf); tests/test_profile_kind.py checks both agree.
 
 from __future__ import annotations
 
+import re
 from pathlib import PureWindowsPath
 from typing import Optional
+from urllib.parse import urlsplit
 
 from .youtube import is_youtube_url, normalize_youtube_url
 
@@ -34,6 +40,27 @@ AUDIO_EXTENSIONS = frozenset({
 })
 PROGRAM_EXTENSIONS = frozenset({".exe"})
 KINDS = ("image", "audio", "program", "file")
+# The display agent's own clock (desktop_agent/webpage.py CLOCK_PATH).
+CLOCK_PATH = "clock:"
+_WEB_URL_RE = re.compile(r"https?://[^\s\"<>]+", re.IGNORECASE)
+MAX_URL = 2000
+
+
+def is_clock(path) -> bool:
+    return isinstance(path, str) and path.strip().lower() == CLOCK_PATH
+
+
+def is_web_url(path) -> bool:
+    """An http(s) link the agent opens in its own browser window (not YouTube:
+    that is audio)."""
+    if not isinstance(path, str) or len(path) > MAX_URL or any(ord(c) < 0x20 or ord(c) == 0x7F for c in path):
+        return False
+    if not _WEB_URL_RE.fullmatch(path) or is_youtube_url(path):
+        return False
+    try:
+        return bool(urlsplit(path).hostname)
+    except ValueError:
+        return False
 
 
 def detect_kind(path: str, mission_spotlight: bool = False) -> Optional[str]:
@@ -41,6 +68,10 @@ def detect_kind(path: str, mission_spotlight: bool = False) -> Optional[str]:
     value = normalize_youtube_url((path or "").strip())
     if is_youtube_url(value):
         return "audio"
+    if is_clock(value):
+        return "image"
+    if is_web_url(value):
+        return "file"
     if mission_spotlight:
         return None  # a folder: the kind is not in the path
     name = PureWindowsPath(value).name

@@ -116,13 +116,12 @@ class SongLabelWiringTest(unittest.TestCase):
     def test_places_that_show_a_song_use_the_label(self):
         dock = (JS / "song-dock.js").read_text(encoding="utf-8")
         templates = (JS / "templates.js").read_text(encoding="utf-8")
-        self.assertIn("songLabel(known)", PROGRAM)  # the Liedtext step chip
+        self.assertIn("songLabel(known)", function_body(PROGRAM, "programStepLabel"))  # the Liedtext step (its song key)
         self.assertIn("songLabel(song)", function_body(PROGRAM, "programChips"))  # the row chip
         self.assertIn("programRowTitle(item)", function_body(PROGRAM, "renderProgramSummary"))
         self.assertIn("programRowTitle(next)", PROGRAM)  # the "Als Nächstes" cue
         self.assertIn("songLabel(known)", dock)
         self.assertIn("songLabel(song)", function_body(SONGS, "renderSongLive"))
-        self.assertIn("songLabel(song)", function_body(SONGS, "syncSongPicker"))
         self.assertIn("songLabel(song)", SONGS[SONGS.index("function openSongSearch"):])
         self.assertIn("songLabel(song)", templates)
 

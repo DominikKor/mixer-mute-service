@@ -38,6 +38,24 @@ const WIN_ABS_PATH_RE = /^([A-Za-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+)/;
 const YOUTUBE_URL_RE = /^https?:\/\/(?:(?:www|m|music)\.)?(?:youtube\.com\/(?:watch\?(?:[^\s#]*&)?v=[\w-]{6,}|shorts\/[\w-]{6,}|live\/[\w-]{6,}|embed\/[\w-]{6,})|youtu\.be\/[\w-]{6,})\S*$/;
 const YOUTUBE_HINT = "YouTube-Link erkannt: der Ziel-PC spielt den Ton ohne Fenster ab (mpv + yt-dlp), mit Ein- und Ausblenden wie bei einer Datei.";
 
+// The display agent's own clock (black, big white HH:MM:SS) and web links it
+// opens in its own browser window, full screen on the monitor. Same rules as
+// app/profile_kind.py.
+const PROFILE_CLOCK_PATH = "clock:";
+const WEB_URL_RE = /^https?:\/\/[^\s"<>]+$/i;
+const CLOCK_HINT = "Die eigene Uhr des Display-Agenten, wie lifeofriley.de (Darstellung „Dunkel“): dunkler Hintergrund, helle Uhrzeit mit Sekunden, ohne Bedienelemente. Schließt wie ein Bild.";
+const WEB_HINT = "Webseite: der Ziel-PC öffnet sie in einem eigenen Edge- oder Chrome-Fenster auf dem gewählten Monitor (Vollbild als Kiosk), nie als Tab im Browser des Benutzers. Eine .url-Verknüpfung wird genauso geöffnet.";
+
+function isClockPath(value) {
+  return value.trim().toLowerCase() === PROFILE_CLOCK_PATH;
+}
+
+function isWebUrl(value) {
+  // The whole text, no control characters, with a host (as the service checks).
+  if (value.length > 2000 || /[\u0000-\u001f\u007f]/.test(value) || !WEB_URL_RE.test(value) || isYoutubeUrl(value)) return false;
+  return /^https?:\/\/[^\/?#:@\s]*[^\/?#:@\s.]/i.test(value.replace(/^(https?:\/\/)[^@\/?#]*@/i, "$1"));
+}
+
 function isYoutubeUrl(value) {
   return value.length <= 500 && YOUTUBE_URL_RE.test(value);
 }
@@ -76,6 +94,8 @@ function profileKindOf(path, spotlight) {
   const value = normalizeYoutubeUrl((path || "").trim());
   if (isYoutubeUrl(value)) return { kind: "audio", label: "YouTube-Audio" };
   if (spotlight) return null;  // a folder: the kind is not in the path
+  if (isClockPath(value)) return { kind: "image", label: "Uhr", clock: true };
+  if (isWebUrl(value)) return { kind: "file", label: "Webseite", web: true };
   const name = value.split(/[\\/]/).pop();
   if (!name || name.endsWith("*") || !name.replace(/^\.+|\.+$/g, "").includes(".")) return null;
   const ext = "." + name.split(".").pop().toLowerCase();
@@ -131,6 +151,7 @@ function setRadio(groupEl, attr, value) {
 const PROFILE_DOCUMENT_RE = /\.(pdf|pptx?|pptm|ppsx?|ppsm|odp|docx?|docm|odt|rtf)$/i;
 
 function profileMultiMonitor() {
+  if (isClockPath($("pf-path").value)) return false;   // the clock shows on one monitor
   return PROFILE_FORM.kind === "image"
     || (PROFILE_FORM.kind === "file" && PROFILE_DOCUMENT_RE.test($("pf-path").value.trim()));
 }
@@ -186,7 +207,7 @@ function syncProfileForm() {
   $("pf-spotlight-text").textContent = spotlight ? "Ein" : "Aus";
   const now = MISSION_SPOTLIGHT;
   $("pf-spotlight-hint").textContent = now
-    ? `Heute: ${now.year} · ${now.quarter}. Quartal · Woche ${now.week} des Quartals`
+    ? `Heute: ${now.year} · ${now.quarter}. Quartal · Woche ${now.week} des Quartals (Wechsel Sonntag 24:00)`
     : "Quartal und Woche werden geladen…";
   $("pf-path-label").textContent = spotlight ? "Ordner auf dem Ziel-PC" : "Pfad auf dem Ziel-PC";
   $("pf-path").placeholder = spotlight ? "I:\\Mission Spotlight" : "z. B. I:\\Bilder\\QR.png, D:\\Videos\\Intro.mp4 oder https://youtu.be/…";
@@ -196,7 +217,8 @@ function syncProfileForm() {
     ? `Ordner mit den Unterordnern „${now ? now.year : "JJJJ"}_1.Quartal“ … „${now ? now.year : "JJJJ"}_4.Quartal“. Gewählt wird die Datei, deren Name mit der zweistelligen Woche beginnt`
       + (now ? `, jetzt: ${folder}\\${now.subfolder}\\${now.file_prefix}… (z. B. ${now.file_prefix}_Video.mp4)` : "")
       + ". Passen mehrere, gilt die neueste."
-    : youtube ? YOUTUBE_HINT : pathValue ? KIND_INFO[kind].hint + WILDCARD_HINT
+    : youtube ? YOUTUBE_HINT : detected.clock ? CLOCK_HINT : detected.web ? WEB_HINT
+    : /\.url$/i.test(pathValue) ? WEB_HINT : pathValue ? KIND_INFO[kind].hint + WILDCARD_HINT
       : "Die Art ergibt sich aus der Dateiendung: Bild, Audio (auch YouTube-Link), Programm (.exe), sonst öffnet Windows die Datei mit der Standard-App." + WILDCARD_HINT;
   $("pf-path-hint").classList.toggle("youtube", youtube && !spotlight);
   $("pf-args-wrap").hidden = kind !== "program";
@@ -345,7 +367,8 @@ function openProfileDialog(profileId) {
 function readProfileForm() {
   const title = $("pf-title").value.trim();
   const id = $("pf-id").value.trim();
-  const path = normalizeYoutubeUrl($("pf-path").value.trim());
+  const typed = normalizeYoutubeUrl($("pf-path").value.trim());
+  const path = isClockPath(typed) ? PROFILE_CLOCK_PATH : typed;
   const ip = $("pf-ip").value.trim();
   syncProfileForm();
   const kind = PROFILE_FORM.kind;
@@ -359,7 +382,8 @@ function readProfileForm() {
     return profileFormError("Mission Spotlight: vollständigen Ordner angeben (ohne *), z. B. I:\\Mission Spotlight", $("pf-path"));
   }
   if (youtube && kind !== "audio") return profileFormError("Ein YouTube-Link spielt nur als Audio.", $("pf-path"));
-  if (!youtube && !WIN_ABS_PATH_RE.test(path)) return profileFormError("Pfad: vollständiger Windows-Pfad, z. B. " + KIND_INFO[kind].placeholder.split(" oder ")[0] + (kind === "audio" ? ", oder ein YouTube-Link" : ""), $("pf-path"));
+  if ((isClockPath(path) || isWebUrl(path)) && spotlight) return profileFormError("Mission Spotlight braucht einen Ordner.", $("pf-path"));
+  if (!youtube && !isClockPath(path) && !isWebUrl(path) && !WIN_ABS_PATH_RE.test(path)) return profileFormError("Pfad: vollständiger Windows-Pfad, z. B. " + KIND_INFO[kind].placeholder.split(" oder ")[0] + (kind === "audio" ? ", oder ein YouTube-Link" : ""), $("pf-path"));
   if (kind === "program" && !/(\.exe|\*)$/i.test(path)) return profileFormError("Ein Programm muss auf eine .exe zeigen, mit * z. B. obs64*.exe.", $("pf-path"));
   if (!IPV4_RE.test(ip)) return profileFormError("Bitte einen Ziel-PC wählen.", $("pf-ip"));
   // Only audio fades; other kinds keep the defaults (and config.yaml stays short).
@@ -403,6 +427,11 @@ async function saveProfile(event) {
 // is being dragged is never replaced by the once-per-second refresh.
 const CARDS = {};
 let CARD_KEYS = "";
+let CARD_REBUILD_PENDING = false;
+
+function channelCardsAfterDrag() {
+  if (CARD_REBUILD_PENDING) renderChannels(LAST_STATE);
+}
 
 function buildChannelCard(ch) {
   const card = document.createElement("div");
@@ -474,17 +503,46 @@ function updateChannelCard(ch, c) {
   syncFader(ch, c);
 }
 
+// The selected view (channel-views.js) only picks which strips are drawn and
+// their order; channels it hides keep everything on the mixer, nothing is sent.
 function renderChannels(state) {
   const wrap = $("channels");
   const chans = state.channels || {};
-  const keys = Object.keys(chans).map(Number).sort((a, b) => a - b);
+  const view = currentChannelView();
+  const keys = channelViewKeys(Object.keys(chans), view);
   wrap.classList.toggle("stale", STATE_STALE);
-  if (keys.join(",") !== CARD_KEYS) {
-    CARD_KEYS = keys.join(",");
+  const empty = !keys.length && view && view.id !== CHANNEL_VIEW_ALL && Object.keys(chans).length > 0;
+  const signature = empty ? `empty:${view.id}:${view.name}` : keys.join(",");
+  // A fader being dragged keeps its strip: the cards are rebuilt (another
+  // view, other channels) only when it is let go (channelCardsAfterDrag).
+  CARD_REBUILD_PENDING = signature !== CARD_KEYS && Object.values(FADERS).some(f => f.dragging);
+  if (CARD_REBUILD_PENDING) {
+    for (const ch of Object.keys(CARDS)) if (chans[ch]) updateChannelCard(Number(ch), chans[ch]);
+    return;
+  }
+  if (signature !== CARD_KEYS) {
+    CARD_KEYS = signature;
     wrap.innerHTML = "";
     for (const k of Object.keys(CARDS)) delete CARDS[k];
     for (const k of Object.keys(FADERS)) { clearTimeout(FADERS[k].timer); delete FADERS[k]; }
     for (const ch of keys) wrap.appendChild(buildChannelCard(ch));
+    if (empty) {
+      const note = document.createElement("p");
+      note.className = "channels-empty";
+      note.textContent = `In der Ansicht „${view.name}“ sind keine Kanäle. Über ⋮ › Bearbeiten Kanäle auswählen.`;
+      wrap.appendChild(note);
+    }
   }
   for (const ch of keys) updateChannelCard(ch, chans[ch]);
 }
+
+// "Eigene Uhr": the profile shows the display agent's clock (path "clock:").
+$("pf-clock").addEventListener("click", () => {
+  $("pf-path").value = PROFILE_CLOCK_PATH;
+  $("pf-spotlight").checked = false;
+  if (!$("pf-title").value.trim()) {
+    $("pf-title").value = "Uhrzeit";
+    if (PROFILE_FORM.mode === "create" && !PROFILE_FORM.idTouched) $("pf-id").value = slugifyProfileId("Uhrzeit");
+  }
+  syncProfileForm();
+});

@@ -113,6 +113,18 @@ miniatures, and **Standard** restores the original one.
   the channel's state is unknown. **Kompakt** hides the faders. Strips can get a
   colour, and **Immer an** protects a channel from group mutes and solo.
   Blocked actions show the reason as a toast (e.g. "fader value stale").
+  **Ansichten** (tabs in the Channels head): "Alle" and your own views, each a
+  name and an ordered list of channels (inputs and buses), so a service shows
+  only the strips it uses. The "⋮" beside the tabs has Neue Ansicht,
+  Bearbeiten (tick and order the channels, with the mixer's names),
+  Umbenennen, Nach vorne / Nach hinten and Löschen. Views are stored on the
+  service (`channel_views.json`), so every device shows the same ones; the
+  selected view is remembered per device and falls back to "Alle" when it is
+  gone. All views are also listed in the "⋮" (the tab row may be too narrow to
+  show them all; faded edges show there is more). A view only filters what is
+  drawn: it sends nothing to the mixer, and hidden channels keep their fader,
+  mute and solo; groups are not affected. Voll / Kompakt / Ultra is the
+  **Darstellung** of the strips, independent of the view.
 - **Mute Gruppen**: per-group mute / unmute, **create / edit / delete**, and
   per-channel fader presets (**Use** / **Use All**). **Aus Pult-Status…**
   creates a group from the channels currently unmuted, with their observed
@@ -355,6 +367,11 @@ The connection closes when the service stops.
 | POST | `/channels/{channel}/always-on` | `{enabled}`: protect from group mutes and solo |
 | GET  | `/channel-colors` | strip colours and palette |
 | POST | `/channels/{channel}/color` | `{color}` from the palette, or `null` |
+| GET  | `/channel-views` | views of the Channels section ("Alle" first) |
+| POST | `/channel-views` | `{name, channels}`: new view |
+| PUT  | `/channel-views/{id}` | `{name}` and/or `{channels}` (ordered); with `revision` (from GET) 409 when another device changed the views meanwhile, also for DELETE and order |
+| DELETE | `/channel-views/{id}` | delete a view ("Alle" cannot be deleted) |
+| POST | `/channel-views/order` | `{ids}`: order of the saved views |
 | POST | `/groups/{group}/mute` | mute group (all-or-nothing) |
 | POST | `/groups/{group}/unmute` | unmute group (all-or-nothing) |
 | POST | `/groups/{group}/toggle` | toggle group |
@@ -685,11 +702,15 @@ Service neu starten.
 
 **Mission Spotlight** (Schalter im Profil, `mission_spotlight: true`; fuer Bild,
 Datei und Audio): `path` ist dann ein Ordner. Beim Ausloesen nimmt der Service
-Jahr und Quartal des heutigen Datums und die Woche darin (Tag 1–7 des Quartals =
-Woche 01, Tag 8–14 = Woche 02 …) und schickt `<Ordner>\<JJJJ>_<Q>.Quartal\<WW>*`; der
+Jahr und Quartal des heutigen Datums und die Woche darin und schickt `<Ordner>\<JJJJ>_<Q>.Quartal\<WW>*`; der
 Agent nimmt die Datei, deren Name mit der zweistelligen Woche beginnt, z. B.
 `I:\Mission Spotlight\2026_3.Quartal\01_Testvideo.mp4` (bei mehreren die neueste;
 Ordner ohne Jahr, z. B. `3.Quartal`, werden nicht mehr beachtet).
+Die Woche zaehlt in Kalenderwochen von Montag 00:00 (= Sonntag 24:00): Woche 01
+ist die Woche mit dem ersten Tag des Quartals (sie kann kurz sein, z. B.
+1.–4. Okt. 2026), jeder weitere Montag beginnt die naechste Woche. Massgebend ist
+die Uhr des Streaming-PCs (Ortszeit), die Woche wechselt also um Mitternacht
+von Sonntag auf Montag.
 Das Profilfenster zeigt das aktuelle Jahr, Quartal und die Woche.
 Videos (`.mp4`, `.mov`, `.mkv`, …; ein Datei-Profil wie Mission Spotlight
 oder eine Datei im Programmpunkt) spielt der Agent selbst in **mpv**, wenn er
@@ -912,9 +933,16 @@ rückt er vor, **✕** entfernt ihn:
   Ist der Beamer am Gerät selbst eingefroren, dort ebenso. Aufgetaut wird nur durch
   einen Schritt *Beamer auftauen* oder die Taste. Solange er eingefroren ist,
   zeigen der Programmkopf („Beamer eingefroren“) und der Steuerung-Bereich das an.
-- **Liedtext** (`@song`) – das oben gewählte Lied aus der Liedbibliothek, höchstens
-  einmal. Wird ein Lied gewählt, kommt der Schritt ans Ende; wird es entfernt,
-  geht er mit.
+- **Liedtext** (`@song`) – das Lied des Programmpunkts aus der Liedbibliothek,
+  höchstens einmal. Das Lied wird **auf diesem Schritt** gewählt: antippen öffnet
+  die Liedsuche, der Schritt zeigt dann „Liedtext · GHS 123 · Titel“, ohne Lied
+  „Liedtext · Lied wählen…“. „Kein Lied“ in der Suche leert ihn, sein ✕ entfernt
+  ihn mitsamt dem Lied. Ein **neuer Programmpunkt** beginnt mit einem leeren
+  Liedtext-Schritt; leer läuft er nicht (still übersprungen, keine Fehlermeldung,
+  nicht in den Chips der Zeile). Bekommt eine Zeile ein Lied aus Vorlage oder
+  Gottesdienstablauf, bekommt sie den Schritt (am Ende, falls sie keinen hat).
+  Ältere Zeilen mit Lied ohne Schritt zeigen ihn am Ende (so lief das Lied schon).
+  In einem Shortcut steht der Schritt für das Lied der Zeile, in die er geladen wird.
 
 Ablauf: Mischpult, Licht und Kameras wie bisher; dann *Beamer* (hide / unhide,
 vor allen Schritten), dann die Schritte. Schritte auf demselben PC laufen
@@ -958,6 +986,38 @@ ID und der Export warnt), Desktop-Tasten und `via:<profil-id>|<pfad>` bleiben
 wie sie sind; `desktop_names` nennt jeden Schritt nur zum Lesen. Der Import
 sucht eine unbekannte Taste über ihren Namen (benannte Tasten zuerst), dann
 über den Namen daneben.
+
+**Webseiten und Links als Vollbild:** Ein Desktop-Profil (oder ein Schritt
+über eine Desktop-Taste) mit einem http(s)-Link als Pfad oder einer
+`.url`-Verknüpfung öffnet der Display-Agent nicht als Tab im Browser des
+Benutzers, sondern in einem eigenen Edge-Fenster (sonst Chrome) mit eigenem
+Profilordner je Desktop-Taste (`%LOCALAPPDATA%\MixerMuteDisplayAgent\browser\<taste>`,
+nach 30 Tagen ohne Nutzung gelöscht; läuft dort noch ein Browser, etwa nach einem
+Neustart des Agenten, beendet der Agent ihn vor dem Start): auf
+dem eingestellten Monitor (dieselbe Nummerierung wie bei Bildern), im Vollbild
+als Kiosk, sonst als Fenster in Monitorgröße. Landet das Fenster auf einem
+anderen Monitor, schiebt der Agent es hinüber. Prozess und Fenster merkt er
+sich wie bei Videos: Weiter im Programm und Schließen beenden es, ein neuer
+Start ersetzt das alte Fenster. Ein Vollbild steht oben; den Tastaturfokus
+nimmt es nur, wenn sonst niemand am PC arbeitet. Ohne Edge und Chrome öffnet
+wie bisher die Standard-App. Eine `.url`, die nicht auf http(s) zeigt (z. B. auf
+eine Datei oder ein Programm), öffnet der Agent nie.
+
+**Eigene Uhr:** Der Pfad `clock:` (im Profil-Editor: „Eigene Uhr“) zeigt im
+Fenster des Display-Agenten eine Uhr, die genau wie lifeofriley.de aussieht
+(dort ausgemessen, Darstellung „Dunkel“, mit Sekunden, ohne Datum): Hintergrund
+#0d1117, Uhrzeit HH:MM:SS in #e6edf3, Systemschrift fett (unter Windows Segoe
+UI), Größe wie auf der Seite 15 % der Fensterbreite, höchstens 144 px und
+mindestens 48 px, Zeichenabstand 0,05 em, jede Ziffer so breit wie die
+breiteste (nichts springt), mittig und wie dort ein wenig über der Mitte;
+ohne Bedienelemente und ohne Auswahl der Darstellung. Auf dem eingestellten
+Monitor im Vollbild (oben, wie die Liedanzeige) oder als Fenster. Sie springt
+genau zur vollen Sekunde um und schließt wie ein Bild. Eine `.url`, die auf lifeofriley.de zeigt (das bisherige „Uhrzeit“-Profil),
+zeigt der Agent ebenfalls als eigene Uhr; beim ersten Öffnen stellt der Dienst
+das Profil dann auf `clock:` um (PC, Monitor und Vollbild bleiben, Log-Zeile
+„switched to the own clock“). Uhr und Links gehen nur an einen Display Service,
+der sie kennt (`/info` meldet `features`); ein älterer bekommt nichts, die
+Meldung sagt „bitte über UPDATE aktualisieren“.
 
 **Dokumente (PDF, PowerPoint, Word) als Vollbild:** Zeigt ein Schritt eine
 `.pdf`, `.ppt/.pptx/.pps/.ppsx/.odp` oder `.doc/.docx/.odt/.rtf` (die Datei
@@ -1134,66 +1194,66 @@ bleibt dabei unverändert groß und an seiner Stelle; nach der letzten Folie gib
 es keine Vorschau. Ein Anzeige-PC mit älterem Display-Agent bekommt die Folie
 ohne Vorschau und Ausrichtung, bis der Agent aktualisiert ist (die Update-Taste
 aktualisiert die Agents aller PCs).
-**Zeilen, Schriftgröße und geteilte Strophen** (`app/slide_layout.py`): Der
-Service setzt jedes Lied selbst, für jeden Bildschirm; Display-Agent und Seite
-zeichnen nur noch die Zeilen in der Größe, die er schickt (`layout`).
-1. Alle Folien eines Liedes haben auf einem Bildschirm **dieselbe
-   Schriftgröße**: möglichst die eingestellte.
-2. Eine Zeile der Datei, die zu breit ist (FoilPresenter-Dateien haben oft eine
-   ganze Strophe in einer Zeile), wird umgebrochen – bevorzugt nach Satzende,
-   dann nach Komma, Semikolon, Doppelpunkt oder Gedankenstrich, eine Zeile nie
-   mit „und“, „die“ & Co. am Ende, die Zeilen etwa gleich lang; wo Platz ist,
-   lieber eine Zeile mehr als ein Umbruch mitten in der Wendung. Zeilen der
-   Datei werden nie zusammengezogen; Wiederholungszeichen (`|:` / `:|`) bleiben
-   an ihrem Wort.
-3. Passt eine Folie nicht, wird **das ganze Lied** kleiner, höchstens um 18 %
-   (`SHRINK_LIMIT` = 0,82).
-4. Reicht das nicht, wird die Strophe auf **zwei oder mehr Folien geteilt**: an
-   einem Zeilenumbruch der Datei (am liebsten an einer Leerzeile oder nach einem
-   Satzende), in einer langen Zeile nach Satzende oder Komma, die Teile etwa
-   gleich lang. Die Teile heißen z. B. „2.1“ und „2.2“, zählen bei Weiter/Zurück,
-   in „Folie x/y“, bei den Tasten am Programmpunkt und bei Sprüngen wie eigene
-   Folien; Titel und Copyright stehen nur auf dem ersten Teil.
-5. Nur eine Folie, die sich nicht teilen lässt (die Titelfolie, ein riesiges
-   Wort), wird bis 40 px (bei 1080p) kleiner und notfalls unten abgeschnitten;
-   die Vorschau markiert sie mit „zu lang“. Sie zieht die übrigen Folien nicht
-   mit herunter.
+**Folien, Zeilen und Schriftgröße** (`app/slide_layout.py`): Der Service setzt
+jedes Lied selbst, für jeden Bildschirm; Display-Agent und Seite zeichnen nur
+noch die Zeilen in der Größe, die er schickt (`layout`).
+1. **Jede Strophe und jeder Refrain der Datei ist genau eine Folie**; geteilt
+   wird nie.
+2. Alle Folien eines Liedes haben auf einem Bildschirm **dieselbe
+   Schriftgröße**: die eingestellte, wenn jede Strophe damit auf ihre Folie
+   passt, sonst die größte, bei der jede passt.
+3. Die Zeilen der Datei bleiben, wie sie sind. Nur eine Zeile, die zu breit
+   ist (FoilPresenter-Dateien haben oft eine ganze Strophe in einer Zeile), wird
+   umgebrochen – bevorzugt nach Satzende, dann nach Komma, Semikolon,
+   Doppelpunkt oder Gedankenstrich, eine Zeile nie mit „und“, „die“ & Co. am
+   Ende, die Zeilen etwa gleich lang; wo Platz ist, lieber eine Zeile mehr als
+   ein Umbruch mitten in der Wendung. Zeilen der Datei werden nie
+   zusammengezogen; Wiederholungszeichen (`|:` / `:|`) bleiben an ihrem Wort.
+4. Kleiner als 40 px (bei 1080p) wird nichts. Eine Strophe, die selbst dann
+   nicht passt, steht allein in dieser Größe auf ihrer Folie und wird unten
+   abgeschnitten; die Vorschau markiert sie mit „zu lang“, das Log nennt sie.
+   Sie zieht die übrigen Folien nicht mit herunter, ebenso wenig ein Titel, der
+   für die Titelfolie zu lang ist.
 
 Die Breiten misst der Display-Agent: Der Service fragt ihn einmal je Schrift
 nach den Zeichenbreiten und der Fenstergröße seines Monitors (`/song/metrics`)
 und merkt sie sich; gesetzt wird im Service (in einem eigenen Thread, auch
 300 Folien in Bruchteilen einer Sekunde) und nur neu, wenn sich Lied,
-Einstellungen oder Breiten ändern; dabei bleibt die gezeigte Folie bei ihrer
-Strophe (aus „2.2“ wird z. B. „2“, nicht die nächste Strophe), und ein Sprung
-von einer Seite mit älterer Nummerierung (`rev`) landet auf dem gemeinten Teil.
+Einstellungen oder Breiten ändern. Wird die Titelfolie ein- oder
+ausgeschaltet oder die Bibliothek neu geladen, bleibt die gezeigte Folie bei
+ihrer Strophe, und ein Sprung von einer Seite mit älterer Nummerierung (`rev`)
+landet auf der gemeinten Strophe.
 Nach dem Speichern geänderter Einstellungen zeigen die Bildschirme die
 aktuelle Folie gleich neu (nicht erst beim nächsten Weiter; nichts, solange
 schwarz oder ausgeblendet). Gemessen wird je Bildschirm für höchstens vier
 Schriften (die Einstellungs-Vorschau misst jeden getippten Schriftnamen); die
 zuletzt benutzten und die gespeicherte bleiben.
-**Mehrere Bildschirme**: Geteilt wird zuerst für den Bildschirm, der die
-meisten Folien braucht, dann weiter, wo ein anderer es noch braucht – so
-zeigen alle dieselben Folien, bleiben im Takt und keiner wird kleiner als
-seine 18 %-Grenze; jeder bekommt seine eigene einheitliche Größe. Meldet ein
+**Mehrere Bildschirme** zeigen dieselben Folien (eine je Strophe) und bleiben
+im Takt; jeder bekommt seine eigene einheitliche Größe. Meldet ein
 Agent eine andere Fenstergröße (Auflösung geändert), wird neu gesetzt.
 Die Vorschau auf der Seite zeigt den ersten Bildschirm genau so, wie der Service
 ihn setzt (`tests/test_slide_parity.py`); Einstellungs- und Neues-Lied-Vorschau
 fragen dafür `POST /songs/layout`. **Ältere Display-Agents** kennen weder
 `/song/metrics` noch `layout`: Der Service schätzt die Breiten dann (Verdana,
-1920 × 1080) und teilt die Strophen damit, schickt die Folie ohne `layout` (der
+1920 × 1080), schickt die Folie ohne `layout` (der
 Agent passt sie wie früher selbst ein) und merkt sich das je PC für 10 Minuten,
 damit jede Folie nur eine Anfrage braucht – aber nur bei einer Absage wegen
 eines unbekannten Felds (400), und vergessen, sobald der Agent mit einer
 anderen Startzeit antwortet (aktualisiert oder neu gestartet). Lehnt ein
 aktueller Agent einen Wert ab (422), bekommt er diese Folie gleich noch einmal
 ohne `layout`, statt dunkel zu bleiben; gemerkt wird das nicht. Die Liste der
-Lieder zählt Strophen und Refrains (`slide_count`), nicht die geteilten Folien.
+Lieder zählt Strophen und Refrains (`slide_count`), ohne die Titelfolie.
 **Titelfolie** (Standard: an): Jedes Lied beginnt mit einer eigenen Folie, auf
 der der Titel in der Mitte steht und das Copyright darunter (mit dem Schalter
 *Copyright*). Sie ist Folie 0, die Liedfolien zählen ab 1; ein Programmpunkt
 startet mit ihr. Der Schalter *Titel* (Titel oben auf der ersten Liedfolie) gilt
-nur ohne Titelfolie. Die Titelfolie wird als normale, zentrierte Folie geschickt,
-jeder Display-Agent zeigt sie also ohne Update.
+nur ohne Titelfolie. Unter dem Titel steht die Liednummer, wie das Programm sie
+vor den Titel setzt (z. B. „GHS 440“: GHS, sonst das erste Liederbuch mit
+Nummer), halb so groß und etwas gedämpft; ein Lied ohne Nummer zeigt nur den
+Titel. Die Titelfolie wird als normale, zentrierte Folie geschickt, die Nummer
+im eigenen Feld `subtitle`: Ein Display-Agent von davor lehnt das Feld ab (400)
+und bekommt die Titelfolie ohne Nummer (gemerkt wie bei `layout`), alle anderen
+Folien wie bisher.
 **Speichern und Bibliothek laden** liest die Bibliothek (neu) ein.
 **Mehrere Bildschirme**: Unter *Liedtext zeigen auf* wird je PC ein Schalter
 (und dann dessen Monitor) gewählt, z. B. der Beamer am Anzeige-PC und ein Monitor
@@ -1214,9 +1274,9 @@ Bildschirm. Ein ungültiger oder doppelter Bildschirm in `song_display.json`
 fällt allein weg. Im Test-Dienst spielt `--dead-agent IP` einen PC, dessen
 Agent aus ist (jeder Aufruf hängt bis zum Timeout).
 
-Ein Programmpunkt bekommt sein Lied in der Spalte *Liedtext* („♪ Lied wählen“,
-Suche nach Titel oder Liederbuch-Nummer; eine eingetippte Nummer zeigt die Lieder
-mit genau dieser Nummer zuerst); beim Start zeigt er die erste Folie.
+Ein Programmpunkt bekommt sein Lied auf seinem Desktop-Schritt *Liedtext* („Lied
+wählen…“, Suche nach Titel oder Liederbuch-Nummer; eine eingetippte Nummer zeigt die
+Lieder mit genau dieser Nummer zuerst); beim Start zeigt er die erste Folie.
 Die Steuerung dafür ist der eigene Bereich **Liedanzeige**: eine 16:9-Vorschau,
 alle Folien als Miniaturen (antippen = anzeigen), **Zurück / Weiter / Schwarz /
 Aus** sowie *Lied zeigen…*, *Neues Lied…* und *Einstellungen…*. Er wird wie

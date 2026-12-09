@@ -80,9 +80,11 @@ class AblaufApplyTests(unittest.TestCase):
             for title, row in before.items():
                 for field in ("id", "time", "group", "light", "cam1_preset", "cam2_preset", "camera_wait_seconds",
                               "cam1_scene", "cam2_scene", "desktop", "beamer", "hidden", "last_played_at"):
-                    self.assertEqual(after[title][field], row[field], (title, field))
+                    if (title, field) != ("Lied 1", "desktop"):
+                        self.assertEqual(after[title][field], row[field], (title, field))
             self.assertEqual(after["Lied 1"]["cam1_preset"], 9)
-            self.assertEqual(after["Lied 1"]["desktop"], ["bild3"])
+            # its steps stay; the new song gets its Liedtext step (last), where it is chosen
+            self.assertEqual(after["Lied 1"]["desktop"], ["bild3", "@song"])
             self.assertTrue(after["Predigt"]["hidden"])
             self.assertIsNotNone(after["Begrüßung"]["last_played_at"])
             self.assertEqual(client.get("/program/status").json()["current_id"], before["Begrüßung"]["id"])
@@ -178,6 +180,43 @@ class AblaufApplyTests(unittest.TestCase):
             self.assertEqual([(x["title"], x["song"]) for x in result][1:3], [("Lied 1", "neu.foil"), ("Lied 2", None)])
             self.assertEqual(len(result), 4)  # the extra row is not deleted
             self.assertEqual(by_title(client, "Predigt")["light"], "licht1")
+
+    def test_a_song_put_in_gets_its_liedtext_step(self):
+        # The song is chosen and shown on its Liedtext step: a slot row that gets
+        # a song has one (last, once), new rows for extra songs too.
+        with app_client() as (client, _):
+            client.app.state.songs.songs = dict(LIBRARY)
+            slot = put(client, "10:05", "Lied 1", **SETTINGS)
+            moved = put(client, "10:20", "Lied 2", desktop=["@song", "bild1"])
+            template = client.post("/program/templates", json={"name": "GD", "slots": [slot["id"], moved["id"]]}).json()["template"]
+            songs = [{"song_id": "neu.foil", "text": ""}, {"song_id": "zweit.foil", "text": ""}, {"song_id": "neu.foil", "text": ""}]
+            self.assertEqual(apply(client, template, songs).status_code, 200)
+            got = {r["title"]: r for r in rows(client)}
+            self.assertEqual(got["Lied 1"]["desktop"], ["bild1", "bild2", "@song"])
+            self.assertEqual(got["Lied 2"]["desktop"], ["@song", "bild1"])  # its own place stays
+            self.assertEqual((got["Lied 3"]["song"], got["Lied 3"]["desktop"]), ("neu.foil", ["@song", "bild1"]))
+            self.assertEqual(apply(client, template, songs).status_code, 200)  # applied again: still once
+            self.assertEqual(by_title(client, "Lied 1")["desktop"], ["bild1", "bild2", "@song"])
+            # a text-only song is no song: no step for it
+            self.assertEqual(apply(client, template, [{"song_id": None, "text": "Frei"}]).status_code, 200)
+            self.assertEqual(by_title(client, "Lied 1: Frei")["desktop"], ["bild1", "bild2", "@song"])  # kept as it was
+
+    def test_a_template_without_slots_makes_song_rows_with_the_step(self):
+        with app_client() as (client, _):
+            client.app.state.songs.songs = dict(LIBRARY)
+            put(client, "10:00", "Begrüßung")
+            template = client.post("/program/templates", json={"name": "GD", "slots": []}).json()["template"]
+            self.assertEqual(apply(client, template, [{"song_id": "neu.foil", "text": ""}]).status_code, 200)
+            self.assertEqual((by_title(client, "Neues Lied")["song"], by_title(client, "Neues Lied")["desktop"]),
+                             ("neu.foil", ["@song"]))
+            for item in rows(client):  # the template into an empty program, with a slot row
+                client.delete(f"/program/items/{item['id']}")
+            slot = put(client, "10:05", "Lied 1", **SETTINGS)
+            template = client.post("/program/templates", json={"name": "GD2", "slots": [slot["id"]]}).json()["template"]
+            for item in rows(client):
+                client.delete(f"/program/items/{item['id']}")
+            self.assertEqual(apply(client, template, [{"song_id": "neu.foil", "text": ""}]).status_code, 200)
+            self.assertEqual(by_title(client, "Lied 1")["desktop"], ["bild1", "bild2", "@song"])
 
     def test_empty_program_comes_from_the_template(self):
         with app_client() as (client, _):

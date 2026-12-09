@@ -44,7 +44,7 @@ import re
 from typing import Iterable, Optional, Tuple
 
 from .file_actions import MAX_PATH, THIS_PC, is_file_action, parse_file_action, runs_from_network_share
-from .profile_kind import detect_kind
+from .profile_kind import detect_kind, is_web_url
 
 log = logging.getLogger("mixer.row_files")
 
@@ -72,8 +72,10 @@ def parse_via(value: str) -> Tuple[str, str]:
     profile_id, sep, path = value[len(VIA_PREFIX):].partition("|")
     if not sep or not _PROFILE_ID_RE.match(profile_id):
         raise ValueError("needs a Desktop key and a path")
-    if not path or len(path) > MAX_PATH or not _ABSOLUTE_RE.match(path) or any(ord(c) < 32 for c in path):
-        raise ValueError("file path must be a full path on the target PC")
+    # A web link opens in the agent's own browser window, on the key's monitor.
+    if not path or len(path) > MAX_PATH or any(ord(c) < 32 for c in path) or not (
+            _ABSOLUTE_RE.match(path) or is_web_url(path)):
+        raise ValueError("file path must be a full path on the target PC or a web link")
     if runs_from_network_share(path, may_be_program=True):
         raise ValueError("programs must be on the target PC, not on a network share")
     return profile_id, path

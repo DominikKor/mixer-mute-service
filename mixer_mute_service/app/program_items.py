@@ -445,8 +445,8 @@ class ProgramItemStore:
 
         rows: the program in its new state; a row with an "id" is that row, one
         without is new and is put right after the row before it. Of an existing
-        row only the person, the title, the song (and with a song no Liedtext
-        file) and "hidden" are taken; everything else, its ID and when it ran
+        row only the person, the title, the song (with a song no Liedtext file;
+        a new song gets its Liedtext step if it has none) and "hidden" are taken; everything else, its ID and when it ran
         stay. No row is removed.
         """
         async with self._lock:
@@ -460,8 +460,12 @@ class ProgramItemStore:
                     continue
                 item = by_id[row["id"]]
                 fields = self._validated_fields({**item, **{k: row[k] for k in ("title", "person", "song") if k in row}})
-                changes.append((item, {k: fields[k] for k in ("title", "person", "song", "lyrics")},
-                                row.get("hidden", item.get("hidden")) is True))
+                taken = {k: fields[k] for k in ("title", "person", "song", "lyrics")}
+                steps = list(item.get("desktop") or [])
+                if (taken["song"] and taken["song"] != item.get("song")
+                        and STEP_SONG not in steps and len(steps) < MAX_STEPS):
+                    taken["desktop"] = [*steps, STEP_SONG]  # a new song gets its Liedtext step (last)
+                changes.append((item, taken, row.get("hidden", item.get("hidden")) is True))
             for item, fields, hidden in changes:
                 item.update(fields)
                 item["hidden"] = hidden

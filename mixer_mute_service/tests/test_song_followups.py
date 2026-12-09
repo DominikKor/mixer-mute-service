@@ -102,14 +102,15 @@ class SettingsPushTests(unittest.IsolatedAsyncioTestCase):
         agent = AgentStub()
         request = fake_request(service)
         with patch("app.display_agent.call", agent):
-            await songs.show_slide(request, "a.foil", 3)        # title, 1, 2.1, [2.2], 3
+            await songs.show_slide(request, "a.foil", 2)        # title, 1, [2], 3
             before = len(agent.shows())
+            self.assertGreater(agent.shows()[-1]["layout"]["px"], 40)
             answer = await songs.set_song_settings(request, {"font_size": 40})
             self.assertTrue(answer["ok"])
             self.assertEqual(len(agent.shows()), before + 1)
             sent = agent.shows()[-1]
-            self.assertEqual(sent["text"], service.slides("a.foil")[2]["text"])   # verse 2, now one slide
-            self.assertLessEqual(sent["layout"]["px"], 40)
+            self.assertEqual(sent["text"], TWO_STANZAS)                 # verse 2, now at the new size
+            self.assertEqual(sent["layout"]["px"], 40)
             self.assertEqual(service.live["slide"], 2)
             # Saving the same settings again sends nothing.
             await songs.set_song_settings(request, {"font_size": 40})
