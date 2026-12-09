@@ -227,7 +227,6 @@ $("pf-id").addEventListener("input", () => { PROFILE_FORM.idTouched = true; });
 $("pf-fullscreen").addEventListener("change", syncProfileForm);
 $("pf-fade").addEventListener("change", syncProfileForm);
 $("pf-mixer-channels").addEventListener("input", syncMixerChannelsHint);
-$("pf-spotlight").addEventListener("change", syncProfileForm);
 $("pf-path").addEventListener("input", syncProfilePath);
 $("profile-form").addEventListener("click", (event) => {
   const monitor = event.target.closest("[data-monitor]");

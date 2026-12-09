@@ -501,6 +501,7 @@ let DESKTOP_PROFILES_SIGNATURE = "";
 function renderDesktopProfiles(data) {
   const wrap = $("desktop-profiles");
   MISSION_SPOTLIGHT = data.mission_spotlight || null;
+  MISSION_SPOTLIGHT_FOLDER = data.mission_spotlight_folder || "";
   const signature = JSON.stringify({ ready: data.ready, profiles: data.profiles || [] });
   if (signature === DESKTOP_PROFILES_SIGNATURE) return;
   DESKTOP_PROFILES_SIGNATURE = signature;
@@ -518,7 +519,8 @@ function renderDesktopProfiles(data) {
     const screens = profile.monitors && profile.monitors.length > 1 ? `Monitore ${profile.monitors.join(", ")}` : `Monitor ${profile.monitor}`;
     const meta = audio ? `${where} · Audio${profile.fade ? ` · Fade ${String(profile.fade_seconds).replace(".", ",")} s` : ""}` : `${where} · ${screens}${profile.fullscreen ? " · Vollbild" : ""}`;
     const spotlight = profile.mission_spotlight && MISSION_SPOTLIGHT
-      ? `Spotlight Q${MISSION_SPOTLIGHT.quarter} · Woche ${MISSION_SPOTLIGHT.week} · ` : "";
+      ? `Spotlight Q${MISSION_SPOTLIGHT.quarter} · Woche ${MISSION_SPOTLIGHT.week} · `
+      : profileTypeOf(profile) === "bible" ? "Bibeltext · " : "";
     const button = document.createElement("button");
     button.className = "display-key";
     if (audio) {
