@@ -80,6 +80,47 @@ FAKE_CAMERAS = [
 ]
 
 
+# A small song library for the fake display agent (/songs/library): made-up
+# lyrics, so a whole service can be run with songs. "/songs/save" adds to it.
+FAKE_SONGS = [
+    ("Morgenlicht", ["Das Licht des Morgens weckt uns auf,\nwir stehen auf und singen.",
+                     "Der Tag beginnt in deiner Hand,\nwir wollen ihn dir bringen.",
+                     "Am Abend noch, wenn alles ruht,\nbleibt deine Treue stehen."],
+     "Du bist da, du bist da,\nheute und an jedem Tag."),
+    ("Weite Wege", ["Wir gehen weite Wege\nund wissen nicht wohin.",
+                    "Doch einer geht voran,\nder kennt den Weg und Sinn."],
+     "Geh mit uns, geh mit uns,\nbis ans Ziel."),
+    ("Stille Zeit", ["In der Stille hören wir\nwas laut nicht zu hören ist.",
+                     "Ein leises Wort, ein guter Grund,\nder uns nicht vergisst.",
+                     "So werden wir still,\nund atmen neu."], None),
+    ("Freude teilen", ["Kommt und teilt die Freude,\nkommt und teilt das Brot.",
+                       "Keiner bleibt alleine,\nkeiner bleibt in Not.",
+                       "Singt es in die Straßen,\nsingt es in die Welt.",
+                       "Weil uns eine Hoffnung\nfest zusammenhält."],
+     "Freude, Freude,\nfür alle hier."),
+    ("Segen für den Weg", ["Geht mit Segen in die Woche,\ngeht mit Mut hinaus.",
+                           "Was ihr tut, sei gut bewahrt,\nbis ihr kommt nach Haus."], "Amen, Amen."),
+]
+
+
+def fake_song_files() -> list:
+    """FAKE_SONGS as the agent sends them: [{"name": ".foil", "xml"}]."""
+    from app.foil import build_foil
+
+    files = []
+    for title, verses, refrain in FAKE_SONGS:
+        slides = [{"key": str(n + 1), "text": text} for n, text in enumerate(verses)]
+        order = []
+        for n in range(len(verses)):
+            order.append(n)
+            if refrain:
+                order.append(len(verses))
+        if refrain:
+            slides.append({"key": "Ref", "text": refrain})
+        files.append({"name": f"{title}.foil", "xml": build_foil(title, slides, order).decode("utf-8")})
+    return files
+
+
 def seed_fake_cameras(data: Path) -> bool:
     """Write FAKE_CAMERAS into the data folder unless it has cameras."""
     import json
@@ -392,7 +433,11 @@ class FakeDevices:
             host = url.split("/")[2]
             self.agent_started[host] = self.agent_started.get(host, 1000.0) + 1.0
         if path == "/songs/library":
-            return {"ok": True, "files": []}
+            saved = self.__dict__.setdefault("saved_songs", [])
+            return {"ok": True, "files": fake_song_files() + saved}
+        if path == "/songs/save":
+            self.__dict__.setdefault("saved_songs", []).append({"name": payload["name"], "xml": payload["xml"]})
+            return {"ok": True}
         host = url.split("/")[2]
         documents = self.__dict__.setdefault("documents", {})  # host -> the document it shows
         if path == "/display" and payload.get("kind") == "file":

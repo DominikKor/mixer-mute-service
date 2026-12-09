@@ -121,6 +121,7 @@ function renderBible() {
   renderBibleTranslations();
   renderBiblePicker();
   if (typeof updateProgramCue === "function") updateProgramCue();   // Weiter pages the row's text
+  if (typeof renderProgramLive === "function") renderProgramLive();   // js/program-live.js: Bible dock, "Noch sichtbar"
 }
 
 // The translation select next to the field (only with two or more installed).

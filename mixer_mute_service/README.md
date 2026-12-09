@@ -274,7 +274,16 @@ container queries).
   next row. After a restart nothing counts as started by the program. The cue bar shows the clock, the next row and how long until
   it is due; **Weiter** starts the next row (also from a Stream Deck via
   `POST /program/next`). The row that ran last today is marked "Läuft", the
-  next one "Nächster", earlier ones are dimmed. **Duplizieren** puts the copy
+  next one "Nächster", earlier ones are dimmed; rows above the running one
+  that did not run today (a jump with Play) say "Übersprungen". Before the
+  run has started, a next row more than 3 h away gets no countdown (another
+  day's plan). Under the cue bar, **Noch sichtbar** names a song or Bible
+  text still on the screens that does not belong to the running row, with
+  its Schwarz / Ausblenden key. A running row with Bibelverse gets a Bible
+  line: **Einblenden** (all its passages, Weiter pages through them) or a key
+  per passage; while shown, its pages and Ausblenden. A second device
+  follows a Weiter elsewhere within about 1.5 s (`GET /program/status`).
+  "?" or "⋮ → Tasten…" lists the presenter keys. **Duplizieren** puts the copy
   right below its original, **Ablauf zurücksetzen** (the section head's "⋮",
   with JSON export and import) forgets all start times.
   **Als Programmpunkt-Vorlage speichern** (row's "⋮") copies what the row does into a

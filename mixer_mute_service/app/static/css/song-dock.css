@@ -98,11 +98,22 @@
   .song-dock.live .sd-shield-note { grid-row: 1; grid-column: 3; white-space: normal; padding-left: 10px; }
 }
 
-/* Narrow (iPad portrait on the stage, small windows): a smaller preview and
-   "Weiter"; the chips keep the room that is left. */
+/* Below the wide layout (the program column of the two-column page: iPad
+   landscape and portrait, 1280 to 1920 px desktops): the slide chips get
+   their own line above back, position, Aus, Schwarz and Weiter. In one line
+   with them they had room for two to five chips, and most songs have more
+   slides. */
+@container (max-width: 1199px) {
+  .song-dock-bar { grid-template-columns: 72px minmax(0, 1fr) auto auto 148px; }
+  .song-dock .sd-mid { grid-column: 1 / -1; grid-row: 1; }
+  .song-dock .sd-status { min-width: 0; overflow: hidden; }
+}
+
+/* Narrow (iPad landscape's program column, iPad portrait on the stage, small
+   windows): a smaller preview and "Weiter". */
 @container (max-width: 860px) {
   .song-dock .sd-preview { width: 124px; }
-  .song-dock-bar { grid-template-columns: 60px minmax(0, 1fr) auto auto auto 124px; gap: 6px; }
+  .song-dock-bar { grid-template-columns: 60px minmax(0, 1fr) auto auto 124px; gap: 6px; }
   .song-dock button.sd-blank { min-width: 84px; padding: 0 8px; }
   .song-dock button.sd-hide { min-width: 56px; padding: 0 8px; }
 }

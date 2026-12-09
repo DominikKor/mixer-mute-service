@@ -13,6 +13,7 @@ applyBuildMigrations();
 loadProgramItems();
 loadProgramObsScenes();
 poll(refreshProgramState, 5000);
+startProgramQuickStatus();   // js/program-live.js: another device moved the run
 startMediaDock();
 loadSongs().then(() => poll(refreshSongLive, 1500));
 loadFileBrowseAvailable();

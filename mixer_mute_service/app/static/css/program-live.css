@@ -1,0 +1,84 @@
+/* The live flow around the Programm (js/program-live.js):
+   "Noch sichtbar" under the cue bar, the running row's Bible dock, skipped
+   rows and the keys dialog. Only rules of the program section. */
+
+/* ---- "Noch sichtbar": a song / Bible text on screen outside the running row ---- */
+.program-leftover { display: grid; gap: 6px; margin: -2px 0 10px; }
+.program-leftover[hidden] { display: none; }
+.program-leftover-line {
+  display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 52px; padding: 4px 4px 4px 12px;
+  border-radius: 7px; border: 1px solid #4a3410; background: linear-gradient(to bottom, #2a2112, #1d170d);
+  box-shadow: 0 0 10px rgba(255,191,77,.12), inset 0 1px 0 rgba(255,255,255,.04);
+}
+.program-leftover-text { display: flex; align-items: baseline; gap: 10px; flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; }
+.program-leftover-text b {
+  flex-shrink: 0; font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: #ffbf4d;
+}
+.program-leftover-what { min-width: 0; font-size: 14px; font-weight: 700; color: #f1e3c4; overflow: hidden; text-overflow: ellipsis; }
+.program-leftover-sub { flex-shrink: 0; font: 700 12px/1 var(--mono); color: #b59a66; }
+.program-leftover-sub:empty { display: none; }
+button.program-leftover-key {
+  flex-shrink: 0; min-width: 112px; min-height: 44px; padding: 0 14px;
+  font-weight: 800; letter-spacing: .06em; text-transform: uppercase;
+}
+
+/* ---- Bible dock: the running row's last line (like the media dock) ---- */
+.program-table td.bible-dock { grid-column: 1 / -1; order: 3; padding: 0; min-width: 0; }
+.program-table td.bible-dock::before { content: none; }
+.program-table tr.program-hidden td.bible-dock { opacity: 1; filter: none; }
+.bible-dock-line {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; min-height: 60px;
+  padding: 6px 6px 6px 12px; border-radius: 7px;
+  background: linear-gradient(to top, #0b0e11, #111519); border: 1px solid #000;
+  box-shadow: inset 0 -7px 9px -7px rgba(0,0,0,.9), inset 0 1px 0 rgba(255,255,255,.03);
+}
+.bible-dock.live .bible-dock-line { border-color: #5a120c; box-shadow: 0 0 0 1px rgba(231,76,60,.35), inset 0 1px 0 rgba(255,255,255,.03); }
+.bible-dock-head { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
+.bible-dock-kind { font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: #f1c40f; }
+.bible-dock-state { font-size: 12px; font-weight: 700; color: #8a929d; white-space: nowrap; }
+.bible-dock.live .bible-dock-state { color: #ff8576; }
+.bible-dock-keys { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 1 1 0; min-width: 0; justify-content: flex-end; }
+.bible-dock-ref {
+  min-width: 0; max-width: 100%; font-size: 15px; font-weight: 700; color: #dfe5ec;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-right: auto;
+}
+.bible-dock-ref.on-air { color: #fff; }
+button.bible-dock-key {
+  min-height: 52px; min-width: 52px; max-width: 100%; padding: 0 14px; font-weight: 700;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+button.bible-dock-key.bd-ref { box-shadow: inset 0 0 0 1px rgba(241,196,15,.55); }
+button.bible-dock-key.bd-page { font-size: 13px; }
+button.bible-dock-key.current { box-shadow: inset 0 0 0 2px #e74c3c; color: #fff; }
+button.bible-dock-key.bd-show {
+  min-width: 132px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase;
+  color: #fff; border-color: #0a2550; background: linear-gradient(to bottom, #3584e6, #1f5fb8);
+}
+button.bible-dock-key.bd-hide {
+  display: inline-flex; align-items: center; gap: 7px; min-width: 132px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase;
+  color: #ffd9d4; border-color: var(--stop-calm-border); background: var(--stop-calm-bg);
+}
+button.bible-dock-key.bd-hide::before { content: ""; flex: none; width: 10px; height: 10px; border-radius: 2.5px; background: var(--stop-glyph); }
+/* Just appeared: no taps for a moment (js/program-live.js PROGRAM_LIVE_GUARD_MS) */
+td.bible-dock.arming button, .program-leftover.arming button { animation: program-live-arm .6s ease-in backwards; }
+@keyframes program-live-arm { from { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) {
+  td.bible-dock.arming button, .program-leftover.arming button { animation: none; }
+}
+
+/* ---- Skipped rows: above the running one, not run today ---- */
+.program-table tr.program-skipped:not(.program-open) .program-sum-state::before { content: "Übersprungen"; color: #ffbf4d; }
+.program-table tr.program-skipped:not(.program-open) .program-sum-time { color: #b59a66; }
+
+/* ---- Keys dialog ---- */
+.program-keys-dialog .update-body { max-width: 560px; }
+.program-keys-note { margin: 0 0 12px; color: #9aa3b0; font-size: 13px; }
+.program-keys { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 10px 16px; margin: 0 0 16px; }
+.program-keys dt { display: flex; flex-wrap: wrap; gap: 4px; align-items: flex-start; }
+.program-keys dd { margin: 0; font-size: 14px; color: #c9d1db; }
+.program-keys kbd {
+  display: inline-block; min-width: 28px; padding: 3px 7px; border-radius: 5px; text-align: center;
+  font: 700 13px/1.3 var(--mono); color: #e6ebf1; background: #2b3039; border: 1px solid #0b0d10;
+  box-shadow: inset 0 -2px 0 rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.08);
+}
+@media (max-width: 560px) { .program-keys { grid-template-columns: minmax(0, 1fr); } }
