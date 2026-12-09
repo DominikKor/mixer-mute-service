@@ -146,6 +146,32 @@ function followProgramRun() {
   }, PROGRAM_FOLLOW_SETTLE_MS);
 }
 
+// For docks and editors in a row: scroll the box (not the page) just enough
+// that el is wholly in sight (its top wins if it is taller than the box).
+function programListReveal(el, smooth = true) {
+  const box = programListBox();
+  if (!box || !box.contains(el) || !box.clientHeight) return;
+  const span = programRowSpan(el, box);
+  const pad = parseFloat(getComputedStyle(box).paddingTop) || 0;
+  let top = box.scrollTop;
+  if (span.bottom > top + box.clientHeight - pad) top = span.bottom - box.clientHeight + pad;
+  if (span.top - pad < top) top = span.top - pad;
+  top = Math.max(0, Math.min(Math.round(top), box.scrollHeight - box.clientHeight));
+  if (Math.abs(top - box.scrollTop) >= 2) programListScrollTo(box, top, smooth);
+}
+
+// Popovers on <body> anchored at a key in a row (page coordinates): when the
+// box scrolls, the song search goes along with its key (and closes once the
+// key leaves the box); a delete question closes.
+function programListPopovers(box) {
+  if (typeof DELETE_CONFIRM !== "undefined" && DELETE_CONFIRM && box.contains(DELETE_CONFIRM.anchor)) closeDeleteConfirm(false);
+  const search = typeof SONG_SEARCH !== "undefined" ? SONG_SEARCH : null;
+  if (!search || !search.anchor || !box.contains(search.anchor) || search.pop.style.position === "fixed") return;
+  const r = search.anchor.getBoundingClientRect(), b = box.getBoundingClientRect();
+  if (r.bottom < b.top || r.top > b.bottom) { closeSongSearch(); return; }
+  search.pop.style.top = `${r.bottom + 4 + scrollY}px`;
+}
+
 // ---- Height: the screen below the header (page) or the stage ------------------
 // The box's height limit is the space left for it: the window below the
 // sticky header (or the stage's height) minus the section's own head, cue
@@ -169,11 +195,6 @@ function sizeProgramList() {
   };
   set("--program-list-max", pageH - outside);
   set("--program-list-max-stage", stageH - outside);
-  // Classic (non-overlay) scroll bars: the bar sits beside the rows, in the
-  // gap right of the section, so the rows still end with the cue bar.
-  const bar = box.offsetWidth - box.clientWidth;
-  const value = `${bar}px`;
-  if (box.style.getPropertyValue("--program-list-bar") !== value) box.style.setProperty("--program-list-bar", value);
   if (PROGRAM_FOLLOW.pending && box.clientHeight) followProgramRun();
 }
 
@@ -193,11 +214,12 @@ function initProgramFollow() {
     if (["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown"].includes(event.key)
         && !event.target.matches("input, select, textarea")) manual();
   });
-  // While the list moves (and a moment after), taps on it are dropped.
   box.addEventListener("scroll", () => {
+    // While the list moves (and a moment after), taps on it are dropped.
     if (performance.now() < PROGRAM_FOLLOW.guardUntil) {
       PROGRAM_FOLLOW.guardUntil = Math.max(PROGRAM_FOLLOW.guardUntil, performance.now() + PROGRAM_FOLLOW_GUARD_MS);
     }
+    programListPopovers(box);
   }, { passive: true });
   box.addEventListener("click", event => {
     if (performance.now() < PROGRAM_FOLLOW.guardUntil) { event.preventDefault(); event.stopPropagation(); }

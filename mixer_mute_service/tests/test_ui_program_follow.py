@@ -185,6 +185,31 @@ class ProgramFollowDecisionTest(unittest.TestCase):
         self.assertEqual(self.value("PROGRAM_FOLLOW.room"), 0)
         self.assertEqual(self.scrolls(), [{"top": 0, "behavior": "smooth"}])
 
+    def test_reveal_scrolls_the_box_just_enough(self):
+        # r6 (top 512, bottom 592) below a box showing 0..400: its end comes in sight.
+        self.js.eval("BOX.contains = function (el) { return ROWS.indexOf(el) >= 0; }; programListReveal(ROWS[6], true)")
+        self.assertEqual(self.scrolls(), [{"top": 194, "behavior": "smooth"}])
+        # Already in sight: no scroll; above the view: its top at the top.
+        self.js.eval("programListReveal(ROWS[4])")
+        self.assertEqual(self.scrolls(), [])
+        self.js.eval("programListReveal(ROWS[1], false)")
+        self.assertEqual(self.scrolls(), [{"top": 85, "behavior": "auto"}])
+
+    def test_popovers_follow_or_close_when_the_box_scrolls(self):
+        self.js.eval("""
+            var scrollY = 0, CLOSED = [];
+            function closeDeleteConfirm(v) { CLOSED.push("delete"); DELETE_CONFIRM = null; }
+            function closeSongSearch() { CLOSED.push("search"); SONG_SEARCH = null; }
+            BOX.contains = function (el) { return ROWS.indexOf(el) >= 0; };
+            var DELETE_CONFIRM = { anchor: ROWS[2] };
+            var SONG_SEARCH = { anchor: ROWS[2], pop: { style: {} } };
+            programListPopovers(BOX);
+        """)
+        self.assertEqual(self.value("CLOSED"), ["delete"])
+        self.assertEqual(self.value("SONG_SEARCH.pop.style.top"), "356px")   # 4 px under its key (bottom 100 + 172 + 80)
+        self.js.eval("BOX.scrollTop = 300; programListPopovers(BOX)")   # the key left the box
+        self.assertEqual(self.value("CLOSED"), ["delete", "search"])
+
     def test_taps_on_the_list_are_dropped_while_it_moves(self):
         self.js.eval('render("r3"); NOW += 5000; render("r4")')
         self.assertGreater(self.value("PROGRAM_FOLLOW.guardUntil"), self.value("NOW"))
@@ -209,6 +234,15 @@ class ProgramListLayoutTest(unittest.TestCase):
         self.assertIn("overflow-x: hidden", rule)   # never sideways
         self.assertRegex(rule, r"max-height: var\(--program-list-max, calc\(100dvh")
         self.assertIn("-webkit-overflow-scrolling: touch", rule)
+        # The box reaches out of its section by less than the gallery's
+        # tolerance (js/app.js SECTION_OVERFLOW_PX), with any scroll bar: else
+        # the section would be widened (a classic bar used to push ½ to ⅔).
+        app = (JS / "app.js").read_text(encoding="utf-8")
+        tolerance = int(re.search(r"const SECTION_OVERFLOW_PX = (\d+);", app).group(1))
+        margin = re.search(r"margin: 0 (-?\d+)px;", rule)
+        self.assertIsNotNone(margin, "the box's side margins are plain pixels")
+        self.assertLess(-int(margin.group(1)), tolerance)
+        self.assertNotIn("--program-list-bar", self.css)
         stage = re.search(r"body\.stage-on \.program-table-wrap \{([^}]*)\}", self.css).group(1)
         self.assertIn("var(--program-list-max-stage", stage)
         self.assertRegex(self.css, r"tr\.program-prev:not\(\.program-open\) \{ opacity: \.\d+; \}")
