@@ -1749,6 +1749,16 @@ $("program-export-btn").addEventListener("click", () => {
   link.click();
 });
 $("program-import-btn").addEventListener("click", () => $("program-import-file").click());
+// The Programm as one PDF page for the microphone helpers (app/mic_sheet.py),
+// opened in a new tab: Safari on the iPad and desktop browsers show it there
+// to print or share. The file name gives the date, so "?t=" only stops caching.
+$("program-mic-sheet-btn").addEventListener("click", () => {
+  const link = document.createElement("a");
+  link.href = `/program/mic-sheet.pdf?t=${Date.now()}`;
+  link.target = "_blank";
+  link.rel = "noopener";
+  link.click();
+});
 $("program-import-file").addEventListener("change", async event => {
   const input = event.currentTarget;
   const file = input.files && input.files[0];

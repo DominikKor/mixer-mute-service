@@ -1569,6 +1569,49 @@ Dienstplan sowie eine Ablauf-PDF-Vorlage enthalten.
 | GET | `/program/planner` | verfügbare Daten und kommender Samstag |
 | POST | `/program/planner?day=YYYY-MM-DD` | ausgewählten PrivatePlanner-Ablauf als letzten Import speichern |
 
+## PDF für Mikrohelfer
+
+**Programm → ⋮ → PDF für Mikrohelfer** öffnet das Programm als eine A4-Seite
+(Hochformat) in einem neuen Tab, zum Drucken oder Teilen (iPad und Desktop). Der
+Dienst schreibt das PDF selbst (`app/mic_sheet.py`, Standardschrift Helvetica,
+ohne zusätzliches Paket) und liest dafür nur Programm, Gruppen und Konfiguration;
+**ans Pult geht nichts**.
+
+Pro Programmpunkt, in Programmreihenfolge: Zeit, Titel (mit Lied die Nummer wie
+im Programm: `GHS 440 · Titel`), Person, Mutegruppe mit den Mikrofonen
+(`Nummer Name`, ohne bekannten Namen nur die Nummer) und die Änderung zum
+vorherigen Punkt der Liste: **NEU** (schwarzes Feld) = einschalten / ausgeben,
+**AUS** (umrandet) = nicht mehr gebraucht. Ein Punkt ohne Mutegruppe lässt die
+Mutes, wie sie sind („bleibt“). Ohne exklusives Unmute
+(`exclusive_group_unmute: false`) bleiben die Kanäle der vorigen Gruppe offen.
+
+Weggelassen werden:
+- Punkte mit „Ankündigung“ im Titel (auch „Ankündigungen“, Groß/klein egal) –
+  ihre Mutegruppe zählt aber für das, was danach offen ist; ausgeblendete Punkte
+  („Weiter“ überspringt sie) ganz;
+- OBS, Kameras, Licht, Desktop-Schritte und Bibel-Einblendungen.
+
+Als Mikrofon zählen nur Eingänge (1…`max_channels`), außer:
+- Busse (Echo/FX, Monitor, Main L/R): alles über `max_channels`;
+- Kanäle mit **immer an**;
+- die `mixer_channels` der Audio-Desktop-Tasten (Musik, Playback);
+- Eingänge, deren Name ein Zuspieler-, Effekt- oder Monitor-Wort enthält (ganzes
+  Wort, Ziffern trennen): `PC`, `USB`, `AUX`, `Laptop`, `Handy`, `Tablet`,
+  `iPad`, `Bluetooth`, `BT`, `CD`, `Playback`, `Zuspiel(er)`, `Musik`, `Media`,
+  `Stream`, `Stereo`, `Echo`, `Hall`, `Reverb`, `FX`, `Effekt`, `Delay`,
+  `Monitor`, `Return`, `Main`, `Summe`, `Master` (z. B. `PC1`, `USB`,
+  `Ear Monitor`). Die Liste steht in `_NOT_MIC_WORDS`.
+
+Kopf: Datum (das des importierten Gottesdienstablaufs, wenn es zwischen gestern
+und in einer Woche liegt, sonst heute), Fuß: Druckzeit. Die Schrift ist so groß
+wie möglich (10,5 bis 7,5 pt); wird es eng, steht die Person hinter dem Titel und
+NEU/AUS in einer Zeile. Passt es auch bei 7,5 pt nicht, geht es auf einer zweiten
+Seite weiter (kleiner wird es nicht).
+
+| Methode | Pfad | |
+|---|---|---|
+| GET | `/program/mic-sheet.pdf` | das PDF (`inline`, `Cache-Control: no-store`) |
+
 ## Licht
 
 Die Section **Licht** steuert das ganze Licht; in der Steuerung gibt es die
