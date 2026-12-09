@@ -1,7 +1,7 @@
 """The Programm as a PDF for the microphone helpers (app/mic_sheet.py,
 "PDF für Mikrohelfer" in the Programm menu).
 
-Verifies: which rows are listed (no "Ankündigung", no hidden rows) and which
+Verifies: which rows are listed (no "Ankündigung" without a "+", no hidden rows) and which
 channels count as microphones (no buses / FX, no always-on channels, no
 playback channels of audio Desktop keys, no PC/USB/AUX/monitor inputs); the
 NEU / AUS changes against the row before (announcements still count, a row
@@ -55,7 +55,8 @@ class ChannelFilterTest(unittest.TestCase):
         for title in ("Ankündigungen", "ankündigung", "Kurze ANKÜNDIGUNG", "Ankuendigungen",
                       "Anku\u0308ndigung"):  # the ü decomposed, as some keyboards send it
             self.assertTrue(is_announcement(title), title)
-        for title in ("Begrüßung", "Predigt", "Bekanntmachungen", ""):
+        for title in ("Begrüßung", "Predigt", "Bekanntmachungen", "", "Ankündigungen + Gebet",
+                      "Gebet+Ankündigung", "ANKÜNDIGUNGEN + Kinderlied"):
             self.assertFalse(is_announcement(title), title)
 
     def test_names_that_are_no_microphones(self):
@@ -85,9 +86,11 @@ class RowsAndChangesTest(unittest.TestCase):
 
     def test_announcements_and_hidden_rows_are_left_out(self):
         rows = sheet_rows([row("09:30", "Begrüßung", "Predigt"), row("09:35", "Ankündigungen", "Info"),
-                           row("09:40", "Versteckt", "Gebet", hidden=True), row("09:45", "Lesung", "Predigt")],
+                           row("09:40", "Versteckt", "Gebet", hidden=True), row("09:45", "Lesung", "Predigt"),
+                           row("09:50", "Ankündigungen + Gebet", "Gebet")],
                           GROUPS, self.mics)
-        self.assertEqual([r.title for r in rows], ["Begrüßung", "Lesung"])
+        self.assertEqual([r.title for r in rows], ["Begrüßung", "Lesung", "Ankündigungen + Gebet"])
+        self.assertEqual((rows[2].new, rows[2].off), ([2], [1, 6]), "a row with + gets its changes")
 
     def test_first_row_is_all_new_then_changes(self):
         rows = sheet_rows([row("09:30", "Begrüßung", "Predigt", "Anna"), row("09:35", "Gebet", "Gebet"),

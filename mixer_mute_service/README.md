@@ -1822,7 +1822,8 @@ Mutes, wie sie sind („bleibt“). Ohne exklusives Unmute
 (`exclusive_group_unmute: false`) bleiben die Kanäle der vorigen Gruppe offen.
 
 Weggelassen werden:
-- Punkte mit „Ankündigung“ im Titel (auch „Ankündigungen“, Groß/klein egal) –
+- Punkte mit „Ankündigung“ im Titel (auch „Ankündigungen“, Groß/klein egal),
+  aber nur ohne „+“: „Ankündigungen + Gebet“ bleibt drin –
   ihre Mutegruppe zählt aber für das, was danach offen ist; ausgeblendete Punkte
   („Weiter“ überspringt sie) ganz;
 - OBS, Kameras, Licht, Desktop-Schritte und Bibel-Einblendungen.
