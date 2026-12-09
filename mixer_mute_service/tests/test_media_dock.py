@@ -525,6 +525,7 @@ class PageTests(unittest.TestCase):
         html = (STATIC / "index.html").read_text(encoding="utf-8")
         scripts = re.findall(r'<script\s+src="js/([^"?]+)', html)
         self.assertLess(scripts.index("song-dock.js"), scripts.index("media-dock.js"))
+        self.assertLess(scripts.index("media-dock.js"), scripts.index("program-follow.js"))
         self.assertNotIn("doc-dock.js", scripts)
         self.assertIn('href="css/media-dock.css', html)
         self.assertIn('id="desktop-media"', html)
@@ -546,6 +547,9 @@ class PageTests(unittest.TestCase):
         self.assertNotIn("STAGE.on", keep)
         self.assertIn("mediaScroller(anchor)", keep)
         self.assertIn("songDockScroller(anchor)", js.split("function mediaScroller(", 1)[1].split("\n}\n", 1)[0])
+        reveal = js.split("function mediaDockReveal(", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("programListReveal(dock, true)", reveal, "stays in sight inside the list's box")
+        self.assertIn("programFollowAllowed(", reveal, "not while editing or scrolled by hand")
 
     def test_keys_are_large_enough(self):
         css = (STATIC / "css" / "media-dock.css").read_text(encoding="utf-8")

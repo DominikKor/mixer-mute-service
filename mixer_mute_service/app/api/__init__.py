@@ -10,6 +10,7 @@ from ..agent_update import router as agent_update_router
 from ..camera_hls import router as camera_hls_router
 from ..camera_webrtc import router as camera_webrtc_router
 from ..channel_colors import router as channel_colors_router
+from ..channel_views import router as channel_views_router
 from ..documents import router as documents_router
 from ..media import router as media_router
 from ..file_actions import router as file_actions_router
@@ -34,6 +35,7 @@ for _sub in (
     agent_download_router,
     agent_update_router,
     channel_colors_router,
+    channel_views_router,
     songs_router,
     program_templates_router,
     program_pdf_router,

@@ -47,6 +47,10 @@ CASES = [
     (r"D:\Folien\Predigt.pptx", False, "file"),
     (r"D:\Ablauf.pdf", False, "file"),
     (r"C:\Links\Stream.url", False, "file"),
+    ("clock:", False, "image"),                      # the display agent's own clock
+    ("CLOCK:", False, "image"),
+    ("https://www.lifeofriley.de/", False, "file"),  # a web page in the agent's browser window
+    ("http://example.org/seite?x=1", False, "file"),
     (r"D:\Daten\unbekannt.xyz", False, "file"),
     (r"I:\Mission Spotlight", True, None),          # a folder: a new profile becomes a file
     (r"I:\Mission Spotlight\.hidden", True, None),
@@ -103,11 +107,12 @@ class PageAgreesTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         source = DESKTOP_JS.read_text(encoding="utf-8")
-        consts = ("YOUTUBE_URL_RE", "PROFILE_IMAGE_EXT", "PROFILE_AUDIO_EXT", "PROFILE_PROGRAM_EXT",
-                  "PROFILE_FILE_LABELS", "PROFILE_KIND_LABELS")
+        consts = ("YOUTUBE_URL_RE", "PROFILE_CLOCK_PATH", "WEB_URL_RE", "PROFILE_IMAGE_EXT", "PROFILE_AUDIO_EXT",
+                  "PROFILE_PROGRAM_EXT", "PROFILE_FILE_LABELS", "PROFILE_KIND_LABELS")
         parts = [re.search(rf"(?ms)^const {name} = .*?;$", source).group(0) for name in consts]
         parts += [re.search(rf"(?ms)^function {name}\(.*?\n\}}\n", source).group(0)
-                  for name in ("isYoutubeUrl", "normalizeYoutubeUrl", "profileKindOf", "profileKindFor")]
+                  for name in ("isClockPath", "isWebUrl", "isYoutubeUrl", "normalizeYoutubeUrl", "profileKindOf",
+                               "profileKindFor")]
         cls.js = quickjs.Context()
         cls.js.eval("\n".join(parts))
 
@@ -132,6 +137,14 @@ class PageAgreesTests(unittest.TestCase):
             with self.subTest(path=path, spotlight=spotlight):
                 shown = self.call(f"profileKindFor({json.dumps(path)}, {json.dumps(spotlight)}, {json.dumps(old)})")
                 self.assertEqual(shown["kind"], profile_kind(path, spotlight, stored=old))
+
+    def test_same_web_links_as_the_service(self):
+        from app.profile_kind import is_web_url
+
+        for value in ("https://example.org/live", "http://x.de", "https://", "https://x.de/a b", "ftp://x.de",
+                      "https://x.de/\n", "https://x.de/\u0001", "https://user@/", "https://youtu.be/dQw4w9WgXcQ"):
+            with self.subTest(value=value):
+                self.assertEqual(self.call(f"isWebUrl({json.dumps(value)})"), is_web_url(value))
 
     def test_same_link_normalisation_as_the_service(self):
         for value in ("HTTPS://WWW.YouTube.com/watch?v=dQw4w9WgXcQ", "https://YOUTU.BE/dQw4w9WgXcQ",

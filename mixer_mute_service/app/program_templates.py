@@ -51,6 +51,7 @@ from .program_items import (
     _ACTION_FIELDS, ProgramItemError, ProgramItemStore, keep_references, log_unlink_migration, unlink_shortcut,
 )
 from .program_pdf import PdfImportError, _key, assign_persons, is_spotlight_title, validated_persons
+from .row_files import MAX_STEPS, STEP_SONG
 from .target_pcs import retarget_file_action, retarget_steps
 
 router = APIRouter()
@@ -249,6 +250,14 @@ class ProgramTemplateStore:
             return True
 
 
+def with_song_step(row: dict) -> None:
+    """A row that gets a song gets its Liedtext step (last, unless it has one
+    already): the song is chosen and shown on that step."""
+    steps = list(row.get("desktop") or [])
+    if STEP_SONG not in steps and len(steps) < MAX_STEPS:
+        row["desktop"] = [*steps, STEP_SONG]
+
+
 def fill_template(rows: List[dict], songs: List[dict], library: Optional[dict] = None,
                   old_names: bool = False) -> List[dict]:
     """Program rows from template rows and the songs of the day.
@@ -274,6 +283,7 @@ def fill_template(rows: List[dict], songs: List[dict], library: Optional[dict] =
     def put(row: dict, song: dict) -> None:
         if song.get("song_id"):
             row["song"] = song["song_id"]
+            with_song_step(row)
         elif song.get("text"):
             row["title"] = f"{row['title']}: {song['text']}"[:120]
 
@@ -299,7 +309,7 @@ def fill_template(rows: List[dict], songs: List[dict], library: Optional[dict] =
                 put(row, song)
             else:  # no slot to copy: a plain row named after the song
                 row.update(title=(song.get("title") or song.get("text") or "Lied")[:120],
-                           song=song.get("song_id"), desktop=["@song"] if song.get("song_id") else [])
+                           song=song.get("song_id"), desktop=[STEP_SONG] if song.get("song_id") else [])
             added.append(row)
         result[at:at] = added
     return result
@@ -415,6 +425,7 @@ def apply_order(items: List[dict], template_rows: List[dict], songs: List[dict],
         def put(row: dict, song: dict, base: str) -> None:
             if song.get("song_id"):
                 row["song"], row["title"] = song["song_id"], base
+                with_song_step(row)
             else:
                 row["song"], row["title"] = None, f"{base}: {song['text']}"[:120]
 
@@ -435,7 +446,7 @@ def apply_order(items: List[dict], template_rows: List[dict], songs: List[dict],
                 model.update(person="", hidden=False)
             else:  # no slot: a plain row named after the song, at the end
                 model = {"time": rows[-1]["time"] if rows else "10:00", "person": "", "hidden": False,
-                         "song": song.get("song_id"),
+                         "song": song.get("song_id"), "desktop": [STEP_SONG] if song.get("song_id") else [],
                          "title": (song.get("title") or song.get("text") or "Lied")[:120]}
             added.append(model)
         if added:

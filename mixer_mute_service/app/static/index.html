@@ -77,7 +77,10 @@
   <div class="panel-head">
     <button class="section-toggle" aria-expanded="true" aria-controls="channels-body">Channels</button>
     <div class="panel-tools">
-      <div class="view-switch" role="radiogroup" aria-label="Ansicht der Channels" data-view="full">
+      <!-- Views: which channel strips are shown (js/channel-views.js); nothing is sent to the mixer -->
+      <div id="channel-view-tabs" class="channel-view-tabs" role="tablist" aria-label="Ansichten der Channels"></div>
+      <button type="button" class="menu-btn" id="channel-view-menu-btn" aria-haspopup="menu" aria-expanded="false" title="Ansichten: neu, bearbeiten, umbenennen, löschen" aria-label="Ansichten der Channels: neu, bearbeiten, umbenennen, löschen"><svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true"><circle cx="12" cy="5" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="12" cy="19" r="2"/></svg></button>
+      <div class="view-switch" role="radiogroup" aria-label="Darstellung der Channels" data-view="full">
         <span class="view-switch-label" aria-hidden="true">Voll</span>
         <div class="view-switch-control">
           <span class="view-track" aria-hidden="true"><span class="view-ball"></span></span>
@@ -306,6 +309,23 @@
 </section>
 </div>
 
+<dialog id="channel-view-dialog" class="update-dialog companion-create-dialog channel-view-dialog" aria-labelledby="cv-title">
+  <form id="cv-form" class="update-body" novalidate>
+    <h3 id="cv-title">Neue Ansicht</h3>
+    <label class="pf-field"><span>Name</span>
+      <input id="cv-name" class="pf-input" type="text" maxlength="40" required autocomplete="off" /></label>
+    <p class="cv-hint">Häkchen: Kanal in dieser Ansicht zeigen · ▲ ▼: Reihenfolge. Am Pult ändert sich dadurch nichts.</p>
+    <p id="cv-empty" class="cv-hint" hidden>Noch keine Kanäle vom Pult: sie erscheinen hier, sobald das Pult verbunden ist.</p>
+    <ul id="cv-list" class="cv-list"></ul>
+    <p id="cv-error" class="cv-error" role="alert" hidden></p>
+    <div class="update-actions">
+      <button id="cv-reload" type="button" hidden>Neu laden</button>
+      <button id="cv-cancel" type="button">Abbrechen</button>
+      <button type="submit" class="primary">Speichern</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="companion-category-dialog" class="update-dialog companion-create-dialog" aria-labelledby="companion-category-title">
   <form id="companion-category-form" class="update-body" novalidate>
     <h3 id="companion-category-title">Neue Kategorie</h3>
@@ -494,7 +514,7 @@
       <label class="pf-field"><span>Schriftgröße (px bei 1080p)</span>
         <input id="sg-size" class="pf-input mono" type="number" min="12" max="240" step="1" /></label>
     </div>
-    <div class="pf-hint" id="sg-size-hint">Gleich groß auf allen Folien eines Liedes. Passt eine Strophe nicht, wird das ganze Lied bis zu 18 % kleiner; reicht das nicht, wird die Strophe auf zwei oder mehr Folien geteilt.</div>
+    <div class="pf-hint" id="sg-size-hint">Gleich groß auf allen Folien eines Liedes; jede Strophe steht auf einer Folie. Passt eine Strophe nicht, wird das ganze Lied so viel kleiner, bis jede passt (höchstens bis 40 px bei 1080p).</div>
     <div class="pf-grid">
       <label class="pf-field"><span>Textfarbe</span><input id="sg-text-color" class="pf-color" type="color" /></label>
       <label class="pf-field"><span>Hintergrund</span><input id="sg-bg-color" class="pf-color" type="color" /></label>
@@ -571,7 +591,10 @@
     <label class="pf-field"><span id="pf-path-label">Pfad auf dem Ziel-PC</span>
       <input id="pf-path" class="pf-input mono" type="text" autocomplete="off" spellcheck="false" /></label>
     <div class="pf-kind-row">
-      <span id="pf-kind-detected" class="pf-kind-detected" role="status" aria-live="polite" hidden></span>
+      <div class="pf-kind-line">
+        <span id="pf-kind-detected" class="pf-kind-detected" role="status" aria-live="polite" hidden></span>
+        <button type="button" id="pf-clock" class="pf-clock-btn">Eigene Uhr</button>
+      </div>
       <span id="pf-path-hint" class="pf-hint"></span>
     </div>
     <label id="pf-args-wrap" class="pf-field"><span>Argumente – eins pro Zeile (optional)</span>
@@ -723,10 +746,12 @@
 <script src="js/songs.js?v=__BUILD_ID__"></script>
 <script src="js/song-dock.js?v=__BUILD_ID__"></script>
 <script src="js/media-dock.js?v=__BUILD_ID__"></script>
+<script src="js/program-follow.js?v=__BUILD_ID__"></script>
 <script src="js/song-screens.js?v=__BUILD_ID__"></script>
 <script src="js/templates.js?v=__BUILD_ID__"></script>
 <script src="js/song-settings.js?v=__BUILD_ID__"></script>
 <script src="js/lights.js?v=__BUILD_ID__"></script>
+<script src="js/channel-views.js?v=__BUILD_ID__"></script>
 <script src="js/main.js?v=__BUILD_ID__"></script>
 </body>
 </html>

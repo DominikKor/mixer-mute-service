@@ -230,13 +230,12 @@ function fillMediaDock(body, lines) {
 // the same frame, with the browser's own scroll anchoring off (song-dock.js;
 // Safari has none). Measured on that content, not on the dock, after the
 // sections' grid has been repacked. The
-// scroller: the program's own scroll box for the row dock (songDockScroller
-// once it is there), the stage column, else the page; "above the view" is
-// above that scroller's visible top (the page's: under the fixed header).
+// scroller: the program list's own scroll box for the row dock
+// (song-dock.js songDockScroller), the page for #desktop-media; "above the
+// view" is above that scroller's visible top (the page's: under the fixed
+// header).
 function mediaScroller(anchor) {
-  if (typeof songDockScroller === "function") return songDockScroller(anchor);
-  return anchor.closest(".program-table-wrap") || anchor.closest("#stage-main")
-    || document.scrollingElement || document.documentElement;
+  return songDockScroller(anchor);
 }
 
 function mediaViewTop(scroller) {
@@ -302,7 +301,26 @@ function renderMediaRowDock() {
   const same = body && lines.length === body.children.length
     && lines.every((line, index) => body.children[index].dataset.mediaKey === mediaLineKey(line.item));
   if (same) apply();
-  else mediaDockKeep(row, apply);
+  else {
+    mediaDockKeep(row, apply);
+    mediaDockReveal(row, dock);
+  }
+}
+
+// A dock that appeared or grew at the running row stays in sight inside the
+// program's scroll box (program-follow.js programListReveal: the box scrolls
+// just enough, never the page). Only while the list may follow (no row being
+// edited, no menu, no scroll by hand just now) and while the running row is
+// at least partly in sight: a list scrolled elsewhere is not pulled back.
+function mediaDockReveal(row, dock) {
+  if (typeof programListReveal !== "function" || !dock || !dock.isConnected) return;
+  if (!programFollowAllowed(programFollowState(), performance.now()).ok) return;
+  const box = programListBox();
+  if (!box || !box.contains(dock) || !box.clientHeight) return;
+  const view = box.getBoundingClientRect();
+  const span = row.getBoundingClientRect();
+  if (span.bottom <= view.top || span.top >= view.bottom) return;
+  programListReveal(dock, true);
 }
 
 function renderMediaDesktopDock() {

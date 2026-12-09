@@ -145,106 +145,9 @@ function programGroupOptions() {
   return Object.keys(PROGRAM_GROUPS).map(group => ({ value: group, label: group }));
 }
 
-// Playback, Übersetzung and Liedtext open a file (Liedtext: or show a song).
-// Rows saved with a key or a desktop profile there keep it (it still runs)
-// until it is removed.
-const ICON_FILE = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H6a1 1 0 0 0-1 1v16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1V8z"/><path d="M14 3v5h5"/></svg>`;
-const ICON_SONG = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>`;
+// The ✕ of a step; the song of a Liedtext step (chosen on the step).
 const ICON_CLEAR = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>`;
-
-function buildProgramAction(field, label, item) {
-  const link = document.createElement("div");
-  link.className = "program-action-link";
-  link.dataset.actionField = field;
-  const control = document.createElement("input");
-  control.type = "hidden";
-  control.dataset.programField = field;
-  control.value = item[field] || "";
-  link.appendChild(control);
-  const choose = document.createElement("div");
-  choose.className = "program-action-choose";
-  if (field === "lyrics") {
-    link.appendChild(buildSongPicker(item.song));
-    choose.appendChild(programIconButton("song", ICON_SONG, "Lied", "Lied aus der Bibliothek wählen"));
-  }
-  const current = document.createElement("div");
-  current.className = "program-action-current";
-  current.appendChild(Object.assign(document.createElement("span"), { className: "program-action-legacy" }));
-  const clear = document.createElement("button");
-  clear.type = "button";
-  clear.className = "program-action-clear";
-  clear.dataset.actionClear = field;
-  clear.innerHTML = ICON_CLEAR;
-  clear.title = `${label} entfernen`;
-  clear.setAttribute("aria-label", clear.title);
-  link.append(choose, current, clear);
-  syncProgramAction(link);
-  return link;
-}
-
-
-function programIconButton(pick, icon, text, title) {
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "program-icon-btn";
-  button.dataset.actionPick = pick;
-  button.innerHTML = `${icon}<span>${text}</span>`;
-  button.title = title;
-  return button;
-}
-
-// Empty: the choice keys. A song, a file or an older key: that, with ✕ to remove it.
-function syncProgramAction(link) {
-  const control = link.querySelector(":scope > [data-program-field]");
-  const value = control.value;
-  const songInput = link.querySelector('[data-program-field="song"]');
-  const song = songInput ? songInput.value : "";
-  const legacy = !!value && !isRowFile(value) && value !== FILE_CHOOSE;
-  link.querySelector(".program-action-choose").hidden = !!(value || song);
-  const picker = link.querySelector(".song-picker");
-  if (picker) picker.hidden = !song;
-  link.querySelector(".program-action-current").hidden = !legacy;
-  link.querySelector(".program-action-legacy").textContent = legacy ? `${programLegacyLabel(value)} (bisher)` : "";
-  link.querySelector(".program-action-clear").hidden = !(value || song);
-  syncFileAction(control);
-}
-
-function pickProgramAction(button) {
-  const link = button.closest(".program-action-link");
-  const control = link.querySelector(":scope > [data-program-field]");
-  const songInput = link.querySelector('[data-program-field="song"]');
-  if (button.dataset.actionPick === "file") {
-    control.value = FILE_CHOOSE;
-    syncProgramAction(link);
-    link.querySelector(".file-path").focus();
-    return;
-  }
-  openSongSearch(button, song => {
-    if (!song) return;
-    songInput.value = song.id;
-    control.value = "";  // a song or a file, not both
-    syncSongPicker(link.querySelector(".song-picker"));
-    syncProgramAction(link);
-    syncSongStep(button.closest("tr"), song.id);  // its Liedtext step, last
-    const title = button.closest("tr").querySelector('[data-program-field="title"]');
-    if (title && !title.value.trim()) title.value = song.title;
-    songInput.dispatchEvent(new Event("change", { bubbles: true }));
-  }, false);
-}
-
-function clearProgramAction(button) {
-  const link = button.closest(".program-action-link");
-  const control = link.querySelector(":scope > [data-program-field]");
-  const songInput = link.querySelector('[data-program-field="song"]');
-  control.value = "";
-  if (songInput) {
-    songInput.value = "";
-    syncSongPicker(link.querySelector(".song-picker"));
-    syncSongStep(button.closest("tr"), "");  // the Liedtext step goes with it
-  }
-  syncProgramAction(link);
-  control.dispatchEvent(new Event("change", { bubbles: true }));
-}
+const ICON_SONG = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l11-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="17" cy="16" r="3"/></svg>`;
 
 // ---- A select with a single choice becomes a switch ------------------------
 // A dropdown with one entry (e.g. one light scene) is a key that
@@ -387,8 +290,9 @@ function stepProfile(step) {
 function programStepLabel(step, song) {
   if (step === STEP_SONG) {
     const known = song && SONG_INDEX.get(song);
+    // Empty: the step waits for its song (a new row has one; it runs nothing until then).
     return song ? { text: `Liedtext · ${known ? songLabel(known) : song.replace(/\.(foil|pptx)$/i, "")}`, kind: "pseudo" }
-      : { text: "Liedtext · kein Lied gewählt", kind: "missing" };
+      : { text: "Liedtext · Lied wählen…", kind: "pseudo song-empty" };
   }
   if (step.startsWith(LOWER_THIRD_PREFIX)) {
     const profile = stepProfile(step);
@@ -401,13 +305,23 @@ function programStepLabel(step, song) {
   return profile ? { text: profile.title, kind: "" } : { text: `Gelöscht (${stepProfileId(step)})`, kind: "missing" };
 }
 
-function buildProgramDesktop(item) {
+// shortcut: a shortcut's steps (its Liedtext step is the song of the row it is loaded into).
+function buildProgramDesktop(item, shortcut = false) {
   const box = document.createElement("div");
   box.className = "program-desktop";
   const hidden = document.createElement("input");
   hidden.type = "hidden";
   hidden.dataset.programField = "desktop";
   writeSteps(hidden, item.desktop || []);
+  if (shortcut) box.dataset.shortcut = "1";
+  else {
+    // The row's song: chosen on its Liedtext step.
+    const song = document.createElement("input");
+    song.type = "hidden";
+    song.dataset.programField = "song";
+    song.value = item.song || "";
+    box.appendChild(song);
+  }
   const chosen = document.createElement("div");
   chosen.className = "program-desktop-chosen";
   const add = document.createElement("button");
@@ -435,22 +349,31 @@ function buildProgramDesktop(item) {
 }
 
 function programRowSong(box) {
-  const song = box.closest("tr")?.querySelector('[data-program-field="song"]');
+  const song = box.querySelector(':scope > [data-program-field="song"]');
   return song ? song.value : "";
 }
 
 function syncProgramDesktop(box) {
   if (!box) return;
-  const steps = readSteps(box.querySelector(":scope > [data-program-field]"));
+  const control = box.querySelector(':scope > [data-program-field="desktop"]');
+  let steps = readSteps(control);
   const song = programRowSong(box);
+  const shortcut = !!box.dataset.shortcut;
+  if (song && !steps.includes(STEP_SONG)) {
+    // An older row: its song ran last without a step; now it has one there (saved with the next change).
+    steps = [...steps, STEP_SONG];
+    writeSteps(control, steps);
+  }
   const profiles = PROGRAM_DESKTOP_PROFILES.map(p => ({ id: p.id, title: p.title }));
-  const sig = JSON.stringify([steps, song, profiles, PROGRAM_BUTTONS.length]);
+  const known = song && SONG_INDEX.get(song);
+  const sig = JSON.stringify([steps, song, known ? songLabel(known) : "", profiles, PROGRAM_BUTTONS.length]);
   const add = box.querySelector(".program-desktop-add");
   const pick = box.querySelector(".program-desktop-pick");
   if (box.dataset.sig !== sig) {
     box.dataset.sig = sig;
     const chips = steps.map((step, index) => {
-      const label = programStepLabel(step, song);
+      const label = shortcut && step === STEP_SONG ? { text: "Liedtext · Lied des Programmpunkts", kind: "pseudo" }
+        : programStepLabel(step, song);
       const chip = document.createElement("span");
       chip.className = "program-desktop-chip" + (label.kind ? ` ${label.kind}` : "");
       if (index > 0) {
@@ -466,7 +389,19 @@ function syncProgramDesktop(box) {
       const text = document.createElement("span");
       text.className = "program-desktop-chip-label";
       text.textContent = `${index + 1}. ${label.text}`;
-      chip.appendChild(text);
+      if (step === STEP_SONG && !shortcut) {
+        // The song is chosen here: the whole label is the key (empty: "Lied wählen…").
+        chip.classList.add("song-step");
+        const pick = document.createElement("button");
+        pick.type = "button";
+        pick.className = "song-step-pick";
+        pick.dataset.songStep = String(index);
+        pick.innerHTML = ICON_SONG;
+        pick.appendChild(text);
+        pick.title = song ? `${label.text} – anderes Lied wählen` : "Lied für diesen Programmpunkt wählen";
+        pick.setAttribute("aria-label", `${index + 1}. ${pick.title}`);
+        chip.appendChild(pick);
+      } else chip.appendChild(text);
       if (stepProfileId(step)) {
         // The key's own file, or another one chosen here.
         const path = document.createElement("button");
@@ -496,18 +431,13 @@ function syncProgramDesktop(box) {
         setSelectOptions(select, fileProfileOptions(), "Desktop-Taste wählen", "");
         chip.appendChild(select);
       }
-      if (step === STEP_SONG && song) {
-        // Goes with the song (Liedtext ✕ above); only its place is chosen here.
-        chip.classList.add("song-step");
-        chip.title = "Kommt und geht mit dem Lied unter Liedtext; hier nur seine Stelle";
-        return chip;
-      }
       const remove = document.createElement("button");
       remove.type = "button";
       remove.className = "program-desktop-remove";
       remove.dataset.choiceRemove = String(index);
       remove.innerHTML = ICON_CLEAR;
-      remove.title = `${label.text} entfernen`;
+      // The Liedtext step's ✕ takes its song with it (the song runs only through its step).
+      remove.title = step === STEP_SONG && song ? "Liedtext und Lied entfernen" : `${label.text} entfernen`;
       remove.setAttribute("aria-label", remove.title);
       chip.appendChild(remove);
       return chip;
@@ -520,7 +450,7 @@ function syncProgramDesktop(box) {
       ...profiles.filter(profile => profile.obs_output && profile.obs_lower_third_source).map(profile => ({
         step: `${LOWER_THIRD_PREFIX}${profile.id}`, text: `Lower Third live · ${profile.title}`, kind: "pseudo",
       })),
-      ...(steps.includes(STEP_SONG) ? [] : [{ step: STEP_SONG, text: song ? "Liedtext" : "Liedtext (Lied oben wählen)", kind: "pseudo" }]),
+      ...(steps.includes(STEP_SONG) ? [] : [{ step: STEP_SONG, text: "Liedtext", kind: "pseudo" }]),
     ];
     pick.replaceChildren(...choices.map(choice => {
       const key = document.createElement("button");
@@ -548,23 +478,25 @@ function toggleProgramDesktopPick(add) {
 
 // Write the steps, redraw, save (the field's change).
 function commitProgramSteps(box, steps, focusSelector) {
-  writeSteps(box.querySelector(":scope > [data-program-field]"), steps);
+  writeSteps(box.querySelector(':scope > [data-program-field="desktop"]'), steps);
   syncProgramDesktop(box);
   const focus = focusSelector && box.querySelector(focusSelector);
   (focus || box.querySelector(".program-desktop-add"))?.focus({ preventScroll: true });
-  box.querySelector(":scope > [data-program-field]").dispatchEvent(new Event("change", { bubbles: true }));
+  box.querySelector(':scope > [data-program-field="desktop"]').dispatchEvent(new Event("change", { bubbles: true }));
 }
 
 function changeProgramDesktop(button) {
   const box = button.closest(".program-desktop");
-  const steps = readSteps(box.querySelector(":scope > [data-program-field]"));
+  const steps = readSteps(box.querySelector(':scope > [data-program-field="desktop"]'));
   let focus = null;
   if (button.dataset.choiceAdd) {
     steps.push(button.dataset.choiceAdd);
     box.querySelector(".program-desktop-pick").hidden = true;
     focus = `[data-choice-remove="${steps.length - 1}"]`;
   } else if (button.dataset.choiceRemove) {
-    steps.splice(Number(button.dataset.choiceRemove), 1);
+    const [removed] = steps.splice(Number(button.dataset.choiceRemove), 1);
+    const song = box.querySelector(':scope > [data-program-field="song"]');
+    if (removed === STEP_SONG && song) song.value = "";  // the song goes with its step
   } else if (button.dataset.choiceEarlier) {
     const at = Number(button.dataset.choiceEarlier);
     if (at > 0) [steps[at - 1], steps[at]] = [steps[at], steps[at - 1]];
@@ -572,13 +504,16 @@ function changeProgramDesktop(button) {
   }
   box.querySelector(".step-path-editor").hidden = true;
   commitProgramSteps(box, steps, focus);
+  // A Liedtext step just added: straight on to its song.
+  const pick = button.dataset.choiceAdd === STEP_SONG && !programRowSong(box) && box.querySelector("[data-song-step]");
+  if (pick) pickStepSong(pick);
 }
 
 // "Pfad…" of a key step: the editor under the list, for that step.
 function openStepPath(button) {
   const box = button.closest(".program-desktop");
   const index = Number(button.dataset.stepPath);
-  const step = readSteps(box.querySelector(":scope > [data-program-field]"))[index] || "";
+  const step = readSteps(box.querySelector(':scope > [data-program-field="desktop"]'))[index] || "";
   const editor = box.querySelector(".step-path-editor");
   editor.dataset.stepIndex = String(index);
   editor.hidden = false;
@@ -594,7 +529,7 @@ function openStepPath(button) {
 // The path editor's file (typed, or picked in "Durchsuchen…"): into its step.
 function commitStepPath(editor) {
   const box = editor.closest(".program-desktop");
-  const steps = readSteps(box.querySelector(":scope > [data-program-field]"));
+  const steps = readSteps(box.querySelector(':scope > [data-program-field="desktop"]'));
   const index = Number(editor.dataset.stepIndex);
   const profile = stepProfileId(steps[index] || "");
   if (!profile) return;
@@ -612,7 +547,7 @@ function commitStepPath(editor) {
 
 function clearStepPath(button) {
   const box = button.closest(".program-desktop");
-  const steps = readSteps(box.querySelector(":scope > [data-program-field]"));
+  const steps = readSteps(box.querySelector(':scope > [data-program-field="desktop"]'));
   const index = Number(button.dataset.stepPathClear);
   steps[index] = stepProfileId(steps[index] || "") || steps[index];
   box.querySelector(".step-path-editor").hidden = true;
@@ -622,24 +557,28 @@ function clearStepPath(button) {
 // An older file step gets its Desktop key: from then on "via:<key>|<path>".
 function chooseStepProfile(select) {
   const box = select.closest(".program-desktop");
-  const steps = readSteps(box.querySelector(":scope > [data-program-field]"));
+  const steps = readSteps(box.querySelector(':scope > [data-program-field="desktop"]'));
   const index = Number(select.dataset.stepProfile);
   if (!select.value || !isFileAction(steps[index] || "")) return;
   steps[index] = `via:${select.value}|${parseFileAction(steps[index]).path}`;
   commitProgramSteps(box, steps, `[data-step-path="${index}"]`);
 }
 
-// The row's song chosen or removed: its Liedtext step follows (added last,
-// removed with it).
-function syncSongStep(row, song) {
-  const box = row && row.querySelector(".program-desktop");
-  if (!box) return;
-  const control = box.querySelector(":scope > [data-program-field]");
-  const steps = readSteps(control);
-  const has = steps.includes(STEP_SONG);
-  if (song && !has) writeSteps(control, [...steps, STEP_SONG]);
-  else if (!song && has) writeSteps(control, steps.filter(step => step !== STEP_SONG));
-  syncProgramDesktop(box);
+// The Liedtext step's key: the song search (number, book or title); "Kein
+// Lied" empties the step (it stays and runs nothing until a song is chosen).
+function pickStepSong(button) {
+  const box = button.closest(".program-desktop");
+  const row = button.closest("tr");
+  openSongSearch(button, song => {
+    const input = box.querySelector(':scope > [data-program-field="song"]');
+    if (!input || !box.isConnected) return;
+    input.value = song ? song.id : "";
+    const title = row && row.querySelector('[data-program-field="title"]');
+    if (song && title && !title.value.trim()) title.value = song.title;
+    syncProgramDesktop(box);
+    box.querySelector(`[data-song-step]`)?.focus({ preventScroll: true });
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
 }
 
 // ---- "Shortcut laden" ----------------------------------------------------------
@@ -793,8 +732,6 @@ function buildProgramRow(item, draft = false, kind = draft ? "draft" : "program"
   edit("Mute Gruppe", programSelect("group", "Mute Gruppe", item.group, programGroupOptions(), NO_PROGRAM_GROUP), "group");
   edit("Licht", programSelect("light", "Licht-Preset", item.light, programLightOptions(item.light), NO_PROGRAM_LIGHT), "light");
 
-  // Liedtext: the song from the library (where it runs: its step in Desktop).
-  if (!shortcut) edit("Liedtext", buildProgramAction("lyrics", "Liedtext", item), "lyrics");
   if (!shortcut) {
     const bibleBox = document.createElement("div");
     bibleBox.className = "program-bible-box";
@@ -805,7 +742,7 @@ function buildProgramRow(item, draft = false, kind = draft ? "draft" : "program"
     edit("Bibelverse", bibleBox, "bible");
   }
   edit("Beamer · vor den Desktop-Schritten", programSelect("beamer", "Beamer", item.beamer, PROGRAM_BEAMER_OPTIONS, NO_PROGRAM_BEAMER), "beamer");
-  edit("Desktop · Schritte in dieser Reihenfolge", buildProgramDesktop(item), "desktop");
+  edit("Desktop · Schritte in dieser Reihenfolge", buildProgramDesktop(item, shortcut), "desktop");
   edit("Kamera-Presets · nur auf der Kamera, die nicht live ist", buildProgramCamera(item), "camera");
   if (shortcut) {
     row.querySelectorAll("select[data-program-field]").forEach(syncSingleChoice);
@@ -929,6 +866,7 @@ function programChips(item, running = null) {
     add("camera", camLabel, (option ? option.label.replace(/^[^·]*·\s*/, "") : `Preset ${preset}`) + scene);
   }
   (item.desktop || []).forEach((step, index) => {
+    if (step === STEP_SONG && !item.song) return;  // an empty Liedtext step runs nothing
     const label = programStepLabel(step, item.song);
     const own = isViaAction(step) ? ` · ${fileBaseName(parseViaAction(step).path)}` : "";
     add(label.kind === "warn" || label.kind === "missing" ? "warn" : "desktop", `${index + 1}.`, label.text + own, step);
@@ -1047,9 +985,6 @@ function fillProgramFields(row, item, force = false) {
       else control.value = Array.isArray(item[field]) ? item[field].join(",") : (item[field] ?? "");
     }
   }
-  const picker = row.querySelector(".song-picker");
-  if (picker) syncSongPicker(picker);
-  row.querySelectorAll(".program-action-link").forEach(syncProgramAction);
   row.querySelectorAll(".program-bible-box").forEach(syncProgramBibleChips);
   row.querySelectorAll(".program-desktop").forEach(syncProgramDesktop);
   row.querySelectorAll("select[data-program-field]").forEach(syncSingleChoice);
@@ -1120,7 +1055,8 @@ function renderProgramItems() {
     if (!draft) {
       const last = PROGRAM_ITEMS[PROGRAM_ITEMS.length - 1];
       const group = last && name_in(PROGRAM_GROUPS, last.group) ? last.group : (Object.keys(PROGRAM_GROUPS)[0] || "");
-      draft = buildProgramRow({ time: nextProgramTime(), group }, true);
+      // An empty Liedtext step to start with: tap it and choose the song (empty, it runs nothing).
+      draft = buildProgramRow({ time: nextProgramTime(), group, desktop: [STEP_SONG] }, true);
     }
     else {
       const group = draft.querySelector('[data-program-field="group"]');
@@ -1131,7 +1067,6 @@ function renderProgramItems() {
         setSelectOptions(scene, programObsOptions(scene.value), NO_OBS_SCENE, scene.value);
       }
       draft.querySelectorAll(".program-desktop").forEach(syncProgramDesktop);
-      draft.querySelectorAll(".program-action-link").forEach(syncProgramAction);
       draft.querySelectorAll("select[data-program-field]").forEach(syncSingleChoice);
     }
     wanted.push(draft);
@@ -1145,6 +1080,7 @@ function renderProgramItems() {
   renderShortcuts();
   renderSongDock();   // js/song-dock.js: verse keys at the running row
   renderMediaDock();  // js/media-dock.js: time, pause, pages and stop of what the running row plays or shows
+  followProgramRun(); // js/program-follow.js: the list scrolls to the running row
 }
 
 // ---- Shortcuts (app/shortcuts.py) -------------------------------------------
@@ -1827,6 +1763,8 @@ onProgramEditors("click", event => {
   if (add) return toggleProgramDesktopPick(add);
   const choice = event.target.closest("[data-choice-add], [data-choice-remove], [data-choice-earlier]");
   if (choice) return changeProgramDesktop(choice);
+  const songStep = event.target.closest("[data-song-step]");
+  if (songStep) return pickStepSong(songStep);
   const stepPath = event.target.closest("[data-step-path]");
   if (stepPath) return openStepPath(stepPath);
   const stepClear = event.target.closest("[data-step-path-clear]");
@@ -1838,10 +1776,6 @@ onProgramEditors("click", event => {
     editor.hidden = true;
     return;
   }
-  const pick = event.target.closest("[data-action-pick]");
-  if (pick) return pickProgramAction(pick);
-  const clear = event.target.closest("[data-action-clear]");
-  if (clear) return clearProgramAction(clear);
   const single = event.target.closest(".program-single");
   if (single) toggleSingleChoice(single);
 });
@@ -1853,10 +1787,6 @@ onProgramEditors("input", event => {
 onProgramEditors("change", event => {
   const stepProfile = event.target.closest("[data-step-profile]");
   if (stepProfile) return chooseStepProfile(stepProfile);
-  const link = event.target.closest(".program-action-link");
-  // A change in the file editor (path, Desktop key) is files.js's to commit
-  // first; the field's own change that follows syncs the cell.
-  if (link && !event.target.closest(".file-action")) syncProgramAction(link);
 });
 // The scene list is asked again when a scene is about to be chosen (OBS may have started since).
 onProgramEditors("focusin", event => {
