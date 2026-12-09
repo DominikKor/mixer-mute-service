@@ -1539,6 +1539,15 @@ und steht als **Zuletzt empfangen** bereit; so kann auch ein anderes Programm
 das PDF schicken, z. B.
 `curl -X POST --data-binary @Gottesdienstablauf-20261126.pdf -H "Content-Type: application/pdf" "http://192.168.188.20:8765/program/pdf?filename=Gottesdienstablauf-20261126.pdf"`.
 
+**PrivatePlanner**: Unter **Vorlagen → Anwenden → PrivatePlanner: Termine laden**
+einen Gottesdienst auswählen und **Aus PrivatePlanner übernehmen** drücken. Der
+kommende Samstag (einschließlich heute, wenn Samstag ist) ist vorausgewählt;
+fehlt er im Dienstplan, muss ein anderer Termin gewählt werden. Der Mixer-Dienst
+ruft das ausgefüllte Ablauf-PDF von `http://100.84.255.39:8000` ab. Der Import
+füllt die Vorschau, ändert das Programm aber erst beim Anwenden der Vorlage.
+Der PrivatePlanner muss vom Rechner des Mixer-Dienstes erreichbar sein und einen
+Dienstplan sowie eine Ablauf-PDF-Vorlage enthalten.
+
 | Methode | Pfad | |
 |---|---|---|
 | GET | `/program/templates` | Vorlagen |
@@ -1548,6 +1557,8 @@ das PDF schicken, z. B.
 | POST | `/songs/match` `{"lines"}` | Liedzeilen in der Bibliothek suchen |
 | POST | `/program/pdf?filename=` (Body: PDF, max. 5 MB) | Gottesdienstablauf-PDF einlesen und als letzten Import speichern |
 | GET | `/program/pdf` | letzter Import (`songs`, `points`, `date`) oder `null` |
+| GET | `/program/planner` | verfügbare Daten und kommender Samstag |
+| POST | `/program/planner?day=YYYY-MM-DD` | ausgewählten PrivatePlanner-Ablauf als letzten Import speichern |
 
 ## Licht
 
