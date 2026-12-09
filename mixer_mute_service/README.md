@@ -189,13 +189,15 @@ container queries).
   `mixer_channels` in config.yaml are checked at start: invalid entries
   and a non-audio key's channels are logged and ignored. Without
   channels: muted at once with the group, as before (app/fade_mutes.py).
-  **Fader übernehmen** (key under the
-  row's mute group, on unless switched off; the summary chip then says
-  "· ohne Fader"): before the group unmutes, the channels it opens (those
+  **Faders** (always, no switch per row):
+  before the group unmutes, the channels it opens (those
   observed **muted** now) with a stored fader value (Mute Gruppen, **Use**)
   are set to it, the same commands as the Use key, while they are still
   muted (so a video's channel never opens at −∞ or at an old level); then
-  the group unmutes at the new values. A channel that is already open keeps
+  the group unmutes at the new values. Rows, shortcuts and imported
+  programs from older versions may still carry the former switch
+  `group_faders`: it is ignored (one switched off is logged once and the
+  file saved without it), so those rows set the faders too. A channel that is already open keeps
   its fader (a level raised by hand during the sermon never jumps back), as
   does one that is opened by hand in between (checked again at sending);
   always-on channels and main L/R are never moved.

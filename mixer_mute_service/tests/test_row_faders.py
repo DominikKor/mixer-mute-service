@@ -1,6 +1,7 @@
 """A program row with a mute group sets the group's stored fader values
-("Use" in Mute Gruppen) before it unmutes the group ("Fader übernehmen",
-on unless switched off per row).
+("Use" in Mute Gruppen) before it unmutes the group, always (the former
+per-row switch "Fader übernehmen" / group_faders is gone and ignored when
+old rows, shortcuts or program files still carry it).
 
 Mixer safety: the fader part goes through Controller.group_recall_faders,
 which checks every channel first (fader, mute and solo observed on this
@@ -14,6 +15,7 @@ No real mixer: the controller gets the FakeLink of tests/helpers.py."""
 
 import asyncio
 import json
+import logging
 import os
 import re
 import tempfile
@@ -324,7 +326,7 @@ class RowTests(unittest.TestCase):
             p1, p2, p3 = self.patches(client, link)
             with p1, p2, p3:
                 item, answer = self.play(client, link, self.all_muted(), {1: UNITY, 2: HIGH}, light="warm")
-                self.assertIs(item["group_faders"], True, "on by default")
+                self.assertNotIn("group_faders", item, "no switch per row any more")
                 self.assertEqual(answer["areas"]["faders"], {"ok": True})
                 self.assertEqual(answer["areas"]["mixer"], {"ok": True})
                 self.light.assert_awaited_once()
@@ -383,16 +385,18 @@ class RowTests(unittest.TestCase):
                 self.assertEqual(link.sent[:2], [build_mute_command(1, False, LOW, 8, solo=False),
                                                  build_mute_command(2, False, LOW, 8, solo=False)])
 
-    def test_switched_off_per_row(self):
+    def test_an_old_switched_off_field_is_ignored(self):
+        """A client or file from before still sends group_faders: false. The
+        row sets the stored faders all the same (same safety path)."""
         link = FakeLink()
         with app_client(CONFIG) as (client, _f):
             p1, p2, p3 = self.patches(client, link)
             with p1, p2, p3:
                 item, answer = self.play(client, link, self.all_muted(), {1: UNITY}, group_faders=False)
-                self.assertIs(item["group_faders"], False)
-                self.assertNotIn("faders", answer["areas"])
-                self.assertFalse(any(UNITY in p.hex() for p in link.sent))
-                self.assertEqual(link.sent[0], build_mute_command(1, False, ZERO, 8, solo=False))
+                self.assertNotIn("group_faders", item)
+                self.assertEqual(answer["areas"]["faders"], {"ok": True})
+                self.assertEqual(link.sent[:2], [build_mute_command(1, True, UNITY, 8, solo=False),
+                                                 build_mute_command(1, False, UNITY, 8, solo=False)])
 
     def test_mixer_offline_blocks_faders_and_unmute_alike(self):
         with app_client(CONFIG) as (client, _f), \
@@ -410,24 +414,84 @@ class RowTests(unittest.TestCase):
 
 
 class FieldTests(unittest.TestCase):
-    def test_group_faders_is_a_bool_and_defaults_on(self):
-        from app.program_items import ProgramItemError, validated_actions
-        self.assertIs(validated_actions({"group": "g"})["group_faders"], True)
-        self.assertIs(validated_actions({"group": "g", "group_faders": None})["group_faders"], True)
-        self.assertIs(validated_actions({"group": "g", "group_faders": False})["group_faders"], False)
-        for bad in ("false", 0, 1, "yes"):
-            with self.assertRaises(ProgramItemError):
-                validated_actions({"group": "g", "group_faders": bad})
+    def test_the_field_is_gone(self):
+        from app.program_items import ACTION_KEYS, validated_actions
+        self.assertNotIn("group_faders", ACTION_KEYS)
+        for old in (True, False, None, "false", 0):  # whatever an old file says: no error
+            self.assertNotIn("group_faders", validated_actions({"group": "g", "group_faders": old}))
+        from app.models import ProgramActionFields
+        self.assertNotIn("group_faders", ProgramActionFields.model_fields)
 
-    def test_the_page_has_the_key(self):
+    def test_the_page_has_no_key(self):
         root = Path(__file__).resolve().parents[1] / "app" / "static"
         js = (root / "js" / "program.js").read_text(encoding="utf-8")
         css = (root / "css" / "app.css").read_text(encoding="utf-8")
-        self.assertIn("Fader übernehmen", js)
-        self.assertIn('"group_faders"', js)
-        self.assertIn('result.group_faders = result.group_faders !== "false"', js, "on unless switched off")
-        block = css.split(".program-table button.program-group-faders {", 1)[1].split("}", 1)[0]
-        self.assertIn("min-height: 44px", block)
+        for gone in ("Fader übernehmen", "group_faders", "ohne Fader", "program-group-faders"):
+            self.assertNotIn(gone, js)
+            self.assertNotIn(gone, css)
+
+
+def _old_row(row_id, **extra):
+    return {"id": row_id, "time": "10:00", "title": f"Zeile {row_id}", "person": "", "group": "Video", **extra}
+
+
+class OldFilesTests(unittest.TestCase):
+    """Rows and shortcuts saved with the former switch keep loading; one
+    switched off is logged once (the file is then saved without it)."""
+
+    def load_twice(self, store_cls, name, entries, *args):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / name
+            path.write_text(json.dumps(entries), encoding="utf-8")
+            with self.assertLogs(level="WARNING") as first:
+                store = store_cls(path, *args)
+                logging.getLogger("mixer").warning("end")
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            with self.assertLogs(level="WARNING") as second:
+                store_cls(path, *args)
+                logging.getLogger("mixer").warning("end")
+            return store, saved, first.output, second.output
+
+    def test_program_rows(self):
+        from app.program_items import ProgramItemStore
+        entries = [_old_row("a", group_faders=False), _old_row("b", group_faders=True), _old_row("c")]
+        store, saved, first, second = self.load_twice(ProgramItemStore, "program_items.json", entries, {})
+        items = asyncio.run(store.list())
+        self.assertEqual([i["id"] for i in items], ["a", "b", "c"], "all rows still load")
+        self.assertTrue(all("group_faders" not in i for i in items))
+        self.assertTrue(all("group_faders" not in i for i in saved), "saved without the field")
+        off = [line for line in first if "Fader übernehmen" in line]
+        self.assertEqual(len(off), 1, first)
+        self.assertIn("Program row a", off[0])
+        self.assertFalse(any("Fader übernehmen" in line for line in second), "logged once")
+
+    def test_an_unreadable_row_is_not_dropped_by_the_cleanup(self):
+        from app.program_items import ProgramItemStore
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "program_items.json"
+            entries = [_old_row("a", group_faders=False), {"id": "bad", "time": "zehn"}]
+            path.write_text(json.dumps(entries), encoding="utf-8")
+            ProgramItemStore(path, {})
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), entries, "file left as it was")
+
+    def test_shortcuts(self):
+        from app.shortcuts import ShortcutStore
+        entries = [{"id": "s1", "title": "Video", "group": "Video", "group_faders": False}]
+        store, saved, first, second = self.load_twice(ShortcutStore, "shortcuts.json", entries)
+        self.assertEqual([s["id"] for s in asyncio.run(store.list())], ["s1"])
+        self.assertNotIn("group_faders", saved[0])
+        self.assertEqual(len([line for line in first if "Fader übernehmen" in line]), 1)
+        self.assertFalse(any("Fader übernehmen" in line for line in second))
+
+    def test_an_old_program_file_still_imports(self):
+        with app_client(CONFIG) as (client, _f):
+            exported = json.loads(client.get("/program/export").text)
+            self.assertTrue(all("group_faders" not in i for i in exported["items"]))
+            rows = [{"time": "10:00", "title": "Alt", "person": "", "group": "Video", "group_faders": False}]
+            answer = client.post("/program/import", json={**exported, "items": rows}).json()
+            self.assertTrue(answer["ok"], answer)
+            self.assertEqual([i["title"] for i in answer["items"]], ["Alt"])
+            self.assertNotIn("group_faders", answer["items"][0])
 
 
 @unittest.skipIf(quickjs is None, "needs quickjs")

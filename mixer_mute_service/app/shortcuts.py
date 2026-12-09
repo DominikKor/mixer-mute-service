@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import List, Optional
 
 from .jsonstore import CorruptJSONError, read_json, write_json_atomic
-from .program_items import _ACTION_FIELDS, ProgramItemError, validated_actions
+from .program_items import _ACTION_FIELDS, ProgramItemError, retired_group_faders, validated_actions
 from .target_pcs import retarget_file_action, retarget_steps
 
 log = logging.getLogger("mixer.shortcuts")
@@ -45,16 +45,20 @@ class ShortcutStore:
             entries = []
         except CorruptJSONError:
             entries, self.complete = [], False
+        retired = False
         for entry in entries:
             if not isinstance(entry, dict) or not isinstance(entry.get("id"), str):
                 log.warning("Skipping invalid shortcut in %s: %r", path, entry)
                 self.complete = False
                 continue
+            retired = retired_group_faders("Shortcut", entry) or retired
             try:
                 self._items.append({"id": entry["id"], **validated_shortcut(entry)})
             except ProgramItemError as exc:
                 log.warning("Skipping invalid shortcut %s: %s", entry.get("id"), exc)
                 self.complete = False
+        if retired and self.complete:
+            self._persist()  # without the retired field: logged once
 
     def by_id(self) -> Optional[dict]:
         """Shortcut id -> shortcut (for rows saved with a reference to one, see

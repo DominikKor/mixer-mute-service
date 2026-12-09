@@ -44,7 +44,7 @@ from .bible import send_screens, show_key
 from ..fade_mutes import hold_for_row
 from ..profile_kind import is_bible
 from ..profile_stops import program_starts, running_steps, stop_previous, stop_started
-from ..program_items import ProgramItemError, unlink_shortcut
+from ..program_items import ProgramItemError, retired_group_faders, unlink_shortcut
 from ..responses import fail, respond, unwrap
 from ..lights import apply_scene
 from ..songs import show_slide
@@ -56,7 +56,7 @@ _PROGRAM_FILE_FORMAT = "mixer-mute-service-program"
 _PROGRAM_FILE_VERSION = 1
 _MAX_PROGRAM_FILE_ITEMS = 100
 _PROGRAM_FILE_FIELDS = (
-    "time", "title", "person", "group", "group_faders", "playback", "translation", "lyrics",
+    "time", "title", "person", "group", "playback", "translation", "lyrics",
     "playback_description", "translation_description", "lyrics_description", "song", "light",
     "cam1_preset", "cam2_preset", "camera_wait_seconds", "desktop", "cam1_scene", "cam2_scene", "beamer", "bible",
 )
@@ -133,6 +133,7 @@ async def import_program(request: Request, body: dict = Body(...)):
         hidden = row.get("hidden", False)
         if type(hidden) is not bool:
             return fail(f"item {index + 1}: hidden must be true or false", 400)
+        retired_group_faders(f"Imported row {index + 1}", row)  # ignored, the faders are always set
         # A file from when rows referred to shortcuts: their fields are taken
         # in as the stored rows' are (app/program_items.py unlink_shortcut);
         # deleted ones are left out.
@@ -527,8 +528,8 @@ async def _run_steps(request: Request, item: dict, summary: dict, started=None):
             done(area, False, f"internal error: {exc}")
 
     # -- the mixer ------------------------------------------------------------
-    # First the group's stored fader values ("Use" in Mute Gruppen, unless the
-    # row says "Fader übernehmen" off) for the channels this row opens, i.e.
+    # First the group's stored fader values ("Use" in Mute Gruppen; always,
+    # there is no switch per row) for the channels this row opens, i.e.
     # those observed muted now, while they are still muted: nothing is heard
     # at an old level (e.g. a video's channel opened with its fader still at
     # -inf, or loud). A channel already open keeps its level (one raised by
@@ -538,7 +539,7 @@ async def _run_steps(request: Request, item: dict, summary: dict, started=None):
     # without stored values: mutes only.
     group_result = None
     fader_result = None
-    if item.get("group") and item.get("group_faders") is not False and "mixer" not in problems:
+    if item.get("group") and "mixer" not in problems:
         async def faders():
             nonlocal fader_result
             stored = await _stored_faders(state, item["group"])
