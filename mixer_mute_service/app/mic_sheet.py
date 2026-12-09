@@ -7,7 +7,8 @@ Per row, in program order: the time, the title (a song with its number,
 "GHS 440 · Titel"), the person, the mute group and the microphones it needs,
 and what changes against the row before it (NEU: switch on / hand out,
 AUS: no longer needed). Left out:
-- rows whose title contains "Ankündigung" (they still count for which
+- rows whose title contains "Ankündigung" but no "+" ("Ankündigungen +
+  Gebet" stays: something else happens there too; they still count for which
   microphones are open), and hidden rows ("Weiter" skips them);
 - OBS, cameras, light, Desktop steps and Bible lower thirds.
 
@@ -54,8 +55,10 @@ _NOT_MIC_WORDS = frozenset((
 
 
 def is_announcement(title: str) -> bool:
+    """Only announcements: "Ankündigung" in the title and no "+" (a row like
+    "Ankündigungen + Gebet" has more in it and stays on the sheet)."""
     folded = unicodedata.normalize("NFC", str(title or "")).casefold()
-    return any(word in folded for word in _ANNOUNCEMENT_WORDS)
+    return "+" not in folded and any(word in folded for word in _ANNOUNCEMENT_WORDS)
 
 
 def not_mic_name(name: str) -> bool:
