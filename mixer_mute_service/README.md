@@ -673,11 +673,15 @@ Service neu starten.
 
 **Mission Spotlight** (Schalter im Profil, `mission_spotlight: true`; fuer Bild,
 Datei und Audio): `path` ist dann ein Ordner. Beim Ausloesen nimmt der Service
-Jahr und Quartal des heutigen Datums und die Woche darin (Tag 1–7 des Quartals =
-Woche 01, Tag 8–14 = Woche 02 …) und schickt `<Ordner>\<JJJJ>_<Q>.Quartal\<WW>*`; der
+Jahr und Quartal des heutigen Datums und die Woche darin und schickt `<Ordner>\<JJJJ>_<Q>.Quartal\<WW>*`; der
 Agent nimmt die Datei, deren Name mit der zweistelligen Woche beginnt, z. B.
 `I:\Mission Spotlight\2026_3.Quartal\01_Testvideo.mp4` (bei mehreren die neueste;
 Ordner ohne Jahr, z. B. `3.Quartal`, werden nicht mehr beachtet).
+Die Woche zaehlt in Kalenderwochen von Montag 00:00 (= Sonntag 24:00): Woche 01
+ist die Woche mit dem ersten Tag des Quartals (sie kann kurz sein, z. B.
+1.–4. Okt. 2026), jeder weitere Montag beginnt die naechste Woche. Massgebend ist
+die Uhr des Streaming-PCs (Ortszeit), die Woche wechselt also um Mitternacht
+von Sonntag auf Montag.
 Das Profilfenster zeigt das aktuelle Jahr, Quartal und die Woche.
 Videos (`.mp4`, `.mov`, `.mkv`, …; ein Datei-Profil wie Mission Spotlight
 oder eine Datei im Programmpunkt) spielt der Agent selbst in **mpv**, wenn er

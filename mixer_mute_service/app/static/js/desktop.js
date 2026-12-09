@@ -201,7 +201,7 @@ function syncProfileForm() {
   $("pf-spotlight-text").textContent = spotlight ? "Ein" : "Aus";
   const now = MISSION_SPOTLIGHT;
   $("pf-spotlight-hint").textContent = now
-    ? `Heute: ${now.year} · ${now.quarter}. Quartal · Woche ${now.week} des Quartals`
+    ? `Heute: ${now.year} · ${now.quarter}. Quartal · Woche ${now.week} des Quartals (Wechsel Sonntag 24:00)`
     : "Quartal und Woche werden geladen…";
   $("pf-path-label").textContent = spotlight ? "Ordner auf dem Ziel-PC" : "Pfad auf dem Ziel-PC";
   $("pf-path").placeholder = spotlight ? "I:\\Mission Spotlight" : "z. B. I:\\Bilder\\QR.png, D:\\Videos\\Intro.mp4 oder https://youtu.be/…";
