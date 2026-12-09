@@ -3501,9 +3501,11 @@ def _show_song(root: tk.Tk, canvas: tk.Canvas, body: dict) -> None:
 # seconds on, date off), measured there: background #0d1117, HH:MM:SS in
 # #e6edf3, the system font bold (Segoe UI on Windows: the page's
 # "-apple-system, system-ui, Segoe UI, Roboto, Helvetica, Arial" stack),
-# font size clamp(48px, 15vw, 144px), letter spacing 0.05em, every digit in
-# a box as wide as the widest digit (no jumping), centred with the room of
-# the page's hidden date line under it. No controls. Placed like the song
+# letter spacing 0.05em, every digit in a box as wide as the widest digit
+# (no jumping), centred with the room of the page's hidden date line under
+# it. Larger than the page's own size (it was always shown zoomed in): the
+# line HH:MM:SS is half as wide as the window, a quarter empty on each side;
+# never taller than CLOCK_HEIGHT_SHARE of the window (very wide windows). No controls. Placed like the song
 # window (full screen on its monitor and topmost, or a 1280 x 720 window in
 # its middle) and closed like an image (POST /close, Escape). Each second's
 # digits are drawn right after the second begins (the next tick is timed to
@@ -3513,11 +3515,12 @@ def _show_song(root: tk.Tk, canvas: tk.Canvas, body: dict) -> None:
 CLOCK_BACKGROUND = "#0d1117"
 CLOCK_COLOR = "#e6edf3"
 CLOCK_FONTS = ("Segoe UI", "Roboto", "Helvetica", "Arial")
-CLOCK_MIN_PX, CLOCK_MAX_PX, CLOCK_VW = 48, 144, 0.15   # clamp(3rem, 15vw, 9rem)
-CLOCK_LETTER_SPACING = 0.05                            # em
-# The page's date line (hidden, but it keeps its room): 0.5rem above it,
-# clamp(1rem, 3vw, 1.5rem) high with the normal line height.
-DATE_GAP_PX, DATE_MIN_PX, DATE_MAX_PX, DATE_VW, DATE_LINE = 8, 16, 24, 0.03, 1.17
+CLOCK_WIDTH_SHARE = 0.5     # of the window's width: the line HH:MM:SS
+CLOCK_HEIGHT_SHARE = 0.6    # of its height at most (the font's line height)
+CLOCK_LETTER_SPACING = 0.05  # em
+# The page's date line (hidden, but it keeps its room) moves the clock up by
+# 18 px at its 144 px font size: the same share of the font size here.
+CLOCK_DATE_ROOM = 18 / 144
 CLOCK_PATTERN = "88:88:88"
 CLOCK_CHECK_TICKS = 5      # seconds between the checks of a full-screen clock's place
 _clock: dict = {"canvas": None, "items": [], "job": None, "place": None, "ticks": 0, "family": None}
@@ -3532,9 +3535,20 @@ def clock_delay_ms(now: float) -> int:
     return int((1.0 - (now % 1.0)) * 1000) + 15
 
 
-def clock_font_px(width: int) -> int:
-    """The page's font size for a window this wide: clamp(48px, 15vw, 144px)."""
-    return int(round(min(CLOCK_MAX_PX, max(CLOCK_MIN_PX, CLOCK_VW * width))))
+def clock_line_width(px: float, digit_width: float, colon_width: float) -> float:
+    """Width of the laid-out line HH:MM:SS (digit boxes, colons, the letter
+    spacing after each colon) at font size px; the widths are at that size."""
+    return 6 * digit_width + 2 * (colon_width + CLOCK_LETTER_SPACING * px)
+
+
+def clock_font_px(width: int, height: int, ref_px: int, digit_width: float, colon_width: float,
+                  line_height: float) -> int:
+    """The font size that makes the line half the window's width, measured
+    with the font's real widths at ref_px (they grow with the size); at most
+    so large that its line height is CLOCK_HEIGHT_SHARE of the window's."""
+    by_width = CLOCK_WIDTH_SHARE * width * ref_px / max(1.0, clock_line_width(ref_px, digit_width, colon_width))
+    by_height = CLOCK_HEIGHT_SHARE * height * ref_px / max(1.0, line_height)
+    return max(10, int(min(by_width, by_height)))
 
 
 def clock_positions(width: int, height: int, px: int, digit_width: float, colon_width: float) -> tuple:
@@ -3544,8 +3558,7 @@ def clock_positions(width: int, height: int, px: int, digit_width: float, colon_
     each colon at its own width plus the letter spacing; the line centred,
     the hidden date's room under it."""
     spacing = CLOCK_LETTER_SPACING * px
-    total = 6 * digit_width + 2 * (colon_width + spacing)
-    x = (width - total) / 2
+    x = (width - clock_line_width(px, digit_width, colon_width)) / 2
     centres = []
     for char in CLOCK_PATTERN:
         if char == ":":
@@ -3554,8 +3567,7 @@ def clock_positions(width: int, height: int, px: int, digit_width: float, colon_
         else:
             centres.append(x + digit_width / 2 - spacing / 2)
             x += digit_width
-    date_px = min(DATE_MAX_PX, max(DATE_MIN_PX, DATE_VW * width))
-    return centres, height / 2 - (DATE_GAP_PX + DATE_LINE * date_px) / 2
+    return centres, height / 2 - CLOCK_DATE_ROOM * px
 
 
 def _clock_family(families) -> str:
@@ -3580,11 +3592,18 @@ def _clock_layout(root, width: int, height: int) -> tuple:
         return ()
     if _clock.get("family") is None:
         _clock["family"] = _clock_family(tkfont.families(root))
-    px = clock_font_px(width)
-    font = (_clock["family"], -px, "bold")
-    measuring = tkfont.Font(root=root, family=font[0], size=-px, weight="bold")
-    digit_width = max(measuring.measure(str(digit)) for digit in range(10))
-    centres, y = clock_positions(width, height, px, digit_width, measuring.measure(":"))
+    family, ref = _clock["family"], 200
+
+    def widths(size: int) -> tuple:
+        measuring = tkfont.Font(root=root, family=family, size=-size, weight="bold")
+        return (max(measuring.measure(str(digit)) for digit in range(10)), measuring.measure(":"),
+                measuring.metrics("linespace"))
+
+    digit_ref, colon_ref, line_ref = widths(ref)
+    px = clock_font_px(width, height, ref, digit_ref, colon_ref, line_ref)
+    font = (family, -px, "bold")
+    digit_width, colon_width, _line = widths(px)
+    centres, y = clock_positions(width, height, px, digit_width, colon_width)
     for item, x in zip(_clock["items"], centres):
         _clock["canvas"].coords(item, x, y)
         _clock["canvas"].itemconfigure(item, font=font)

@@ -995,9 +995,11 @@ eine Datei oder ein Programm), öffnet der Agent nie.
 Fenster des Display-Agenten eine Uhr, die genau wie lifeofriley.de aussieht
 (dort ausgemessen, Darstellung „Dunkel“, mit Sekunden, ohne Datum): Hintergrund
 #0d1117, Uhrzeit HH:MM:SS in #e6edf3, Systemschrift fett (unter Windows Segoe
-UI), Größe wie auf der Seite 15 % der Fensterbreite, höchstens 144 px und
-mindestens 48 px, Zeichenabstand 0,05 em, jede Ziffer so breit wie die
-breiteste (nichts springt), mittig und wie dort ein wenig über der Mitte;
+UI), Zeichenabstand 0,05 em, jede Ziffer so breit wie die breiteste (nichts
+springt), mittig und wie dort ein wenig über der Mitte. Größer als die Seite
+selbst (sie lief immer vergrößert): die Zeile HH:MM:SS ist halb so breit wie
+das Fenster, links und rechts je ein Viertel frei (Full-HD: 234 px Schrift);
+bei sehr breiten Fenstern höchstens 60 % der Fensterhöhe hoch;
 ohne Bedienelemente und ohne Auswahl der Darstellung. Auf dem eingestellten
 Monitor im Vollbild (oben, wie die Liedanzeige) oder als Fenster. Sie springt
 genau zur vollen Sekunde um und schließt wie ein Bild. Eine `.url`, die auf lifeofriley.de zeigt (das bisherige „Uhrzeit“-Profil),
