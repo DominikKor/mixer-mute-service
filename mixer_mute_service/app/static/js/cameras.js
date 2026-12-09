@@ -599,8 +599,8 @@ function renderDesktopProfiles(data) {
   }
   if (OPEN_MENU && OPEN_MENU.key && OPEN_MENU.key.startsWith("profile:")) closeTileMenu();
   renderMediaDock();  // js/media-dock.js: the new tiles' progress bars
-  status.textContent = !DESKTOP_PROFILES.length ? "Noch keine Profile – mit + anlegen"
-    : data.ready ? "Profile bereit" : "Desktop-Agent nicht eingerichtet";
+  status.textContent = !DESKTOP_PROFILES.length ? "Noch keine Action Buttons – mit + anlegen"
+    : data.ready ? "Action Buttons bereit" : "Desktop-Agent nicht eingerichtet";
 }
 
 let CAMERA_FORM_ID = null;

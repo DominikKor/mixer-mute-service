@@ -409,7 +409,7 @@ async function saveTargetPcs(event) {
 
 function openProfileDialog(profileId) {
   const existing = profileId ? DESKTOP_PROFILES.find(p => p.id === profileId) : null;
-  if (profileId && !existing) return toast("Profil nicht gefunden", false);
+  if (profileId && !existing) return toast("Action Button nicht gefunden", false);
   const p = existing || {
     title: "", kind: "file", path: "", args: [], fullscreen: true, monitor: 1, position: "top-left",
     fade: false, fade_seconds: 5, mixer_channels: [],
@@ -420,11 +420,11 @@ function openProfileDialog(profileId) {
     type: profileTypeOf(p), kind: p.kind, monitors: p.monitors && p.monitors.length ? [...p.monitors] : [p.monitor], position: p.position,
     stored: existing ? { path: existing.path || "", kind: existing.kind, mission_spotlight: !!existing.mission_spotlight } : null,
   });
-  $("profile-title").textContent = existing ? `Profil bearbeiten` : "Neues Profil";
+  $("profile-title").textContent = existing ? `Action Button bearbeiten` : "Neuer Action Button";
   $("pf-title").value = p.title;
   $("pf-id").value = existing ? existing.id : "";
   $("pf-id").disabled = !!existing;
-  $("pf-id").title = existing ? "Die ID eines bestehenden Profils bleibt gleich" : "Wird aus dem Namen erzeugt";
+  $("pf-id").title = existing ? "Die ID eines bestehenden Action Buttons bleibt gleich" : "Wird aus dem Namen erzeugt";
   $("pf-path").value = profileTypeOf(p) === "path" ? p.path || "" : "";
   $("pf-args").value = (p.args || []).join("\n");
   fillTargetPcSelect($("pf-ip"), p.target_ip);

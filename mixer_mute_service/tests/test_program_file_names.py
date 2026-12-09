@@ -209,11 +209,11 @@ class ProgramFileNameTests(unittest.TestCase):
             self.assertEqual(r.status_code, 200, r.text)
             self.assertEqual(len(r.json()["warnings"]), 5)
             reasons = " | ".join(w["reason"] for w in r.json()["warnings"])
-            self.assertIn("Action-Taste „logo“ mehrdeutig (2 passen)", reasons)
+            self.assertIn("Action Button „logo“ mehrdeutig (2 passen)", reasons)
             self.assertIn("Licht „Gibt es nicht“ nicht gefunden", reasons)
             self.assertIn("Mute-Gruppe „Gibt es nicht“ nicht gefunden", reasons)
             self.assertIn("Lied „Gibt es nicht“ nicht gefunden", reasons)
-            self.assertEqual({w["kind"] for w in r.json()["warnings"]}, {"Licht", "Action-Taste", "Lied", "Mute-Gruppe"})
+            self.assertEqual({w["kind"] for w in r.json()["warnings"]}, {"Licht", "Action Button", "Lied", "Mute-Gruppe"})
             self.assertEqual(r.json()["warnings"][0]["title"], "Predigt")
             now = client.get("/program/items").json()[0]
             self.assertEqual((now["desktop"], now["light"], now["song"], now["group"]), (["qr"], None, None, ""))
@@ -389,7 +389,7 @@ class ProgramFileRobustnessTests(unittest.TestCase):
             now = client.get("/program/items").json()[0]
             self.assertEqual((now["playback"], now["translation"]), (None, None))
             kinds = {(w["field"], w["kind"]) for w in r.json()["warnings"]}
-            self.assertEqual(kinds, {("playback", "Desktop-Profil"), ("translation", "Taste")})
+            self.assertEqual(kinds, {("playback", "Action Button"), ("translation", "Taste")})
 
     def test_malformed_values_are_a_400_not_a_500(self):
         with app_client(CONFIG) as (client, _):
