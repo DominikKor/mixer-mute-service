@@ -982,13 +982,28 @@ zu *Audio*. Der Agent spielt nur den Ton ohne Fenster (mpv holt ihn mit
 yt-dlp), nur das eine Video (keine Playlist); Ein-/Ausblenden und Stop wie bei
 einer Datei, das Einblenden beginnt erst, wenn der Ton wirklich läuft (Laden
 dauert ein paar Sekunden). Andere Web-Adressen nimmt der Agent nicht an.
-Dafür braucht der Ziel-PC zusätzlich **yt-dlp**: einmalig
-`winget install yt-dlp.yt-dlp` (oder `yt-dlp.exe` neben `mpv.exe` legen,
-oder die Variable `YTDLP_PATH`). Fehlt es, meldet „Play“
-„yt-dlp was not found on this PC“. YouTube ändert sein Format öfter; spielt
-ein Link nicht mehr, hilft meist `yt-dlp -U` (bzw. `winget upgrade yt-dlp.yt-dlp`).
-Der Agent auf dem Ziel-PC braucht die neue Version („Display Service
-herunterladen“ bzw. Update-Knopf).
+Dafür braucht der Ziel-PC zusätzlich **yt-dlp**. Der Display Service holt es
+sich selbst, wenn er keins findet (Agenten mit dem Feature `ytdlp_install`):
+beim Start und beim ersten YouTube-Start lädt er im Hintergrund das offizielle
+`yt-dlp.exe` aus den GitHub-Releases von yt-dlp nach
+`%LOCALAPPDATA%\MixerMuteDisplayAgent\tools\yt-dlp.exe`. Nur über HTTPS und nur
+von GitHub (auch jede Weiterleitung); die Datei muss zu ihrer Zeile in
+`SHA2-256SUMS` desselben Releases passen, sonst wird sie verworfen und nie
+gestartet. Sie wird erst als Temp-Datei geschrieben und dann umbenannt.
+Solange das läuft, meldet ein Start sofort „yt-dlp wird gerade auf dem … geladen,
+gleich nochmal versuchen“. Die eigene Kopie wird höchstens einmal am Tag mit dem
+neuesten Release verglichen und bei einer neuen Version ersetzt (YouTube ändert
+sein Format öfter); ein fehlgeschlagener Versuch wartet eine Stunde, ein
+YouTube-Start versucht es sofort wieder. Ein selbst installiertes yt-dlp
+(`winget install yt-dlp.yt-dlp`, `yt-dlp.exe` neben `mpv.exe`, PATH oder die
+Variable `YTDLP_PATH`) hat immer Vorrang und wird nie angefasst; aktuell hält
+man es mit `winget upgrade yt-dlp.yt-dlp` bzw. `yt-dlp -U`. Mit
+`YTDLP_AUTO_INSTALL=0` lädt der Agent nichts. Klappt das Laden nicht (kein
+Internet), meldet „Play“, dass yt-dlp fehlt, mit dem Grund und wie man es
+installiert. Der Stand steht pro PC in `GET /update/agents` (`ytdlp`: der
+gefundene Pfad, `ytdlp_own`: `state` none/downloading/installed/failed,
+`tag`, `error`, `checked_at`). Ältere Agenten laden nichts selbst; der Agent
+auf dem Ziel-PC braucht die neue Version (Update-Knopf).
 
 **Ein-/Ausfaden:** Im Profil-Editor eines Audio-Profils schaltet
 **Ein-/Ausfaden** sanftes Ein- und Ausblenden ein. Play blendet ueber die

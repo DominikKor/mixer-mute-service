@@ -94,6 +94,21 @@ class LinkRefusalTest(unittest.TestCase):
             own = client.post("/desktop/we/open").json()["reason"]
             self.assertIn("Webseite", own)
 
+    def test_yt_dlp_being_fetched_by_the_agent(self):
+        # Agents with "ytdlp_install" fetch yt-dlp themselves: meanwhile "try again".
+        pending = RefusingAgents(audio="yt-dlp is being installed on this PC, try again in a moment")
+        with app_client(PROFILES, env=ENV) as (client, _folder), patch("app.display_agent._post", pending.post):
+            for reason in (self.run_row(client, [f"via:im|{YT}"]), client.post("/desktop/yt/audio/play").json()["reason"]):
+                self.assertIn("yt-dlp wird gerade auf dem", reason)
+                self.assertIn("gleich nochmal versuchen", reason)
+                self.assertNotIn("nicht gefunden", reason)
+        failed = RefusingAgents(audio=NO_YTDLP + "; fetching it automatically failed: network down")
+        with app_client(PROFILES, env=ENV) as (client, _folder), patch("app.display_agent._post", failed.post):
+            reason = self.run_row(client, [f"via:au|{YT}"])
+            self.assertIn("yt-dlp fehlt", reason)
+            self.assertIn("Selbst laden ging nicht (network down)", reason)
+            self.assertIn("winget install yt-dlp.yt-dlp", reason)
+
     def test_missing_mpv_and_a_real_missing_file(self):
         with app_client(PROFILES, env=ENV) as (client, _folder):
             with patch("app.display_agent._post", RefusingAgents(audio=NO_MPV).post):

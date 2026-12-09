@@ -143,9 +143,14 @@ class AllAgentsTests(unittest.TestCase):
                     fake.players["192.168.188.11"] = {"mpv": None, "ytdlp": None, "restored_env": ["PATH"],
                                                       "mpv_search": search, "agent_user": "Beamer",
                                                       "agent_localappdata": r"C:\Users\Beamer\AppData\Local"}
+                    own = {"state": "downloading", "error": None, "tag": None, "checked_at": None,
+                           "enabled": True, "busy": True, "path": None}
                     fake.players["192.168.188.20"] = {"mpv": r"C:\Program Files\mpv\mpv.exe", "ytdlp": None,
-                                                      "restored_env": []}
+                                                      "restored_env": [], "ytdlp_own": own}
                     now = {a["pc"]: a for a in here.get("/update/agents").json()["agents"]}
+                    # The yt-dlp an agent fetches itself (newer agents); older ones say nothing.
+                    self.assertEqual(now["192.168.188.20"]["ytdlp_own"], own)
+                    self.assertNotIn("ytdlp_own", now["192.168.188.11"])
                     self.assertEqual((now["192.168.188.11"]["mpv"], now["192.168.188.11"]["restored_env"]),
                                      (None, ["PATH"]))
                     # Where it looked, and as which Windows account.

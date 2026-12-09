@@ -213,6 +213,11 @@ def not_found_reason(path: str, pc: str = "Ziel-PC", spotlight: Optional[dict] =
 
 # The agent's answer when it misses its player (desktop_agent missing_tool_message).
 _TOOL_MISSING_RE = re.compile(r"^(mpv|yt-dlp) was not found on this PC")
+# Agents with the feature "ytdlp_install" fetch yt-dlp themselves: while that
+# runs a YouTube start answers this (desktop_agent YTDLP_PENDING), and when
+# the fetch failed the missing-tool answer ends with why.
+_TOOL_PENDING_PREFIX = "yt-dlp is being installed on this PC"
+_FETCH_FAILED = "; fetching it automatically failed: "
 
 
 async def pc_name(request: Request, target: str) -> str:
@@ -237,12 +242,17 @@ async def refusal_reason(request: Request, target: str, path: str, agent_reason=
     reason = agent_reason.strip() if isinstance(agent_reason, str) else ""
     if reason.startswith(PLAYER_FAILURE_PREFIX):
         return reason
+    if reason.startswith(_TOOL_PENDING_PREFIX):
+        pc = await pc_name(request, target)
+        return f"yt-dlp wird gerade auf dem {pc} geladen, gleich nochmal versuchen."
     tool = _TOOL_MISSING_RE.match(reason)
     if tool:
         pc = await pc_name(request, target)
         if tool.group(1) == "yt-dlp":
+            failed = reason.partition(_FETCH_FAILED)[2]
             return (f"yt-dlp fehlt auf dem {pc}: ohne yt-dlp spielt der Display Service keine YouTube-Links. "
-                    "Bitte dort installieren (winget install yt-dlp.yt-dlp) oder yt-dlp.exe neben mpv.exe legen.")
+                    + (f"Selbst laden ging nicht ({failed[:160]}). " if failed else "")
+                    + "Bitte dort installieren (winget install yt-dlp.yt-dlp) oder yt-dlp.exe neben mpv.exe legen.")
         return f"mpv fehlt auf dem {pc}: ohne mpv spielt der Display Service keine Musik. Bitte dort installieren (winget install mpv)."
     if is_youtube_url(path) or is_web_url(path):
         what = "YouTube-Link" if is_youtube_url(path) else "Webseite"

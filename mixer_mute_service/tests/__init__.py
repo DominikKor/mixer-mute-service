@@ -70,6 +70,10 @@ def _install_guard() -> None:
 
 
 _install_guard()
+# The display agent fetches yt-dlp from GitHub when it finds none (desktop
+# agent "yt-dlp of its own"): never in tests, not even the name lookup. Its
+# own tests switch it on against a fake GitHub (test_agent_ytdlp_install).
+os.environ["YTDLP_AUTO_INSTALL"] = "0"
 
 
 # -- one runner ----------------------------------------------------------------

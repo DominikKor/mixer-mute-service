@@ -117,8 +117,9 @@ async def _agent_info(request: Request, target: str) -> dict:
     # mpv_search: every place the agent looked for mpv and what it found
     # there; agent_user / agent_localappdata: the account it runs as.
     # features: what it can show besides files (the clock, web pages: app/agent_features.py).
-    for key in ("mpv", "ytdlp", "restored_env", "started_at", "audio_start", "mpv_search", "agent_user",
-                "agent_localappdata", "features"):
+    # ytdlp_own: the yt-dlp the agent fetches itself (feature "ytdlp_install").
+    for key in ("mpv", "ytdlp", "ytdlp_own", "restored_env", "started_at", "audio_start", "mpv_search",
+                "agent_user", "agent_localappdata", "features"):
         if key in answer:
             info[key] = answer[key]
     # Agents with POST /restart say so; older ones can only be updated.

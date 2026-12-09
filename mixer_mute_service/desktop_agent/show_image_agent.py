@@ -4,6 +4,7 @@ and shows FoilPresenter songs slide by slide (read from the local library)."""
 from __future__ import annotations
 
 import base64
+import hashlib
 import hmac
 import json
 import logging
@@ -17,6 +18,9 @@ import subprocess
 import tempfile
 import threading
 import time
+import urllib.error
+import urllib.parse
+import urllib.request
 import uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from logging.handlers import RotatingFileHandler
@@ -51,7 +55,9 @@ except ImportError:
 # videos, web pages and the clock on several monitors ("monitors") too.
 # "bible": Bible text windows on several monitors, full screen or a lower
 # band (POST /bible; an older agent refuses it and the service uses /song).
-FEATURES = (["clock", "web"] if webpage is not None else []) + ["monitors", "song_monitors", "bible"]
+# "ytdlp_install": it fetches yt-dlp itself when the PC has none (see
+# "yt-dlp of its own"); /info then carries "ytdlp_own".
+FEATURES = (["clock", "web"] if webpage is not None else []) + ["monitors", "song_monitors", "bible", "ytdlp_install"]
 
 
 HOST = "0.0.0.0"
@@ -2014,12 +2020,14 @@ def _installed_locations(app: str) -> list:
 
 
 def find_tool(command: str, path_variable: str, app: str, pkg: str, *, near=(), env=None,
-              exe=None, trace=None) -> tuple:
+              exe=None, trace=None, last=()) -> tuple:
     """(path or None, [places searched]) for a program like mpv: the variable
     naming it (MPV_PATH), PATH (with the user's PATH from the registry), the
     agent's folder, ``near`` (folders to look in first, e.g. mpv's for yt-dlp)
-    and the usual install places. ``trace`` (a list) gets every place looked
-    at: {"place", "looked", "found"} (for /info)."""
+    and the usual install places; ``last`` (folders) after all of them (the
+    agent's own copy of yt-dlp: one the user installed always wins).
+    ``trace`` (a list) gets every place looked at: {"place", "looked",
+    "found"} (for /info)."""
     env = _windows_environment() if env is None else env
     # The agent runs on Windows: the files looked for are always "<name>.exe"
     # (PATH is searched with shutil.which, which knows PATHEXT there).
@@ -2104,6 +2112,12 @@ def find_tool(command: str, path_variable: str, app: str, pkg: str, *, near=(), 
             found = take(label, pattern, Path(pattern) if Path(pattern).is_file() else None)
         if found:
             return found, searched
+    for folder in last:
+        if "the agent's own copy" not in searched:
+            searched.append("the agent's own copy")
+        candidate = Path(folder) / exe
+        if take("the agent's own copy", str(candidate), candidate if candidate.is_file() else None):
+            return trace[-1]["found"], searched
     return fallback, searched
 
 
@@ -2133,7 +2147,257 @@ def is_youtube_url(value) -> bool:
 
 def _find_ytdlp(mpv: str | None = None) -> str | None:
     near = (Path(mpv).parent,) if mpv else ()
-    return find_tool("yt-dlp", "YTDLP_PATH", "yt-dlp", "yt-dlp", near=near)[0]
+    return find_tool("yt-dlp", "YTDLP_PATH", "yt-dlp", "yt-dlp", near=near, last=(own_tools_directory(),))[0]
+
+
+# -- yt-dlp of its own ---------------------------------------------------------
+# YouTube links need yt-dlp, which the installation does not bring. When the
+# PC has none, the agent fetches the official yt-dlp.exe from yt-dlp's GitHub
+# releases into its own folder (%LOCALAPPDATA%\MixerMuteDisplayAgent\tools),
+# where find_tool looks last: a yt-dlp the user installed (winget, PATH,
+# YTDLP_PATH, next to mpv) always wins and is never touched.
+# - HTTPS only, every redirect too, and only to GitHub's hosts.
+# - The file must match its line in SHA2-256SUMS of the same release (the
+#   release is taken from where "latest" led), else it is thrown away and
+#   never run. Written to a temporary file first, then renamed.
+# - At agent start and at the first YouTube start without yt-dlp, in the
+#   background: a start meanwhile answers at once that yt-dlp is being
+#   fetched (the service says "gleich nochmal versuchen").
+# - Its own copy is checked against the latest release at most once a day
+#   (from /info, which the service asks every 30 s) and replaced when the
+#   release has a new one. A failed try waits YTDLP_RETRY_SECONDS.
+# - YTDLP_AUTO_INSTALL=0 switches all of it off.
+YTDLP_RELEASES = "https://github.com/yt-dlp/yt-dlp/releases"
+YTDLP_ASSET = "yt-dlp.exe"
+YTDLP_SUMS = "SHA2-256SUMS"
+YTDLP_HOSTS = frozenset({"github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"})
+YTDLP_MAX_BYTES = 80 * 1024 * 1024
+YTDLP_TIMEOUT_SECONDS = 120
+YTDLP_CHECK_SECONDS = 24 * 3600
+YTDLP_RETRY_SECONDS = 3600
+YTDLP_PENDING = "yt-dlp is being installed on this PC, try again in a moment"
+_ytdlp_own = {"state": "none", "error": None, "tag": None, "checked_at": None, "failed_at": 0.0}
+_ytdlp_lock = threading.Lock()
+_ytdlp_busy = threading.Event()
+
+
+class ToolPendingError(FileNotFoundError):
+    """The tool is being fetched right now: try again in a moment."""
+
+
+def own_tools_directory() -> Path:
+    return agent_log_directory() / "tools"
+
+
+def _own_ytdlp_meta() -> Path:
+    return own_tools_directory() / "yt-dlp.json"
+
+
+def ytdlp_auto_install() -> bool:
+    return os.environ.get("YTDLP_AUTO_INSTALL", "").strip().lower() not in ("0", "false", "no", "off")
+
+
+def _check_github_url(url: str) -> None:
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme != "https" or (parts.hostname or "").lower() not in YTDLP_HOSTS:
+        raise OSError(f"refused to fetch yt-dlp from {url[:120]} (HTTPS to GitHub only)")
+
+
+class _GitHubOnly(urllib.request.HTTPRedirectHandler):
+    """Follows redirects only over HTTPS to GitHub's hosts, and notes them."""
+
+    def __init__(self, seen: list):
+        super().__init__()
+        self.seen = seen
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _check_github_url(newurl)
+        self.seen.append(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _github_get(url: str, limit: int, sink=None) -> tuple:
+    """GET url over HTTPS (GitHub only, every redirect too): (the URLs it
+    went through, the body; None when it went to ``sink``)."""
+    import ssl
+
+    _check_github_url(url)
+    seen = [url]
+    opener = urllib.request.build_opener(_GitHubOnly(seen),
+                                         urllib.request.HTTPSHandler(context=ssl.create_default_context()))
+    request = urllib.request.Request(url, headers={"User-Agent": "MixerMuteDisplayAgent"})
+    with opener.open(request, timeout=YTDLP_TIMEOUT_SECONDS) as response:
+        _check_github_url(response.geturl())
+        size, chunks = 0, []
+        while True:
+            chunk = response.read(1024 * 1024)
+            if not chunk:
+                break
+            size += len(chunk)
+            if size > limit:
+                raise OSError(f"{url.rsplit('/', 1)[-1]} is larger than {limit} bytes")
+            if sink is None:
+                chunks.append(chunk)
+            else:
+                sink(chunk)
+    return seen, (b"".join(chunks) if sink is None else None)
+
+
+def _release_sums() -> tuple:
+    """(release tag or None, sha256 of yt-dlp.exe) from the latest release's SHA2-256SUMS."""
+    seen, body = _github_get(f"{YTDLP_RELEASES}/latest/download/{YTDLP_SUMS}", 256 * 1024)
+    tag = None
+    for url in seen:
+        match = re.match(r"^https://github\.com/yt-dlp/yt-dlp/releases/download/([\w.-]+)/", url)
+        if match:
+            tag = match.group(1)
+    for line in body.decode("utf-8", "replace").splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[1].lstrip("*") == YTDLP_ASSET and re.fullmatch(r"[0-9a-fA-F]{64}", parts[0]):
+            return tag, parts[0].lower()
+    raise OSError(f"{YTDLP_SUMS} names no {YTDLP_ASSET}")
+
+
+def _sha256_of(path: Path) -> str | None:
+    digest = hashlib.sha256()
+    try:
+        with path.open("rb") as handle:
+            for chunk in iter(lambda: handle.read(1024 * 1024), b""):
+                digest.update(chunk)
+    except OSError:
+        return None
+    return digest.hexdigest()
+
+
+def _write_json_atomic(path: Path, data: dict) -> None:
+    temp = path.with_name(path.name + f".tmp-{os.getpid()}")
+    temp.write_text(json.dumps(data), encoding="utf-8")
+    os.replace(temp, path)
+
+
+def _install_ytdlp_now() -> None:
+    """Fetch or refresh the agent's own yt-dlp.exe (the background thread)."""
+    directory = own_tools_directory()
+    target = directory / YTDLP_ASSET
+    try:
+        tag, want = _release_sums()
+        directory.mkdir(parents=True, exist_ok=True)
+        if _sha256_of(target) != want:
+            url = (f"{YTDLP_RELEASES}/download/{tag}/{YTDLP_ASSET}" if tag
+                   else f"{YTDLP_RELEASES}/latest/download/{YTDLP_ASSET}")
+            temp = directory / f"{YTDLP_ASSET}.download-{os.getpid()}"
+            digest = hashlib.sha256()
+            try:
+                with temp.open("wb") as handle:
+                    def sink(chunk: bytes) -> None:
+                        digest.update(chunk)
+                        handle.write(chunk)
+                    _github_get(url, YTDLP_MAX_BYTES, sink)
+                if digest.hexdigest() != want:
+                    raise OSError(f"{YTDLP_ASSET} does not match {YTDLP_SUMS} of release {tag or 'latest'}: not used")
+                os.replace(temp, target)  # in use (a stream plays): fails, the old copy stays
+            finally:
+                try:
+                    temp.unlink()
+                except OSError:
+                    pass
+            logger.info("yt-dlp %s installed to %s", tag or "latest", target)
+        now = time.time()
+        _write_json_atomic(_own_ytdlp_meta(), {"tag": tag, "sha256": want, "checked_at": now})
+        with _ytdlp_lock:
+            _ytdlp_own.update(state="installed", error=None, tag=tag, checked_at=now, failed_at=0.0)
+        with _tool_cache_lock:
+            _tool_cache["at"] = 0.0  # the next play and /info search again and find it
+    except Exception as exc:  # noqa: BLE001 - a failed fetch must never break the agent
+        logger.warning("Fetching yt-dlp failed: %s", exc)
+        with _ytdlp_lock:
+            _ytdlp_own.update(state="installed" if target.is_file() else "failed",
+                              error=str(exc)[:300], failed_at=time.monotonic())
+    finally:
+        _ytdlp_busy.clear()
+
+
+def start_ytdlp_install(force: bool = False) -> bool:
+    """Start the fetch in the background unless it runs already, is switched
+    off or failed less than YTDLP_RETRY_SECONDS ago (``force``: a YouTube
+    start tries again at once). True while it runs."""
+    if not ytdlp_auto_install():
+        return False
+    with _ytdlp_lock:
+        if _ytdlp_busy.is_set():
+            return True
+        failed_at = _ytdlp_own["failed_at"]
+        if failed_at and time.monotonic() - failed_at < YTDLP_RETRY_SECONDS and not force:
+            return False
+        _ytdlp_busy.set()
+        if _ytdlp_own["state"] != "installed":
+            _ytdlp_own["state"] = "downloading"
+    threading.Thread(target=_install_ytdlp_now, name="yt-dlp-install", daemon=True).start()
+    return True
+
+
+def _own_ytdlp_checked_at() -> float | None:
+    with _ytdlp_lock:
+        at = _ytdlp_own["checked_at"]
+    if at is None:
+        try:
+            at = float(json.loads(_own_ytdlp_meta().read_text(encoding="utf-8"))["checked_at"])
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+        with _ytdlp_lock:
+            _ytdlp_own["checked_at"] = at
+    return at
+
+
+def ytdlp_daily_check() -> None:
+    """Its own copy against the latest release, at most once a day."""
+    if not (own_tools_directory() / YTDLP_ASSET).is_file():
+        return
+    at = _own_ytdlp_checked_at()
+    if at is None or time.time() - at >= YTDLP_CHECK_SECONDS:
+        start_ytdlp_install()
+
+
+def ytdlp_at_start() -> None:
+    """At agent start: fetch yt-dlp when the PC has none, else the daily check of its own copy."""
+    if not ytdlp_auto_install():
+        return
+    try:
+        found = _find_ytdlp(_find_mpv())
+    except Exception:  # noqa: BLE001 - only a start-up check
+        logger.exception("Looking for yt-dlp failed")
+        return
+    if not found:
+        start_ytdlp_install()
+    elif Path(found).parent == own_tools_directory():
+        ytdlp_daily_check()
+
+
+def ytdlp_missing(searched: list) -> FileNotFoundError:
+    """What a YouTube start without yt-dlp raises: "being installed"
+    (ToolPendingError) while the fetch runs, else not found (with why the
+    fetch failed)."""
+    if start_ytdlp_install(force=True):
+        return ToolPendingError(YTDLP_PENDING)
+    message = missing_tool_message(
+        "yt-dlp", "YTDLP_PATH", searched, "winget install yt-dlp.yt-dlp, or put yt-dlp.exe next to mpv.exe")
+    with _ytdlp_lock:
+        error = _ytdlp_own["error"]
+    if error:
+        message += f"; fetching it automatically failed: {error}"
+    return FileNotFoundError(message)
+
+
+def ytdlp_own_status() -> dict:
+    """For /info: whether the agent fetches yt-dlp itself and how that stands."""
+    with _ytdlp_lock:
+        status = {key: _ytdlp_own[key] for key in ("state", "error", "tag", "checked_at")}
+    path = own_tools_directory() / YTDLP_ASSET
+    status.update(enabled=ytdlp_auto_install(), busy=_ytdlp_busy.is_set(),
+                  path=str(path) if path.is_file() else None)
+    if status["state"] == "none" and path.is_file():
+        status["state"] = "installed"
+    return status
 
 
 # -- audio (mpv) -------------------------------------------------------------
@@ -2602,6 +2866,7 @@ def _download_youtube_to_cache(url: str) -> Path | None:
     mpv = _play_mpv()
     ytdlp = _play_ytdlp(mpv)
     if not ytdlp:
+        start_ytdlp_install()  # the next copy finds it
         raise OSError("yt-dlp was not found")
     directory = audio_cache_directory()
     directory.mkdir(parents=True, exist_ok=True)
@@ -2802,9 +3067,9 @@ def _play_audio(profile_id: str, path: str, fade: dict | None = None, stamp: str
         raise FileNotFoundError(missing_tool_message("mpv", "MPV_PATH", searched, "winget install mpv"))
     ytdlp = _play_ytdlp(mpv) if stream else None
     if stream and not ytdlp:
-        _, searched = find_tool("yt-dlp", "YTDLP_PATH", "yt-dlp", "yt-dlp", near=(Path(mpv).parent,))
-        raise FileNotFoundError(missing_tool_message(
-            "yt-dlp", "YTDLP_PATH", searched, "winget install yt-dlp.yt-dlp, or put yt-dlp.exe next to mpv.exe"))
+        _, searched = find_tool("yt-dlp", "YTDLP_PATH", "yt-dlp", "yt-dlp", near=(Path(mpv).parent,),
+                                last=(own_tools_directory(),))
+        raise ytdlp_missing(searched)
 
     startup_info = None
     if os.name == "nt":
@@ -4891,7 +5156,8 @@ class DisplayHandler(BaseHTTPRequestHandler):
                     # What documents can be shown with (pypdfium2, LibreOffice).
                     info["documents"] = documents.capabilities()
                 info.update(cached_tools(), restored_env=RESTORED_ENV, audio_start=mpv_start_report(),
-                            **agent_account())
+                            ytdlp_own=ytdlp_own_status(), **agent_account())
+                ytdlp_daily_check()
             except Exception:  # noqa: BLE001 - the version must always come back
                 logger.exception("/info diagnosis failed")
             self._send_json(200, info)
@@ -5487,6 +5753,8 @@ def main() -> None:
             agent_version(), agent_log_directory() / "pip-install.json")).start()
     # Local copies of the audio sources known from before (see above).
     threading.Thread(target=refresh_audio_cache, daemon=True).start()
+    # yt-dlp for YouTube links when the PC has none (see "yt-dlp of its own").
+    threading.Thread(target=ytdlp_at_start, name="yt-dlp-check", daemon=True).start()
     if RESTORED_ENV:
         logger.info("Filled in from the user's environment: %s", ", ".join(RESTORED_ENV))
     if not os.environ.get("DESKTOP_AGENT_TOKEN"):
