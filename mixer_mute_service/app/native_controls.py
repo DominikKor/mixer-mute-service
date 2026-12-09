@@ -350,6 +350,16 @@ def _visca_tcp(host: str, port: int, payload: bytes) -> None:
         raise NativeControlError(f"VISCA camera {host} unreachable") from exc
 
 
+def visca_reachable(host: str, port: int, timeout: float = 1.5) -> bool:
+    """Whether the camera's VISCA port takes a connection. Nothing is sent:
+    the connection is closed right away (Startklar-Check, app/preflight.py)."""
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
 def _obs_request(host: str, port: int, request_type: str, request_data: Optional[dict] = None) -> dict:
     """One request on a fresh OBS WebSocket connection. Raises
     NativeControlError when OBS is unreachable or rejects the request."""

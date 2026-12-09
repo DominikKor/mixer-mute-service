@@ -243,6 +243,10 @@ class FakeDevices:
         self._check_up("cameras", f"VISCA camera {host}")
         log.info("FAKE VISCA %s %s", host, payload.hex())
 
+    def visca_reachable(self, host, port, timeout=1.5):
+        # The Startklar-Check only connects (nothing is sent).
+        return "cameras" not in self.down
+
     def obs(self, host, port, request_type, request_data=None):
         self._check_up("obs", "OBS")
         data = request_data or {}
@@ -490,6 +494,7 @@ def install_fakes() -> FakeDevices:
     native.artnet_status = fakes.artnet_status
     native._post_beamer_form = fakes.beamer_form
     native._visca_tcp = fakes.visca
+    native.visca_reachable = fakes.visca_reachable
     native._obs_request = fakes.obs
 
     def obs_batch(host, port, requests):

@@ -351,7 +351,53 @@ erreichbar.
 Jede Agent-PC-Zeile hat zusaetzlich eine eigene, bestaetigungspflichtige
 **Herunterfahren**-Taste.
 
+## Startklar-Check
+
+Die Taste **Startklar?** im Kopf des Programms prueft alles vor dem
+Gottesdienst und zeigt eine Liste nach Bereichen: gruen (in Ordnung), gelb
+(Warnung), rot (Problem), grau (nicht geprueft, mit Grund). Jeder Eintrag
+nennt den Grund und einen Hinweis; ein Eintrag mit › fuehrt zum Bereich oder
+scrollt das Programm zum betroffenen Programmpunkt. Oben steht die
+Zusammenfassung („Alles startklar“ / „3 Warnungen, 1 Problem“) mit der Uhrzeit,
+**Nochmal prüfen** fragt erneut. Alle Bereiche laufen gleichzeitig mit eigenem
+Zeitlimit (je 4,5 s); jeder erscheint, sobald seine Antwort da ist.
+
+**Der Check liest nur.** Er schickt nichts ans Pult, schaltet keine OBS-Szene,
+aendert kein Licht und keinen Beamer und startet nichts auf den PCs. Er nutzt,
+was der Dienst schon weiss, und reine Abfragen: OBS nur `Get*`-Anfragen (alles
+andere wird vor dem Senden abgewiesen), Display Service nur `/info` ohne
+Audioquellen, Shellys nur `Switch.GetStatus`, Art-Net nur ArtPoll, Kameras nur
+ein TCP-Verbindungsaufbau zum VISCA-Port (nichts gesendet).
+
+| Bereich | Geprueft |
+| --- | --- |
+| Mischpult | Verbindung, Zustands-Dump auf der aktuellen Verbindung, kein Panic, keine Sperre (`block_reason`), jede im Programm verwendete Mute Gruppe mit allen Kanalwerten bekannt (sonst rot: sie schaltet nur ganz oder gar nicht) |
+| Programm | Lieder in der Bibliothek, Bibelstellen in der Uebersetzung, Action Buttons, Steuerungstasten und Licht-Presets vorhanden, Startzeiten plausibel (Luecke ueber 3 h, ueber 8 h insgesamt, heute schon gestartet), Punkte ohne Mute Gruppe (gelb, nur zur Info) |
+| OBS | erreichbar, die Szenen des Programms (Kamera-Szenen, „Cam N Live“, OBS-Tasten) vorhanden, „Bibel (Mixer)“ in den verwendeten Szenen |
+| Kameras | erreichbar (rot, wenn das Programm ihre Presets nutzt), Presets benannt, Kamerabilder auf der Seite bereit |
+| Display-PCs | Display Service erreichbar, Version und Funktionen neu genug, mpv / yt-dlp vorhanden, wo gebraucht |
+| Licht und Beamer | Raumlicht-Kreise erreichbar und Zustand, Buehnenlicht (Art-Net) antwortet, kein zweiter Sender |
+| Dienst | Version, laufendes oder fehlgeschlagenes Update, nicht gestartete Funktionen |
+
+**Nicht geprueft** (grau), weil es nur durch Handeln ginge: der Beamer (er nimmt
+nur Befehle an; gezeigt wird der gemerkte Zustand), Dateien auf den PCs (der
+Display Service kann es nicht sagen, ohne sie zu oeffnen), in der Kamera
+gespeicherte Presets (nicht abfragbar; nur benannte sind bekannt), ein neueres
+Release auf GitHub, die Online-Bibel, mpv / yt-dlp kurz nach dem Start des
+Display Service.
+
 ## Endpoints
+
+### Startklar-Check
+
+- `GET /preflight` – alle Bereiche: `{status, summary: {ok, warn, bad,
+  unchecked, text}, checked_at, duration_ms, areas: [{id, title, section,
+  status, items: [{id, status, title, detail, hint, section, row}]}]}`.
+  `status` ist `ok`, `warn`, `bad` oder `unchecked`; `section` ist der Bereich
+  der Seite, `row` ein Programmpunkt. Liest nur (siehe oben).
+- `GET /preflight?area=<id>` – nur ein Bereich (`mixer`, `program`, `obs`,
+  `cameras`, `pcs`, `lights`, `service`); die Seite fragt alle gleichzeitig.
+  Ein unbekannter Bereich gibt 404.
 
 ### Beamer hide/unhide
 

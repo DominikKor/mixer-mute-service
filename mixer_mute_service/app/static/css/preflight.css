@@ -1,0 +1,94 @@
+/* Startklar-Check (js/preflight.js): the key in the Programm head and its
+   window. Colours: the page's colour language (css/shell.css --c-*): green
+   in order, amber warning, red problem, grey not checked. */
+
+/* The key: a dot in the colour of the last result (none before the first run). */
+button.preflight-key { position: relative; }
+.preflight-key-dot { display: none; width: 9px; height: 9px; border-radius: 50%; margin-left: 2px; }
+button.preflight-key[data-status] .preflight-key-dot { display: inline-block; }
+button.preflight-key[data-status="ok"] .preflight-key-dot { background: var(--c-live); box-shadow: 0 0 6px rgba(62,224,127,.8); }
+button.preflight-key[data-status="warn"] .preflight-key-dot { background: var(--c-warn); box-shadow: 0 0 6px rgba(255,191,77,.8); }
+button.preflight-key[data-status="bad"] .preflight-key-dot { background: var(--c-bad); box-shadow: 0 0 6px rgba(255,75,58,.8); }
+/* A narrow Programm (desktop 1280 px, two columns): the key keeps its shield
+   only, 44 x 44, so the head stays one line; the dot sits on the shield. */
+@container section (max-width: 680px) {
+  button.preflight-key { width: 44px; padding: 0; justify-content: center; }
+  button.preflight-key .preflight-key-label { display: none; }
+  button.preflight-key .plus-icon { width: 20px; height: 20px; }
+  button.preflight-key[data-status] .preflight-key-dot { position: absolute; top: 7px; right: 7px; margin: 0; }
+}
+
+/* The window: up to three columns of areas (desktop, iPad landscape), two
+   upright, one on a narrow window; never wider than the
+   screen; the list scrolls inside, head and keys stay. */
+dialog.preflight-dialog { width: min(1260px, calc(100vw - 32px)); max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); overflow: hidden; }
+.preflight-dialog .update-body { max-height: calc(100vh - 34px); max-height: calc(100dvh - 34px); box-sizing: border-box; min-height: 0; }
+.preflight-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.preflight-time { font: 600 12px/1.3 var(--mono); color: var(--muted); }
+.preflight-summary {
+  display: flex; align-items: center; gap: 10px; flex-wrap: wrap; min-height: 44px; padding: 8px 14px;
+  border-radius: 6px; border: 1px solid #000; background: var(--lcd-bg); box-shadow: var(--lcd-shadow);
+  font-size: 17px; font-weight: 800; color: var(--lcd-text);
+}
+.preflight-summary::before { content: ""; flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--c-off); }
+.preflight-summary.s-ok { color: #8ff5b4; }
+.preflight-summary.s-ok::before { background: var(--c-live); box-shadow: 0 0 8px rgba(62,224,127,.9); }
+.preflight-summary.s-warn { color: #ffd68a; }
+.preflight-summary.s-warn::before { background: var(--c-warn); box-shadow: 0 0 8px rgba(255,191,77,.9); }
+.preflight-summary.s-bad { color: #ff9a8e; }
+.preflight-summary.s-bad::before { background: var(--c-bad); box-shadow: 0 0 8px rgba(255,75,58,.9); }
+.preflight-summary.s-pending::before { animation: preflight-pulse 1s ease-in-out infinite alternate; }
+.preflight-unchecked { font-size: 13px; font-weight: 600; color: var(--muted); }
+.preflight-progress { height: 4px; border-radius: 2px; background: #0b0d10; overflow: hidden; }
+.preflight-progress[hidden] { display: none; }
+.preflight-progress > span { display: block; height: 100%; width: 0; background: var(--accent); transition: width .2s ease-out; }
+.preflight-note { margin: 0; font-size: 12px; color: var(--muted); }
+
+/* Areas: two columns where they fit (desktop, iPad landscape and portrait),
+   one on a narrow window. */
+.preflight-areas {
+  flex: 1 1 auto; min-height: 0; overflow: auto; -webkit-overflow-scrolling: touch; overscroll-behavior: contain;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 380px), 1fr)); gap: 12px; align-content: start;
+}
+.preflight-area { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 10px; border-radius: 7px; border: 1px solid #000; background: rgba(0,0,0,.18); }
+.preflight-area-head {
+  display: flex; align-items: center; gap: 8px; margin: 0; font-size: 11px; font-weight: 800; letter-spacing: .16em;
+  text-transform: uppercase; color: var(--title);
+}
+.preflight-wait { min-height: 44px; display: flex; align-items: center; padding: 0 8px; font-size: 13px; color: var(--muted); }
+.preflight-items { display: flex; flex-direction: column; gap: 4px; }
+.preflight-item {
+  display: flex; align-items: flex-start; gap: 10px; width: 100%; min-height: 44px; padding: 8px 10px; box-sizing: border-box;
+  border-radius: 5px; border: 1px solid transparent; background: rgba(255,255,255,.025); color: var(--text);
+  font: inherit; text-align: left; line-height: 1.35;
+}
+button.preflight-item { cursor: pointer; border-color: #000; background: linear-gradient(to bottom, #262a32, #20242b); }
+button.preflight-item:hover { border-color: #3a4150; }
+.preflight-item.s-warn { box-shadow: inset 3px 0 0 var(--c-warn); }
+.preflight-item.s-bad { box-shadow: inset 3px 0 0 var(--c-bad); }
+.preflight-text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.preflight-title { font-size: 14px; font-weight: 700; }
+.preflight-detail { font-size: 12px; color: #b5bcc8; }
+.preflight-hint { font-size: 12px; color: var(--muted); font-style: italic; }
+.preflight-go { flex: none; align-self: center; font-size: 22px; line-height: 1; color: var(--muted); }
+
+/* Status mark: colour AND sign (✓ ! ✕ –), so it reads without colour too. */
+.preflight-badge {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%;
+  font-size: 13px; font-weight: 900; line-height: 1; color: #0b0d10; background: var(--c-off);
+}
+.preflight-item .preflight-badge { margin-top: 1px; }
+.preflight-badge.s-ok { background: var(--c-live); }
+.preflight-badge.s-warn { background: var(--c-warn); }
+.preflight-badge.s-bad { background: var(--c-bad); color: #fff; }
+.preflight-badge.s-unchecked { background: var(--c-off); color: #e6e8ec; }
+.preflight-badge.s-pending { background: transparent; border: 2px solid var(--c-off); border-top-color: var(--accent); box-sizing: border-box; animation: preflight-spin .8s linear infinite; }
+@keyframes preflight-spin { to { transform: rotate(360deg); } }
+@keyframes preflight-pulse { from { opacity: .35; } to { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) {
+  .preflight-badge.s-pending, .preflight-summary.s-pending::before { animation: none; }
+}
+
+/* The program row an item jumped to lights up for a moment. */
+tr.preflight-flash > td { animation: preflight-flash 1.6s ease-out 1; }
+@keyframes preflight-flash { 0%, 30% { background-color: rgba(79,156,255,.28); } 100% { background-color: transparent; } }

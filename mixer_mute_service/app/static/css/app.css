@@ -395,6 +395,8 @@ body:not(.stage-on) .page {
 body.stage-on .col { display: none; }
 /* Programm fills its column: head and cue bar stay, the rows scroll. */
 .col-program > .panel { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; margin-top: 10px; }
+/* The head never shrinks under its keys (they may wrap to a second line). */
+.col-program > .panel > .panel-head { flex: none; }
 .col-program #program-body { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; padding-bottom: 0; }
 /* No negative side margin here: the column would then be 2 px wider than
    its box and the iPad could wobble sideways. */

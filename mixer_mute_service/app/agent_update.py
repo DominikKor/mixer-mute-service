@@ -86,9 +86,10 @@ def client_pc(request: Request) -> str:
     return "127.0.0.1" if address.is_loopback else host
 
 
-async def _agent_info(request: Request, target: str) -> dict:
+async def _agent_info(request: Request, target: str, audio: bool = True) -> dict:
     """What the agent at target is: missing, too old for the self-update, or
-    a version."""
+    a version. audio=False sends no audio sources (the Startklar-Check only
+    asks: the agent's list of sources to copy stays as it is)."""
     latest = _version(request)
     base = {"pc": target, "latest": latest}
     cfg = request.app.state.cfg.desktop_display
@@ -97,7 +98,8 @@ async def _agent_info(request: Request, target: str) -> dict:
     if not target or not display_agent.allowed_target(target):
         return {**base, "present": False, "reason": "no display agent on this device"}
     try:
-        answer = await display_agent.call(cfg, target, "/info", {"audio": audio_sources(request, target)},
+        answer = await display_agent.call(cfg, target, "/info",
+                                          {"audio": audio_sources(request, target)} if audio else {},
                                           timeout=2.0)
     except display_agent.AgentError as exc:
         if exc.agent_status == 404:

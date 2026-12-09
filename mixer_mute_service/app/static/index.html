@@ -12,6 +12,7 @@
 <link rel="stylesheet" href="css/bible.css?v=__BUILD_ID__" />
 <link rel="stylesheet" href="css/program-live.css?v=__BUILD_ID__" />
 <link rel="stylesheet" href="css/shell.css?v=__BUILD_ID__" />
+<link rel="stylesheet" href="css/preflight.css?v=__BUILD_ID__" />
 </head>
 <body>
 <header>
@@ -55,6 +56,7 @@
   <div class="panel-head">
     <h2 class="section-title">Programm</h2>
     <div class="panel-tools">
+      <button id="preflight-btn" type="button" class="add-key preflight-key" aria-label="Startklar-Check" title="Startklar-Check: alles vor dem Gottesdienst prüfen (liest nur, ändert nichts)"><svg class="plus-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.3-7.5 9.5-4.3-1.2-7.5-4.9-7.5-9.5V6z"/><path d="M8.5 12.2l2.4 2.4 4.6-4.8"/></svg><span class="preflight-key-label">Startklar?</span><span class="preflight-key-dot" aria-hidden="true"></span></button>
       <button id="program-template-btn" class="add-key" title="Programm als Vorlage speichern oder eine Vorlage mit den Liedern des Tages anwenden"><svg class="plus-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>Vorlagen…</button>
       <input id="program-import-file" type="file" accept=".json,application/json" hidden>
       <button id="program-add-btn" class="add-key primary-add"><svg class="plus-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>Programmpunkt</button>
@@ -908,6 +910,23 @@
 </div>
 
 
+<!-- Startklar-Check: the key in the Programm head (js/preflight.js, GET /preflight). Reads only. -->
+<dialog id="preflight-dialog" class="update-dialog preflight-dialog" aria-labelledby="preflight-title">
+  <div class="update-body">
+    <div class="preflight-head">
+      <h3 id="preflight-title">Startklar-Check</h3>
+      <span id="preflight-time" class="preflight-time"></span>
+    </div>
+    <div id="preflight-summary" class="preflight-summary" role="status" aria-live="polite"></div>
+    <div id="preflight-progress" class="preflight-progress" hidden><span></span></div>
+    <p class="preflight-note">Liest nur: am Pult, in OBS, am Licht, am Beamer und auf den PCs ändert sich nichts. Ein Eintrag mit › führt zum Bereich.</p>
+    <div id="preflight-areas" class="preflight-areas"></div>
+    <div class="update-actions">
+      <button type="button" id="preflight-again">Nochmal prüfen</button>
+      <button type="button" id="preflight-close" class="primary">Schließen</button>
+    </div>
+  </div>
+</dialog>
 <!-- Hilfe: opened by the "M" in the header or the ? key (js/shell.js) -->
 <dialog id="help-dialog" class="update-dialog help-dialog" aria-labelledby="help-title">
   <div class="update-body">
@@ -966,6 +985,7 @@
 <script src="js/lights.js?v=__BUILD_ID__"></script>
 <script src="js/bible.js?v=__BUILD_ID__"></script>
 <script src="js/program-live.js?v=__BUILD_ID__"></script>
+<script src="js/preflight.js?v=__BUILD_ID__"></script>
 <script src="js/channel-views.js?v=__BUILD_ID__"></script>
 <script src="js/main.js?v=__BUILD_ID__"></script>
 </body>
