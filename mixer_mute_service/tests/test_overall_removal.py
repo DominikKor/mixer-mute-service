@@ -18,6 +18,7 @@ from unittest.mock import patch
 
 from app import actions
 from app.companion_buttons import (
+    _NATIVE_CATALOG_V15_IDS,
     COMPANION_BUTTONS, COMPANION_BUTTONS_BY_ID, DEFAULT_CATEGORIES, CompanionButtonStore, is_overall_id,
 )
 from app.program_items import ProgramItemStore
@@ -93,7 +94,7 @@ class CatalogTests(unittest.TestCase):
             path = Path(folder) / "buttons.json"
             store = CompanionButtonStore(path, COMPANION_BUTTONS)
             stored = json.loads(path.read_text(encoding="utf-8"))
-        self.assertEqual(stored["native_catalog_version"], 14)
+        self.assertEqual(stored["native_catalog_version"], 15)
         self.assertEqual([c["id"] for c in stored["categories"]], ["beamer", "obs"])
         self.assertEqual(store.removed_overall_keys, [])
 
@@ -103,7 +104,7 @@ class MigrationTests(unittest.TestCase):
         stored = v11_store()
         with self.assertLogs("mixer.companion_buttons", "INFO") as logs:
             store, again, migrated = migrate(stored)
-        self.assertEqual(migrated["native_catalog_version"], 14)
+        self.assertEqual(migrated["native_catalog_version"], 15)
         removed = {"native-overall-predigt", "native-overall-gebet", "native-overall-ende", RUNS_OVERALL["id"]}
         # Everything else stays exactly as it was, in its order.
         self.assertEqual(migrated["buttons"], [b for b in stored["buttons"] if b["id"] not in removed])
@@ -136,7 +137,8 @@ class MigrationTests(unittest.TestCase):
         stored = {"categories": deepcopy(DEFAULT_CATEGORIES) + [OWN_CATEGORY],
                   "buttons": [deepcopy(GROUP_KEY)], "native_catalog_version": 12}
         _store, _again, migrated = migrate(stored)
-        self.assertEqual(migrated["buttons"], [GROUP_KEY])
+        # Only the Bible keys of v15 are added
+        self.assertEqual([b for b in migrated["buttons"] if b["id"] not in _NATIVE_CATALOG_V15_IDS], [GROUP_KEY])
 
 
 ROW_STEPS = ["key:native-overall-predigt", "qr", "key:native-obs-cam1-live", f"key:{RUNS_OVERALL['id']}", "@song"]
@@ -304,8 +306,8 @@ class SharedBehaviourTests(unittest.IsolatedAsyncioTestCase):
         for button_id in ("native-obs-picture", "native-obs-cam1-live"):
             await actions.press_native(request, button_id, COMPANION_BUTTONS_BY_ID[button_id]["native_action"])
         self.assertEqual(len(cancelled), 2)
-        # "Bibeltext live" never cuts: a camera cut a row still waits for goes on.
-        for button_id in ("native-obs-cam1-toggle", "beamer-hide", "native-obs-bible-live"):
+        # "Bibel ein/aus" never cuts: a camera cut a row still waits for goes on.
+        for button_id in ("native-obs-cam1-toggle", "beamer-hide", "native-bible-toggle"):
             await actions.press_native(request, button_id, COMPANION_BUTTONS_BY_ID[button_id]["native_action"])
         self.assertEqual(len(cancelled), 2, "keys that do not change the program leave it alone")
 

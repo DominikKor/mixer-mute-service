@@ -390,8 +390,7 @@ async def close_profile(state, profile_id: str) -> tuple:
     if profile.kind == "audio":
         return {"ok": False, "reason": "audio profiles use the audio stop"}, 400
     if is_bible(profile.path):
-        from .api.bible import close_key  # api imports this module
-        return await close_key(state, profile_id)
+        return {"ok": False, "reason": "Bibeltext-Tasten gibt es nicht mehr (Bibel → Ausgaben)"}, 410
     tracker: Optional[ShownProfiles] = getattr(state, "shown_profiles", None)
     starts = [profile_id]
     if tracker is not None:

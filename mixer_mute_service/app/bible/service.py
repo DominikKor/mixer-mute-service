@@ -35,6 +35,7 @@ MIXER_SOURCE = "Bibel (Mixer)"
 LEGACY_SOURCE = "BibleShow"
 OVERLAY_MODES = ("mixer", "bibleshow")
 LAYOUTS = tuple(BUDGETS)
+RECENT = 8                # passages kept as "zuletzt gezeigt"
 LONG_POLL_SECONDS = 8.0   # short, so a service restart never waits long for an open overlay page
 
 
@@ -43,7 +44,9 @@ class BibleService:
         self.library = Library(data_dir / "bibles")
         self._settings_path = data_dir / "bible_settings.json"
         self.settings = {"translation": None, "overlay": "mixer", "layout": "lower", "numbers": True,
-                         "outputs": bible_outputs.default_outputs()}
+                         "outputs": bible_outputs.default_outputs(),
+                         # one-time steps done (app/api/bible.py): OBS items enabled, Bibeltext keys moved
+                         "obs_items_on": False, "keys_migrated": False}
         stored = {}
         try:
             stored = read_json(self._settings_path, dict) if self._settings_path.exists() else {}
@@ -65,10 +68,14 @@ class BibleService:
         self.page = 0
         self.setup = 0
         self.translation_name = ""
-        self.screens: List[str] = []   # Desktop keys showing the page on a display agent
-        # "Bibeltext live" is on: the outputs show the passage (OBS also
-        # tells by itself, app/api/bible.py set_live).
+        self.screens: List[str] = []   # unused since the Bibeltext keys are gone (kept for old callers)
+        # A passage is shown: every output that is not switched off for the
+        # moment (``off``, output keys of app/bible/outputs.py) shows it. OBS
+        # by the overlay page itself (it is transparent otherwise), the
+        # monitors through their agents (app/api/bible.py apply_live).
         self.on_air = False
+        self.off: set = set()
+        self.recent: List[str] = []    # the passages shown last, newest first
         self.agent_shown: dict = {}    # PC -> how its Bible windows were shown ("bible" / "song")
         self.source_row: Optional[str] = None
         self._changed = asyncio.Event()
@@ -106,6 +113,12 @@ class BibleService:
         self.setup += 1
         self._bump()
         return self.status()
+
+    def remember(self, flag: str) -> None:
+        """A one-time step is done (saved; the panels need not know)."""
+        new = {**self.settings, flag: True}
+        write_json_atomic(self._settings_path, new)
+        self.settings = new
 
     def translation(self) -> Optional[Translation]:
         """The chosen translation, else Schlachter 2000, else the first installed one, else None."""
@@ -199,6 +212,8 @@ class BibleService:
         self.value, self.pages, self.page = found["value"], found["pages"], 0
         self.translation_name = found["translation"]
         self.source_row = source_row
+        if self.on_air:
+            self._note_recent()
         self._bump()
         log.info("Bible live: %s (%d page%s)", "; ".join(found["references"]), len(self.pages), "" if len(self.pages) == 1 else "s")
         return self.live()
@@ -214,9 +229,29 @@ class BibleService:
         return self.live()
 
     def set_on_air(self, shown: bool) -> None:
+        if shown and self.value:
+            self._note_recent()
         if shown != self.on_air:
             self.on_air = shown
             self._bump()
+
+    def _note_recent(self) -> None:
+        self.recent = [self.value, *[v for v in self.recent if v != self.value]][:RECENT]
+
+    def set_off(self, key: str, off: bool) -> None:
+        """An output left out for the moment (the chips of the live bar), or back."""
+        changed = (key in self.off) != off
+        if off:
+            self.off.add(key)
+        else:
+            self.off.discard(key)
+        if changed:
+            self._bump()
+
+    def obs_shows(self) -> bool:
+        """The OBS overlay page shows the passage (else it is transparent)."""
+        return (self.on_air and self.current() is not None and self.overlay_mode() == "mixer"
+                and bible_outputs.obs_output(self.outputs()) is not None and bible_outputs.OBS not in self.off)
 
     def clear(self) -> dict:
         self.value, self.pages, self.page, self.screens, self.source_row = "", [], 0, [], None
@@ -254,6 +289,10 @@ class BibleService:
             "layout": self.settings["layout"], "numbers": self.settings["numbers"], "on_air": self.on_air,
             "setup": self.setup,   # settings or translations changed: panels read /bible/status again
             "screens": list(self.screens), "row": self.source_row,
+            "obs": self.obs_shows(), "off": sorted(self.off), "recent": list(self.recent),
+            "targets": [{"key": bible_outputs.key(o), "kind": o["kind"], "mode": o["mode"],
+                         **({"ip": o["ip"], "monitor": o["monitor"]} if o["kind"] == bible_outputs.SCREEN else {})}
+                        for o in self.outputs()],
         }
 
     async def wait(self, after: int, timeout: float = LONG_POLL_SECONDS) -> dict:

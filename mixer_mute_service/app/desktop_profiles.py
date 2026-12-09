@@ -73,6 +73,8 @@ def validate_profile(profile: DesktopProfileConfig) -> None:
     # Before the early returns below: no special type may carry mixer channels.
     if profile.kind != "audio" and profile.mixer_channels:
         raise ProfileEditError("mixer channels are only used for audio profiles")
+    if is_bible(profile.path):   # the Bible text is shown on the Bible outputs (Bibel → Ausgaben)
+        raise ProfileEditError("Bibeltext-Tasten gibt es nicht mehr: Bibel → Einstellungen → Ausgaben")
     if is_clock(profile.path) or is_bible(profile.path) or is_web_url(profile.path):
         # The agent's own clock, the live Bible page in the agent's song
         # window, or a web page in the agent's browser window.
@@ -88,7 +90,7 @@ def validate_profile(profile: DesktopProfileConfig) -> None:
             raise ProfileEditError("arguments are only used for programs")
         if profile.fade:
             raise ProfileEditError("fading is only used for audio profiles")
-        if fixed and profile.monitors and not is_bible(profile.path):   # the Bible page: on as many as wanted
+        if fixed and profile.monitors:
             raise ProfileEditError(f"{what} shows on one monitor")
         return
     if profile.mission_spotlight and not profile.path:

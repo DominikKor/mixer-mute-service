@@ -21,7 +21,6 @@ from pydantic import ValidationError
 
 from ..camera_program import CAMERAS, DEFAULT_WAIT_SECONDS, obs_scene_names
 from ..bible.errors import BibleError
-from ..companion_buttons import BIBLE_LIVE_ID, COMPANION_BUTTONS_BY_ID
 from ..actions import (
     program_area_problems,
     program_conflict_error,
@@ -39,9 +38,8 @@ from ..row_files import (KEY_PREFIX, STEP_BIBLE, STEP_FREEZE, STEP_SONG, STEP_UN
 from ..models import ProgramItemRequest, ShortcutRequest
 from ..program_file import Names, annotate, resolve
 from ..native_controls import NativeControlError
-from .bible import add_key_monitors, send_screens, show_key
+from .bible import add_key_monitors, apply_live, bible_weiter, bible_weiter_state, send_screens
 from ..fade_mutes import hold_for_row
-from ..profile_kind import is_bible
 from ..profile_stops import program_starts, running_steps, stop_previous, stop_started
 from ..program_items import ProgramItemError, retired_group_faders, unlink_shortcut
 from ..responses import fail, respond, unwrap
@@ -332,9 +330,8 @@ async def program_obs_scenes():
 @router.post("/program/items/{item_id}/bible/show")
 async def show_program_bible(item_id: str, request: Request, body: dict = Body(...)):
     """One of a row's references (its key under the Bibel field, or its chip
-    in the Bibel panel) live at once: on every output of the Bibel settings
-    ("Bibeltext live" set to on) and on the screens of the row's Bibeltext
-    Desktop keys. Best effort: ok while one output shows it."""
+    in the Bibel panel) shown at once on every output that is on. Best
+    effort: ok while one output shows it."""
     reference = body.get("reference") if isinstance(body, dict) else None
     if not isinstance(reference, str) or not reference.strip():
         return fail("reference is required", 400)
@@ -348,11 +345,6 @@ async def show_program_bible(item_id: str, request: Request, body: dict = Body(.
         await service.show(reference.strip(), item_id)
     except BibleError as exc:
         return fail(str(exc), 400)
-    service.screens = _bible_screens(request, item)
-    if service.overlay_mode() != "mixer":   # BibleShow: our text is not used; the row's keys only
-        failures = await send_screens(request)
-        live = service.live()
-        return fail("; ".join(failures), 503, **live) if failures else {"ok": True, **live}
     answer, status = await _bible_on_air(request)
     live = service.live()
     extra = {k: answer[k] for k in ("outputs", "warning") if k in answer}
@@ -361,26 +353,11 @@ async def show_program_bible(item_id: str, request: Request, body: dict = Body(.
     return {"ok": True, **live, **extra}
 
 
-def _bible_step_profile(request: Request, step) -> Optional[str]:
-    """The Desktop key a row step shows its Bible passage through: a
-    Bibeltext key (type "bible", app/profile_kind.py). Picture keys show
-    their own picture, also in a row with a passage."""
-    profile = request.app.state.cfg.desktop_display.profiles.get(step) if isinstance(step, str) else None
-    return step if profile is not None and is_bible(profile.path) else None
-
-
-def _bible_screens(request: Request, item: dict) -> list:
-    """The row's Bibeltext keys: they show its passage."""
-    return list(dict.fromkeys(step for step in item.get("desktop") or [] if _bible_step_profile(request, step)))
-
-
 async def _bible_on_air(request: Request):
     """Row step "Bibeltext" (the one Bible step of a row): the passage on
-    every Bible output at once through the "Bibeltext live" key set to shown
-    (OBS in the scene on air, never a cut; the monitors of Bibel →
-    Ausgaben). Best effort; refused only when no output shows it."""
-    action = COMPANION_BUTTONS_BY_ID[BIBLE_LIVE_ID]["native_action"]
-    return await press_native(request, BIBLE_LIVE_ID, {**action, "set": True})
+    every Bible output that is on, at once (app/api/bible.py apply_live).
+    Best effort; refused only when no output shows it."""
+    return await apply_live(request.app.state, True)
 
 
 @router.get("/program/status")
@@ -439,8 +416,9 @@ async def reset_program(request: Request):
 @router.post("/program/next")
 async def play_next_program_item(request: Request, body: Optional[dict] = Body(None)):
     """Weiter. While the running row's song is on screen: its next slide,
-    after the last one black (the window stays); the press after that
-    starts the next row. With {"expected_next_id": id} a row is started
+    after the last one black (the window stays); then, while the row's
+    Bible text is shown: its next page, after the last one hidden; the
+    press after that starts the next row. With {"expected_next_id": id} a row is started
     only if it is still the next one; with {"expected_step": key} (GET
     /program/status "weiter") only if Weiter is still in that state: a
     double tap, or a second device, then neither skips a row nor a slide."""
@@ -454,6 +432,10 @@ async def play_next_program_item(request: Request, body: Optional[dict] = Body(N
         current = await store.get(status["current_id"]) if status["current_id"] else None
         # The running row's song first: every slide, then black (app/songs.py song_weiter).
         answer = await song_weiter(request, (current or {}).get("song"), expected_step)
+        if answer is not None:
+            return answer
+        # Then its Bible text, while shown: every page, then hidden (bible_weiter).
+        answer = await bible_weiter(request, status["current_id"], expected_step)
         if answer is not None:
             return answer
         if status["next_id"] is None:
@@ -474,6 +456,8 @@ def _weiter_view(request: Request, status: dict, current: Optional[dict]) -> dic
     ("slide": the slide it shows; "row": next_id). The page and a remote send
     "key" back as "expected_step" with POST /program/next."""
     state = song_weiter_state(request.app.state.songs, (current or {}).get("song"))
+    if state is None:
+        state = bible_weiter_state(getattr(request.app.state, "bible", None), status["current_id"])
     if state is not None:
         return state
     songs = request.app.state.songs
@@ -736,16 +720,15 @@ async def _run_content(request, item, problems, guarded, done, linked_actions, r
     service = getattr(state, "bible", None)
 
     async def bible_live():
-        """The row's passage live, once per start: the overlay's first page,
-        and the page for the row's Bibeltext keys."""
+        """The row's passage chosen, once per start (its first page); shown
+        at once while a passage is shown."""
         if "task" not in bible:
             if service is None:
                 raise BibleError("Bibelanzeige nicht verfügbar")
 
             async def show():
                 await service.show(item["bible"], item.get("id"))
-                service.screens = _bible_screens(request, item)
-                if service.on_air:   # "Bibeltext live" is on: the outputs show the new passage
+                if service.on_air:   # a passage is shown: the outputs show the new one
                     await send_screens(request)
             bible["task"] = asyncio.ensure_future(show())
         await bible["task"]
@@ -758,12 +741,9 @@ async def _run_content(request, item, problems, guarded, done, linked_actions, r
             return
         done("bible", True)
 
-    # A row with a passage puts it live at its start (the operator then shows
-    # it with "Bibeltext live" or the step "@bible"); its Bibeltext keys show it.
-    # A row without one leaves the passage, but no longer on the last row's screens.
+    # A row with a passage chooses it at its start (shown by its step
+    # "Bibeltext", a verse key or "Bibel ein/aus"); a row without one leaves it.
     bible_task = asyncio.ensure_future(guarded("bible", load_bible)) if item.get("bible") else None
-    if bible_task is None and service is not None and service.source_row not in (None, item.get("id")):
-        service.screens = []
 
     async def run_step(step: str):
         if step == STEP_BIBLE:
@@ -773,15 +753,6 @@ async def _run_content(request, item, problems, guarded, done, linked_actions, r
                 except BibleError as exc:
                     return {"ok": False, "reason": str(exc)}, 400
             return await _bible_on_air(request)
-        if _bible_step_profile(request, step):
-            # A Bibeltext key shows the row's passage (or, in a row without
-            # one, the passage that is live); every other key its own file.
-            if item.get("bible"):
-                try:
-                    await bible_live()
-                except BibleError as exc:
-                    return {"ok": False, "reason": str(exc)}, 400
-            return await show_key(request, step)
         if is_via(step):
             return await run_via(request, step)
         if is_file_action(step):

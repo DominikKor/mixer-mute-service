@@ -1,0 +1,328 @@
+"""The Bible text, "Antippen ist live" (app/api/bible.py, app/bible/service.py,
+static/overlay/bible.html, app/companion_buttons.py v15).
+
+Verifies:
+- OBS in studio mode with "Duplicate Scene" (its program is a copy of the
+  scene, a switched item would show only in the preview until the next
+  transition): showing and hiding never switch anything in OBS; the overlay
+  page shows the passage or is transparent ("obs" of /bible/live). Items
+  the old key left hidden are enabled once (said, logged, remembered);
+  "OBS einrichten" adds the source enabled and enables hidden ones.
+- Choosing a passage shows it at once on every output; a new one replaces
+  it; "Ausblenden" hides it everywhere and keeps it; "Bibel ein/aus" shows
+  the last one again; paging; recently shown passages; nothing to show or
+  no output is refused.
+- The chips: an output left out for the moment (not saved) follows at once.
+- Companion v15: "Bibel ein/aus", "Bibel ◀ / ▶"; the old Bible keys are
+  aliases of "Bibel ein/aus".
+- Bibeltext keys are gone: at start their monitors become outputs and the
+  keys are deleted (logged); the type is refused.
+- The agent gets the page in a form it takes (numbers, marks).
+
+The display agents and OBS are faked; nothing leaves the process.
+"""
+
+import json
+import unittest
+from copy import deepcopy
+from pathlib import Path
+from unittest.mock import patch
+
+from tests.helpers import require_tk
+from tests.test_bible_overlay import FakeObs
+from tests.test_bible_rows import BEAMER_PC, BIBLE_KEY, PROFILES, STREAMING_PC, Fixture
+
+from app.bible.service import LEGACY_SOURCE, MIXER_SOURCE
+
+tkinter = require_tk()
+if tkinter is not None:
+    from desktop_agent import show_image_agent as agent
+else:
+    agent = None
+
+OVERLAY = Path(__file__).resolve().parents[1] / "app" / "static" / "overlay" / "bible.html"
+WRITES = ("SetSceneItemEnabled", "SetCurrentProgramScene", "SetCurrentPreviewScene", "TriggerStudioModeTransition")
+
+
+class StudioObs(FakeObs):
+    """OBS in studio mode with "Duplicate Scene": the program output is a
+    copy of the scene taken at the last transition; switching an item
+    changes the scene (seen in the preview), not that copy."""
+
+    def __init__(self, enabled=False):
+        super().__init__()
+        for scene in ("Cam 1", "Cam 2"):
+            self.items[scene].append({"sceneItemId": 30, "sourceName": MIXER_SOURCE, "sceneItemEnabled": enabled})
+        self.inputs[MIXER_SOURCE] = {"kind": "browser_source", "settings": {}}
+        self.transition()
+
+    def transition(self):
+        self.copy = deepcopy(self.items[self.program])
+
+    def handle(self, request_type, data):
+        if request_type == "TriggerStudioModeTransition":
+            self.log.append((request_type, data or {}))
+            return {}
+        return super().handle(request_type, data)
+
+    def on_program(self, source=MIXER_SOURCE):
+        return next((i["sceneItemEnabled"] for i in self.copy if i["sourceName"] == source), None)
+
+    def writes(self):
+        return [kind for kind, _ in self.log if kind in WRITES]
+
+
+class Live(Fixture):
+    obs_enabled = False
+
+    def __init__(self, test, install=True):
+        super().__init__(test, install)
+        self.obs = StudioObs(self.obs_enabled)
+
+    def outputs(self, value):
+        r = self.client.put("/bible/settings", json={"outputs": value})
+        self.test.assertEqual(r.status_code, 200, r.text)
+
+    def post(self, path, body=None):
+        return self.client.post(path, json=body if body is not None else {})
+
+    def press(self, button_id):
+        return self.client.post(f"/companion/buttons/{button_id}/press")
+
+    def overlay_shows(self):
+        """What the overlay page draws: the passage only with "obs" true."""
+        live = self.live()
+        return live["current"] is not None and live["obs"] is not False
+
+
+class LiveObs(Live):
+    obs_enabled = True
+
+
+class StudioModeTests(unittest.TestCase):
+    def test_on_air_without_switching_anything_in_obs(self):
+        with Live(self) as f:
+            f.outputs([{"kind": "obs", "mode": "lower"}])
+            with self.assertLogs("mixer.bible", "INFO") as logs:
+                r = f.post("/bible/show", {"ref": "Joh 3,16"})
+            self.assertEqual(r.status_code, 200, r.text)
+            # Once: the items the old key left hidden are enabled for good (said and logged)
+            self.assertIn("einmalig", r.json()["warning"])
+            self.assertIn("enabled for good", "\n".join(logs.output))
+            self.assertEqual({s: f.obs.shown(s, MIXER_SOURCE) for s in ("Cam 1", "Cam 2")}, {"Cam 1": True, "Cam 2": True})
+            self.assertTrue(f.state.bible.settings["obs_items_on"])
+            self.assertFalse(f.obs.on_program(), "OBS's own copy until the operator's next cut")
+            f.obs.transition()
+            before = len(f.obs.log)
+            # From now on: shown and hidden by the page alone, on air at once
+            for _ in range(2):
+                self.assertTrue(f.overlay_shows())
+                self.assertEqual(f.post("/bible/hide").status_code, 200)
+                self.assertFalse(f.overlay_shows())
+                r = f.post("/bible/toggle")
+                self.assertEqual((r.status_code, r.json()["shown"]), (200, True), r.text)
+                self.assertNotIn("warning", r.json())
+            self.assertTrue(f.obs.on_program())
+            self.assertEqual([k for k, _ in f.obs.log[before:] if k in WRITES], [], "nothing switched in OBS")
+            self.assertEqual(f.obs.sent("SetCurrentProgramScene"), [], "never a cut")
+
+    def test_set_up_obs_never_switches_at_all(self):
+        with LiveObs(self) as f:
+            f.outputs([{"kind": "obs", "mode": "full"}])
+            r = f.post("/bible/show", {"ref": "Ps 23"})
+            self.assertEqual((r.status_code, "warning" in r.json()), (200, False), r.text)
+            self.assertTrue(f.overlay_shows())
+            f.post("/bible/page", {"delta": 1})
+            f.post("/bible/hide")
+            self.assertEqual(f.obs.writes(), [])
+            # The old way (switching the item) only reaches OBS's preview copy: the cause of the report
+            f.obs.handle("SetSceneItemEnabled", {"sceneName": "Cam 2", "sceneItemId": 30, "sceneItemEnabled": False})
+            self.assertEqual((f.obs.shown("Cam 2", MIXER_SOURCE), f.obs.on_program()), (False, True))
+
+    def test_scene_on_air_without_the_source(self):
+        with LiveObs(self) as f:
+            f.obs.program = "PC2"
+            f.outputs([{"kind": "obs", "mode": "lower"}])
+            r = f.post("/bible/show", {"ref": "Ps 23"})
+            self.assertEqual(r.status_code, 503)
+            self.assertIn("hat keine Quelle", r.json()["reason"])
+            self.assertFalse(r.json()["on_air"], "shown nowhere: nothing changed")
+            # With a monitor as well: shown there, OBS said
+            f.outputs([{"kind": "obs", "mode": "lower"}, {"kind": "screen", "ip": BEAMER_PC, "monitor": 1, "mode": "full"}])
+            r = f.post("/bible/show", {"ref": "Ps 23"})
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertIn("hat keine Quelle", r.json()["warning"])
+
+    def test_obs_setup_adds_the_source_enabled(self):
+        with Live(self) as f:
+            f.obs.items["PC2"] = []
+            plan = f.client.get("/bible/obs-setup").json()
+            self.assertTrue({"enable", "add"} <= {s["do"] for s in plan["steps"]}, plan)
+            with patch("app.api.bible._from_this_pc", return_value=True):
+                r = f.post("/bible/obs-setup", {"plan": plan["id"]})
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertEqual({s: f.obs.shown(s, MIXER_SOURCE) for s in ("Cam 1", "Cam 2", "PC2")},
+                             {"Cam 1": True, "Cam 2": True, "PC2": True})
+            self.assertTrue(f.state.bible.settings["obs_items_on"])
+
+    def test_the_overlay_page_is_transparent_unless_shown_on_obs(self):
+        page = OVERLAY.read_text(encoding="utf-8")
+        self.assertIn("const page = state.obs === false ? null : state.current;", page)
+
+
+class TapIsLiveTests(unittest.TestCase):
+    OUTPUTS = [{"kind": "obs", "mode": "lower"},
+               {"kind": "screen", "ip": BEAMER_PC, "monitor": 1, "mode": "lower"},
+               {"kind": "screen", "ip": BEAMER_PC, "monitor": 2, "mode": "full"}]
+
+    def test_choosing_shows_at_once_and_replaces(self):
+        with LiveObs(self) as f:
+            f.outputs(self.OUTPUTS)
+            r = f.post("/bible/show", {"ref": "Ps 23"})
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertEqual((r.json()["on_air"], r.json()["obs"], r.json()["recent"]), (True, True, ["Ps 23"]))
+            (pc, payload), = f.sent("/bible")
+            self.assertEqual((pc, payload["screens"]), (BEAMER_PC, [{"monitor": 1, "band": True},
+                                                                    {"monitor": 2, "band": False}]))
+            page = payload["page"]
+            self.assertEqual((page["label"], page["part"], page["numbers"]), ("Psalm 23,1–2", 1, True))
+            self.assertEqual(page["parts"], f.live()["pages"])
+            self.assertEqual(page["verses"][0]["n"], 1)
+            if agent is not None:
+                self.assertTrue(agent._valid_bible_request(payload), payload)
+            # A new choice replaces the one shown
+            f.agent.clear()
+            r = f.post("/bible/show", {"ref": "Joh 3,16"})
+            self.assertEqual([p["page"]["label"] for _, p in f.sent("/bible")], ["Johannes 3,16"])
+            self.assertEqual(r.json()["recent"], ["Joh 3,16", "Ps 23"])
+            self.assertEqual(r.json()["value"], "Joh 3,16")
+
+    def test_hide_toggle_paging_and_the_companion_keys(self):
+        with LiveObs(self) as f:
+            f.outputs(self.OUTPUTS)
+            f.post("/bible/show", {"ref": "Ps 23"})
+            f.agent.clear()
+            r = f.post("/bible/hide")
+            self.assertEqual((r.status_code, r.json()["on_air"], r.json()["obs"], r.json()["value"]),
+                             (200, False, False, "Ps 23"), "hidden, the passage stays")
+            self.assertEqual(f.sent("/bible"), [(BEAMER_PC, {"action": "hide"})])
+            # "Bibel ein/aus": the last passage again, then hidden
+            f.agent.clear()
+            r = f.press("native-bible-toggle")
+            self.assertEqual((r.status_code, r.json()["shown"]), (200, True), r.text)
+            self.assertEqual(len(f.sent("/bible")), 1)
+            # "Bibel ▶ / ◀" page on every output
+            f.agent.clear()
+            self.assertEqual(f.press("native-bible-next").status_code, 200)
+            self.assertEqual([p["page"]["label"] for _, p in f.sent("/bible")], ["Psalm 23,3–4"])
+            self.assertEqual(f.live()["page"], 1)
+            last = f.live()["pages"] - 1
+            f.post("/bible/page", {"index": last})
+            self.assertEqual(f.press("native-bible-next").status_code, 409, "the last page")
+            self.assertEqual(f.press("native-bible-prev").status_code, 200)
+            self.assertEqual(f.live()["page"], last - 1)
+            # The old Bible keys are "Bibel ein/aus"
+            for old in ("native-obs-bible-live", "native-obs-bible-cam1", "native-obs-bible-cam2"):
+                before = f.live()["on_air"]
+                r = f.press(old)
+                self.assertEqual((r.status_code, f.live()["on_air"]), (200, not before), old)
+            self.assertEqual(f.obs.sent("SetCurrentProgramScene"), [])
+
+    def test_the_chips_leave_an_output_out_for_the_moment(self):
+        with LiveObs(self) as f:
+            f.outputs(self.OUTPUTS)
+            f.post("/bible/show", {"ref": "Ps 23"})
+            self.assertEqual([o["key"] for o in f.live()["targets"]], ["obs", f"{BEAMER_PC}:1", f"{BEAMER_PC}:2"])
+            f.agent.clear()
+            r = f.post("/bible/output", {"key": f"{BEAMER_PC}:2", "on": False})
+            self.assertEqual((r.status_code, r.json()["off"]), (200, [f"{BEAMER_PC}:2"]))
+            (pc, payload), = f.sent("/bible")
+            self.assertEqual(payload["screens"], [{"monitor": 1, "band": True}], "monitor 2 closes, 1 stays")
+            f.agent.clear()
+            f.post("/bible/output", {"key": f"{BEAMER_PC}:1", "on": False})
+            self.assertEqual(f.sent("/bible"), [(BEAMER_PC, {"action": "hide"})])
+            f.post("/bible/output", {"key": "obs", "on": False})
+            self.assertFalse(f.live()["obs"], "the overlay page goes transparent")
+            # Nothing on: a new choice is refused; an output back on shows the passage at once
+            self.assertEqual(f.post("/bible/show", {"ref": "Joh 3,16"}).status_code, 409)
+            f.agent.clear()
+            f.post("/bible/output", {"key": f"{BEAMER_PC}:2", "on": True})
+            self.assertEqual([p.get("screens") for _, p in f.sent("/bible")], [[{"monitor": 2, "band": False}]])
+            self.assertEqual(f.post("/bible/output", {"key": "1.2.3.4:1", "on": False}).status_code, 404)
+            self.assertEqual(f.post("/bible/output", {"key": "obs"}).status_code, 400)
+            self.assertEqual(len(f.client.get("/bible/status").json()["settings"]["outputs"]), 3, "not saved")
+
+    def test_nothing_to_show(self):
+        with LiveObs(self) as f:
+            r = f.post("/bible/toggle")
+            self.assertEqual(r.status_code, 409)
+            self.assertIn("Erst eine Bibelstelle", r.json()["reason"])
+            f.outputs([])
+            r = f.post("/bible/show", {"ref": "Ps 23"})
+            self.assertEqual(r.status_code, 409)
+            self.assertIn("Keine Ausgabe", r.json()["reason"])
+
+
+class CatalogV15Tests(unittest.TestCase):
+    def test_keys_and_aliases(self):
+        from app.companion_buttons import (BUTTON_ALIASES, COMPANION_BUTTONS_BY_ID, COMPANION_BUTTONS,
+                                           CompanionButtonStore, DEFAULT_CATEGORIES)
+        self.assertEqual({COMPANION_BUTTONS_BY_ID[k]["label"] for k in
+                          ("native-bible-toggle", "native-bible-prev", "native-bible-next")},
+                         {"Bibel ein/aus", "Bibel ◀", "Bibel ▶"})
+        for old in ("native-obs-bible-live", "native-obs-bible-cam1", "native-obs-bible-cam2"):
+            self.assertEqual(BUTTON_ALIASES[old], "native-bible-toggle")
+        import tempfile
+        old_live = {"id": "native-obs-bible-live", "label": "Bibeltext live", "kind": "native", "category_id": "obs",
+                    "native_action": {"type": "obs-overlay-toggle", "scene": "@live", "source": "@bibel"}}
+        own = {"id": "user-1", "label": "Bibel", "category_id": "obs", "kind": "companion",
+               "target_button_id": "native-obs-bible-live"}
+        for version, buttons in ((14, [old_live, own]), (13, [dict(old_live, id="native-obs-bible-cam1",
+                                                                       label="Bibel Cam1 Beamer")])):
+            with self.subTest(version=version), tempfile.TemporaryDirectory() as name:
+                path = Path(name) / "buttons.json"
+                path.write_text(json.dumps({"categories": deepcopy(DEFAULT_CATEGORIES), "buttons": deepcopy(buttons),
+                                            "native_catalog_version": version}), encoding="utf-8")
+                CompanionButtonStore(path, COMPANION_BUTTONS)
+                stored = json.loads(path.read_text(encoding="utf-8"))
+                CompanionButtonStore(path, COMPANION_BUTTONS)   # twice: nothing more happens
+                self.assertEqual(json.loads(path.read_text(encoding="utf-8")), stored)
+                ids = [b["id"] for b in stored["buttons"]]
+                self.assertEqual(stored["native_catalog_version"], 15)
+                self.assertEqual(ids[0], "native-bible-toggle", "in the old key's place")
+                self.assertEqual(ids.count("native-bible-toggle"), 1)
+                self.assertTrue({"native-bible-prev", "native-bible-next"} <= set(ids))
+                self.assertFalse({"native-obs-bible-live", "native-obs-bible-cam1"} & set(ids))
+                self.assertEqual(stored["buttons"][0]["native_action"], {"type": "bible-toggle"})
+                if version == 14:
+                    self.assertEqual(next(b for b in stored["buttons"] if b["id"] == "user-1")["target_button_id"],
+                                     "native-bible-toggle")
+
+
+class OldKeys(Live):
+    profiles = PROFILES + BIBLE_KEY
+
+
+class BibleKeyMigrationTests(unittest.TestCase):
+    def test_keys_become_outputs_and_are_deleted(self):
+        with self.assertLogs("mixer.bible", "INFO") as logs:
+            with OldKeys(self) as f:
+                outputs = f.client.get("/bible/status").json()["settings"]["outputs"]
+                self.assertIn({"kind": "screen", "ip": BEAMER_PC, "monitor": 2, "mode": "full"}, outputs)
+                self.assertNotIn("bibel", {p["id"] for p in f.client.get("/desktop/profiles").json()["profiles"]})
+                self.assertNotIn("bible:", (f.folder / "config.yaml").read_text(encoding="utf-8"))
+                # The type is refused
+                r = f.client.post("/desktop/profiles", json={"id": "b", "title": "B", "type": "bible",
+                                                             "target_ip": BEAMER_PC, "monitor": 1})
+                self.assertEqual(r.status_code, 400)
+                r = f.client.post("/desktop/profiles", json={"id": "b", "title": "B", "kind": "image", "path": "bible:",
+                                                             "target_ip": BEAMER_PC, "monitor": 1})
+                self.assertEqual(r.status_code, 400)
+                self.assertIn("Bibeltext-Tasten gibt es nicht mehr", r.json()["reason"])
+        text = "\n".join(logs.output)
+        self.assertIn("Bibeltext key bibel: monitor 2 on 192.168.188.11 is now a Bible output", text)
+        self.assertIn("Bibeltext key bibel deleted", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

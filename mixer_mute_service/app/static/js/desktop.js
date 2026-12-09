@@ -18,12 +18,13 @@ const PROFILE_FORM = { mode: "create", id: null, idTouched: false, type: "path",
 // The key types of the dialog (app/profile_kind.py PROFILE_TYPES). Only
 // "path" asks for a path; the others are kept in the service's fields
 // ("clock:" / "bible:" / mission_spotlight), never typed or shown.
-const PROFILE_TYPES = ["path", "spotlight", "clock", "bible"];
+// "bible" is gone: the Bible text's monitors are set in Bibel → Einstellungen → Ausgaben.
+const PROFILE_TYPES = ["path", "spotlight", "clock"];
 const PROFILE_TYPE_INFO = {
   path: { title: "", hint: "Eine Datei auf dem Ziel-PC oder ein Link (Webseite, YouTube-Ton); die Art ergibt sich aus dem Pfad." },
   spotlight: { title: "Mission Spotlight", hint: "Zeigt das Video der aktuellen Woche aus dem Mission-Spotlight-Ordner (für alle Spotlight-Tasten gleich)." },
   clock: { title: "Uhrzeit", hint: null },   // CLOCK_HINT
-  bible: { title: "Bibeltext", hint: "Zeigt die Bibelstelle, die gerade live ist, auf den gewählten Monitoren (auch mehreren) im Aussehen der Liedanzeige: als Bauchbinde oder Vollbild, wie der Monitor unter Bibel → Ausgaben eingestellt ist (sonst Vollbild). Blättern und Leeren folgen; Stop blendet sie aus." },
+  bible: { title: "Bibeltext", hint: "Zeigt die Bibelstelle, die gerade live ist (Bibel oder Programmzeile), im Liedfenster und im Aussehen der Liedanzeige. Blättern und Leeren folgen; Stop blendet sie aus." },
 };
 const MAX_MONITORS = 5;
 const KIND_INFO = {
@@ -175,14 +176,11 @@ function setRadio(groupEl, attr, value) {
 const PROFILE_DOCUMENT_RE = /\.(pdf|pptx?|pptm|ppsx?|ppsm|odp|docx?|docm|odt|rtf)$/i;
 
 function profileMultiMonitor() {
-  // The clock shows on one monitor; the Bible page on as many as wanted; a
-  // Spotlight image may show on several (its path is not known here, so a
-  // document cannot).
-  if (PROFILE_FORM.type === "bible") return true;
-  if (PROFILE_FORM.type === "clock") return false;
+  // The clock and the Bible page show on one monitor; a Spotlight image may
+  // show on several (its path is not known here, so a document cannot).
+  if (PROFILE_FORM.type === "clock" || PROFILE_FORM.type === "bible") return false;
   if (PROFILE_FORM.type === "spotlight") return PROFILE_FORM.kind === "image";
-  if (isBiblePath($("pf-path").value)) return true;
-  if (isClockPath($("pf-path").value)) return false;
+  if (isClockPath($("pf-path").value) || isBiblePath($("pf-path").value)) return false;
   return PROFILE_FORM.kind === "image"
     || (PROFILE_FORM.kind === "file" && PROFILE_DOCUMENT_RE.test($("pf-path").value.trim()));
 }
@@ -274,10 +272,8 @@ function syncProfileForm() {
   }
   $("pf-args-wrap").hidden = kind !== "program";
   $("pf-display-row").hidden = kind === "audio";
-  // The Bible page: no window position and no Vollbild switch (each monitor
-  // shows it as Bauchbinde or Vollbild as set in Bibel → Ausgaben).
+  // The Bible page fills the song window on its monitor: no window position.
   $("pf-position-field").hidden = type === "bible";
-  $("pf-fullscreen-label").hidden = $("pf-fullscreen-switch").hidden = type === "bible";
   $("pf-fade-row").hidden = kind !== "audio";
   const fade = $("pf-fade").checked;
   $("pf-fade-text").textContent = fade ? "Ein" : "Aus";

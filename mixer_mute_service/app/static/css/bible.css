@@ -1,5 +1,6 @@
-/* Bibel section (js/bible.js): the overlay screen on the left, typing,
-   paging and the Cam keys on the right; one column in a narrow section. */
+/* Bibel section (js/bible.js): the live bar (what is on air, paging,
+   Ausblenden, the outputs), the passages of the running row and the
+   recent ones, typing, then the book picker. A tap shows at once. */
 .bible-hint {
   display: flex; align-items: center; justify-content: space-between; gap: 10px 14px; flex-wrap: wrap;
   margin-bottom: 12px; padding: 8px 8px 8px 14px; border-radius: 8px;
@@ -8,31 +9,28 @@
 .bible-hint[hidden] { display: none; }
 .bible-hint button { min-height: 44px; }
 
-.bible-live {
-  display: grid; grid-template-columns: minmax(280px, 1fr) minmax(0, 1.15fr); gap: 14px; align-items: start;
-  padding: 12px; border-radius: 8px; border: 1px solid #08090b; background: var(--panel-bg); box-shadow: var(--panel-shadow);
+.bible-livebar {
+  display: grid; grid-template-columns: 64px minmax(0, 1fr) 64px auto; grid-template-areas: "prev now next hide" "outs outs outs outs";
+  gap: 10px; align-items: center; padding: 12px; border-radius: 8px; margin-bottom: 10px;
+  border: 1px solid #08090b; background: var(--panel-bg); box-shadow: var(--panel-shadow);
 }
-@container section (max-width: 852px) { .bible-live { grid-template-columns: minmax(0, 1fr); } }
+.bible-livebar.on-air { border-color: #b3271b; box-shadow: 0 0 0 1px #b3271b, 0 0 18px rgba(231,76,60,.25); }
+#bible-prev { grid-area: prev; } #bible-next { grid-area: next; }
+.bible-now { grid-area: now; min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 4px; text-align: center; }
+.bible-now-label { max-width: 100%; font-size: 26px; font-weight: 800; line-height: 1.15; color: #fff; overflow-wrap: anywhere; }
+.bible-livebar:not(.on-air) .bible-now-label { color: #7d8693; font-weight: 700; }
+.bible-now-page { font: 700 13px/1 var(--mono); color: #9aa3b2; letter-spacing: .06em; }
+.bible-now-page:empty { display: none; }
+button.bible-big { min-height: 64px; min-width: 64px; font-size: 22px; font-weight: 800; }
+button.bible-hide { grid-area: hide; padding: 0 18px; font-size: 15px; letter-spacing: .04em; white-space: nowrap; }
+.bible-outs { grid-area: outs; display: flex; flex-wrap: wrap; gap: 6px; }
+.bible-outs:empty { display: none; }
+button.bible-out { min-height: 44px; padding: 0 14px; font-size: 13px; font-weight: 700; border-radius: 22px; }
+button.bible-out[aria-pressed="true"] { box-shadow: inset 0 0 0 2px #3ee07f; color: #fff; }
+button.bible-out[aria-pressed="false"] { opacity: .6; text-decoration: line-through; }
+.bible-out-mode { margin-left: 6px; font-size: 11px; font-weight: 600; opacity: .75; }
 
-/* The overlay page itself, over a stand-in for the camera picture. */
-.bible-screen {
-  position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 6px; border: 1px solid #000;
-  background:
-    radial-gradient(ellipse 60% 70% at 32% 38%, rgba(120,128,142,.35), transparent 70%),
-    radial-gradient(ellipse 50% 60% at 74% 30%, rgba(92,84,70,.35), transparent 70%),
-    linear-gradient(to bottom, #2a2f37, #15181d);
-}
-.bible-frame { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: transparent; pointer-events: none; }
-.bible-tag {
-  position: absolute; left: 8px; top: 8px; padding: 4px 8px; border-radius: 4px;
-  font: 800 10px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase;
-  color: #9aa3b2; background: rgba(0,0,0,.55);
-}
-.bible-tag.live { color: #fff; background: #b3271b; box-shadow: 0 0 10px rgba(231,76,60,.5); }
-.bible-tag.preview { color: #fff; background: #2f68b0; }
-
-.bible-side { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
-.bible-entry { display: flex; gap: 8px; }
+.bible-entry { display: flex; gap: 8px; margin-top: 10px; }
 .bible-entry input { flex: 1; min-width: 0; min-height: 48px; font-size: 17px; }
 .bible-entry input[aria-invalid="true"] { border-color: #b3271b; box-shadow: 0 0 0 1px rgba(231,76,60,.5); }
 .bible-entry select.bible-translation {
@@ -40,39 +38,31 @@
   text-overflow: ellipsis;
 }
 .bible-entry button { min-height: 48px; min-width: 96px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
-.bible-status { min-height: 20px; font-size: 13px; line-height: 1.35; color: var(--muted); overflow-wrap: anywhere; }
+.bible-status { min-height: 20px; margin: 6px 0 4px; font-size: 13px; line-height: 1.35; color: var(--muted); overflow-wrap: anywhere; }
 .bible-status.err { color: #ff8576; font-weight: 600; }
 .bible-status.preview { color: #8fc1ff; }
-.bible-status.live { color: #7ff0a8; }
 
-.bible-refs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+/* The running row's passages big at the top, the recent ones below. */
+.bible-refs { display: flex; flex-direction: column; gap: 8px; }
 .bible-refs[hidden] { display: none; }
-.bible-refs-label { font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--label); margin-right: 2px; }
-.bible-refs-label:not(:first-child) { margin-left: 8px; }
+.bible-refs-group { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.bible-refs-label { flex: 0 0 100%; font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--label); }
 button.bible-ref { min-height: 44px; max-width: 100%; padding: 0 12px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-button.bible-ref.row { box-shadow: inset 0 0 0 1px rgba(241,196,15,.55); }
-button.bible-ref.current { box-shadow: inset 0 0 0 2px #3ee07f; color: #fff; }
+button.bible-ref.row { min-height: 60px; padding: 0 20px; font-size: 18px; box-shadow: inset 0 0 0 1px rgba(241,196,15,.55); }
+button.bible-ref.current { box-shadow: inset 0 0 0 2px #e74c3c; color: #fff; }
 
-.bible-controls { display: grid; grid-template-columns: 1fr auto 1.6fr; align-items: center; gap: 8px; }
-.bible-controls button { min-height: 52px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; font-size: 12px; }
-.bible-pos { min-width: 54px; text-align: center; font: 700 13px/1 var(--mono); color: #8d96a3; }
-
-.bible-onair { display: grid; grid-template-columns: 1fr minmax(96px, auto); gap: 8px; }
-.bible-onair button.companion-key { min-height: 64px; font-size: 13px; }
-.bible-cam-state { display: block; margin-top: 3px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: none; opacity: .8; }
-.bible-onair #bible-clear { min-height: 64px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; font-size: 12px; }
-
-.bible-pages { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; }
+.bible-pages { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 6px; margin-bottom: 10px; }
 .bible-pages[hidden] { display: none; }
 button.bible-page { min-height: 44px; padding: 4px 10px; font-size: 12px; font-weight: 700; text-align: left; line-height: 1.25; }
-button.bible-page.current { border-color: #3ee07f; box-shadow: 0 0 0 1px #3ee07f, 0 0 10px rgba(62,224,127,.3); color: #fff; }
+button.bible-page.current { border-color: #e74c3c; box-shadow: 0 0 0 1px #e74c3c, 0 0 10px rgba(231,76,60,.3); color: #fff; }
 
 @container section (max-width: 559px) {
+  .bible-livebar { grid-template-columns: 56px minmax(0, 1fr) 56px; grid-template-areas: "prev now next" "hide hide hide" "outs outs outs"; }
+  .bible-now-label { font-size: 20px; }
   .bible-entry { flex-wrap: wrap; }
   .bible-entry input { flex: 1 1 100%; }
   .bible-entry select.bible-translation { flex: 1 1 0; width: auto; }
   .bible-entry button { flex: 1 1 0; }
-  .bible-controls { grid-template-columns: 1fr auto 1.4fr; }
 }
 
 /* Book picker (BibleShow-like): books by genre colour, AT and NT apart,
@@ -91,7 +81,6 @@ span.bp-crumb { padding: 0 6px; font-weight: 800; color: #fff; }
 .bp-sep { color: var(--muted); }
 button.bp-whole { flex: 0 0 auto; padding: 0 12px; font-weight: 700; }
 button.bp-whole[aria-pressed="true"] { border-color: var(--sel-border); background: var(--sel-bg); box-shadow: var(--sel-glow); color: #fff; }
-button.bp-live { flex: 0 0 auto; min-width: 88px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
 .bp-bar [hidden] { display: none; }
 .bp-hint { min-height: 18px; margin: 4px 0 8px; font-size: 12px; color: var(--muted); }
 
@@ -129,7 +118,7 @@ button.bp-live { flex: 0 0 auto; min-width: 88px; font-weight: 800; letter-spaci
 @container section (max-width: 559px) {
   .bp-bar { flex-wrap: wrap; }
   .bp-crumbs { flex: 1 1 calc(100% - 60px); }
-  button.bp-whole, button.bp-live { flex: 1 1 0; }
+  button.bp-whole { flex: 1 1 0; }
 }
 
 /* Settings dialog */

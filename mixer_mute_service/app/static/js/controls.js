@@ -244,6 +244,8 @@ function obsKeyRole(info) {
   }
   if (!action) return {};
   if (action.type === "obs-transition-adjust") return { transition: true };
+  // "Bibel ein/aus": red while the Bible text is on air (GET /obs/status "bible").
+  if (action.type === "bible-toggle") return { overlay: { scene: "@live", source: "@bibel" } };
   // The Bibel keys: whether their text is visible (GET /obs/status, overlays).
   if (action.type === "obs-overlay-toggle" && action.scene && action.source) {
     return { overlay: { scene: action.scene, source: action.source } };
@@ -285,7 +287,6 @@ function applyObsStatus() {
     else if (shown) key.setAttribute("aria-description", "Bibeltext eingeblendet, Szene nicht live");
     else key.removeAttribute("aria-description");
   }
-  if (typeof syncBibleCamKeys === "function") syncBibleCamKeys();   // js/bible.js
   const ms = status && status.transition ? status.transition.duration_ms : null;
   for (const key of document.querySelectorAll("button.companion-key[data-obs-transition]")) {
     if (typeof ms === "number") key.dataset.value = `${ms} ms`;

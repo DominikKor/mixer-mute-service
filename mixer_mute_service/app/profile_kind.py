@@ -54,7 +54,7 @@ CLOCK_PATH = "clock:"
 # A key that shows the live Bible page (app/api/bible.py). Only the service
 # reads it: the page goes to the agent's song window (/song), never /display.
 BIBLE_PATH = "bible:"
-PROFILE_TYPES = ("path", "spotlight", "clock", "bible")
+PROFILE_TYPES = ("path", "spotlight", "clock")   # "bible": gone, moved into the Bible outputs
 _WEB_URL_RE = re.compile(r"https?://[^\s\"<>]+", re.IGNORECASE)
 MAX_URL = 2000
 
@@ -144,7 +144,6 @@ def type_fields(profile_type: str, stored: Optional[dict] = None) -> dict:
     dialog (no path from the user).
 
     - clock: "clock:", an image (the agent's own clock);
-    - bible: "bible:", an image (the live Bible page in the song window);
     - spotlight: the week's file from the folder in the settings. A new
       Spotlight key opens it as a file (the week's video: the agent plays a
       video in mpv, anything else opens with its Windows app). A key that
@@ -154,8 +153,6 @@ def type_fields(profile_type: str, stored: Optional[dict] = None) -> dict:
     """
     if profile_type == "clock":
         return {"path": CLOCK_PATH, "kind": "image", "mission_spotlight": False}
-    if profile_type == "bible":
-        return {"path": BIBLE_PATH, "kind": "image", "mission_spotlight": False}
     if profile_type == "spotlight":
         if stored and stored.get("mission_spotlight") and stored.get("kind") in ("image", "audio", "file"):
             return {"path": stored.get("path") or "", "kind": stored["kind"], "mission_spotlight": True}

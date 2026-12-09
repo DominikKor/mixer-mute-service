@@ -174,7 +174,6 @@ function renderCameraControls() {
       </div>`;
     setCameraRenaming(cam, CAMERA_RENAMING.has(cam));
   }
-  renderCameraBibleKey();
   // New Live/Bibel keys get their colour now, not at the next poll.
   if (typeof applyObsStatus === "function") applyObsStatus();
 }
@@ -182,15 +181,12 @@ function renderCameraControls() {
 // ---- Live keys of a camera, and the one Bibeltext key ----------------------
 // Shortcuts to the Steuerung keys "Cam N Live" and "Bibeltext live": the
 // same key IDs, pressed through the same route, coloured by the same OBS
-// status (controls.js applyObsStatus: red = on air, green = preview; the
-// Bibeltext key red while the text shows in the scene on air). The Bible
-// text goes into whatever scene is on air, so there is one key for the
-// section, under the cameras, not one per camera. A key the user removed
-// from Steuerung is not shown here either (it could not be pressed).
+// status (controls.js applyObsStatus: red = on air, green = preview). The
+// Bible text has its own section (js/bible.js), no key here. A key the user
+// removed from Steuerung is not shown here either (it could not be pressed).
 const CAMERA_OBS_KEYS = [
   { kind: "live", id: cam => `native-obs-${cam}-live` },
 ];
-const CAMERA_BIBLE_KEY = "native-obs-bible-live";
 
 function cameraObsKeys(cam) {
   const keys = [];
@@ -201,24 +197,6 @@ function cameraObsKeys(cam) {
     keys.push({ kind, id: info.id, label: info.label, scene: role.scene || null, overlay: role.overlay || null });
   }
   return keys;
-}
-
-// The section's Bibeltext key (null when it is not in Steuerung).
-function cameraBibleKey() {
-  const info = (COMPANION_DATA.buttons || []).find(item => item.id === CAMERA_BIBLE_KEY);
-  if (!info) return null;
-  const role = obsKeyRole(info);
-  return { kind: "bible", id: info.id, label: info.label, scene: null, overlay: role.overlay || null };
-}
-
-function renderCameraBibleKey() {
-  const box = $("camera-bible");
-  const key = document.querySelector(".camera-controls:not([hidden])") ? cameraBibleKey() : null;
-  const signature = JSON.stringify(key);
-  if (box.dataset.signature === signature) return;
-  box.dataset.signature = signature;
-  box.hidden = !key;
-  box.innerHTML = key ? cameraObsKeyHtml(key) : "";
 }
 
 function cameraObsKeyHtml(key) {
@@ -729,7 +707,7 @@ async function deleteDesktopProfile(profileId, anchor) {
 
 const ICON_PRESET_SAVE = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M5 4h11l3 3v13H5z"/><path d="M8 4v5h7V4M8 20v-6h8v6"/></svg>`;
 
-for (const box of [$("camera-grid"), $("camera-bible")]) {
+for (const box of [$("camera-grid")]) {
   box.addEventListener("click", event => {
     const key = event.target.closest("button[data-camera-obs-press]");
     if (key && !key.disabled) pressCameraObsKey(key);

@@ -91,13 +91,13 @@ async def press_native(request: Request, button_id: str, action: dict) -> Result
         camera_program = getattr(request.app.state, "camera_program", None)
         if camera_program is not None:
             camera_program.cancel()
-    bible = getattr(request.app.state, "bible", None)
-    if (action.get("type") == "obs-overlay-toggle" and action.get("source") == "@bibel"
-            and bible is not None and bible.overlay_mode() == "mixer"):
-        # "Bibeltext live" with our own text: on all outputs of the Bibel
-        # settings (OBS and display agent monitors), app/api/bible.py.
-        from .api.bible import set_live  # api imports this module
-        return await set_live(request.app.state, button_id, action)
+    if action.get("type") in ("bible-toggle", "bible-page") or (
+            action.get("type") == "obs-overlay-toggle" and action.get("source") == "@bibel"):
+        # "Bibel ein/aus", "Bibel ◀ / ▶" (and an old "Bibeltext live"
+        # action): the Bible text on every output, app/api/bible.py.
+        from .api.bible import press_bible_key  # api imports this module
+        result, status = await press_bible_key(request.app.state, action)
+        return {**result, "button": button_id}, status
     try:
         result = await request.app.state.native_controls.press(action)
     except NativeControlError as exc:
@@ -166,10 +166,8 @@ async def show_profile(request: Request, profile_id: str) -> Result:
     if profile.kind == "audio":
         return {"ok": False, "reason": "audio profiles use the audio endpoint"}, 400
     if is_bible(profile.path):
-        # The live Bible page in the song window of the key's PC and monitor;
-        # it follows paging and clearing from then on (app/api/bible.py).
-        from .api.bible import show_key  # api imports this module
-        return await show_key(request, profile_id)
+        # Bibeltext keys are gone (moved into the Bible outputs at start).
+        return {"ok": False, "reason": "Bibeltext-Tasten gibt es nicht mehr (Bibel → Ausgaben)"}, 410
     path = profile_path(profile, folder=state_folder(request.app.state))
     if not path:
         return {"ok": False, "reason": NO_FOLDER_REASON}, 409

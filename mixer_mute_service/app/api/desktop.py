@@ -103,7 +103,7 @@ async def _save_profile(request: Request, profile_id: str, body: dict, create: b
     profile_type = body.get("type")
     if profile_type is not None and profile_type not in PROFILE_TYPES:
         return fail(f"type must be one of {', '.join(PROFILE_TYPES)}", 400)
-    if profile_type in ("spotlight", "clock", "bible"):
+    if profile_type in ("spotlight", "clock"):
         # Picked in the dialog: no path from the user (the Spotlight folder
         # is the service's setting); path and kind are fixed by the type.
         if fields.get("path") or fields.get("kind") or fields.get("mission_spotlight") is not None:

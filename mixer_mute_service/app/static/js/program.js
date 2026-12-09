@@ -1376,7 +1376,7 @@ function updateProgramCue() {
   $("program-go-sub").hidden = !said.sub;
   go.setAttribute("aria-label", said.sub ? `Weiter: ${said.title}` : "Weiter");
   go.disabled = weiter.step === "end" || PROGRAM_BUSY.size > 0;
-  if (weiter.step === "slide" || weiter.step === "blank") {
+  if (["slide", "blank", "page", "hide"].includes(weiter.step)) {
     $("program-cue-label").textContent = said.label;
     $("program-cue-title").textContent = said.text;
     count.textContent = "";
@@ -1684,7 +1684,7 @@ async function startProgram(key, path, button) {
   }
 }
 
-// ---- Weiter in the running row's song -------------------------------------------
+// ---- Weiter in the running row's song (and its Bible text) -------------------------
 // While the running row's song is on screen, Weiter (this key, the song
 // dock's, Bild ab, Companion) shows its next slide, after the last one black,
 // and only the press after black starts the next row; PLAY on a row still
@@ -1692,7 +1692,7 @@ async function startProgram(key, path, button) {
 // the page shows what the next press does. Same rules as song_weiter_state
 // and _weiter_view (app/api/program.py), also the "key" sent back as
 // "expected_step".
-function programWeiterState(rowSong, live, slideCount, nextId) {
+function programWeiterState(rowSong, live, slideCount, nextId, rowId, bible) {
   // No song window answers (every screen failed its last request): Weiter
   // goes on to the next row, as the service does (song_screens_down).
   const screens = (live && live.screens) || [];
@@ -1706,6 +1706,16 @@ function programWeiterState(rowSong, live, slideCount, nextId) {
       return { step: "slide", key, slide: slide + (blank ? 0 : 1), slide_count: slideCount };
     }
   }
+  // Then the row's Bible text while shown (bible_weiter_state, app/api/bible.py):
+  // every page, after the last one Ausblenden.
+  if (rowId && bible && bible.on_air && bible.row === rowId && bible.current && bible.pages > 0) {
+    const key = `bible:${rowId}:${bible.version}:${bible.page}`;
+    if (bible.page + 1 < bible.pages) {
+      return { step: "page", key, page: bible.page + 1, page_count: bible.pages,
+        label: (bible.labels || [])[bible.page + 1] || "" };
+    }
+    return { step: "hide", key, page_count: bible.pages };
+  }
   return nextId ? { step: "row", key: `row:${nextId}`, next_id: nextId, ...said } : { step: "end", key: "end", ...said };
 }
 const PROGRAM_SONG_DOWN = "Liedfenster nicht erreichbar – Weiter startet den nächsten Programmpunkt";
@@ -1715,7 +1725,8 @@ function programWeiter() {
   const rowSong = current ? current.song : null;
   const live = SONG_LIVE.song && SONG_LIVE.song_id === rowSong ? SONG_LIVE : null;
   const count = live ? songDisplaySlides(live.song, SONG_SETTINGS || {}).length : 0;
-  return programWeiterState(rowSong, live, count, PROGRAM_STATUS.next_id);
+  const bible = typeof BIBLE !== "undefined" ? BIBLE.live : null;   // js/bible.js
+  return programWeiterState(rowSong, live, count, PROGRAM_STATUS.next_id, current ? current.id : null, bible);
 }
 
 // What the cue bar and the song dock say the next Weiter does:
@@ -1730,6 +1741,14 @@ function programWeiterText(weiter, slides, nextItem) {
   if (weiter.step === "blank") {
     return { label: "Schwarz", text: `Ende des Lieds${row ? " – danach: " + row : ""}`, sub: "Schwarz",
       title: "Bildschirm schwarz (Ende des Lieds); das Liedfenster bleibt" };
+  }
+  if (weiter.step === "page") {
+    return { label: "Nächste Seite", text: `${weiter.page + 1}/${weiter.page_count}${weiter.label ? " · " + weiter.label : ""}`,
+      sub: `Seite ${weiter.page + 1}/${weiter.page_count}`, title: "Nächste Seite des Bibeltexts zeigen" };
+  }
+  if (weiter.step === "hide") {
+    return { label: "Ausblenden", text: `Bibeltext ausblenden${row ? " – danach: " + row : ""}`, sub: "Ausblenden",
+      title: "Bibeltext auf allen Ausgaben ausblenden (Ende der Lesung)" };
   }
   if (weiter.step === "row" && weiter.song_down) {
     return { label: "Liedfenster nicht erreichbar – weiter zum nächsten Punkt", text: row, sub: "Nächster Punkt",
@@ -1747,6 +1766,14 @@ function programWeiterGo() {
 // state, as songAction takes it; true if it was one (no row started).
 function programWeiterSongAnswer(result) {
   const data = result.data || {};
+  // A Bible step (page or Ausblenden): its live state, as the Bibel section takes it.
+  if (data.weiter_step === "page" || data.weiter_step === "hide") {
+    if (data.bible && typeof applyBibleLive === "function") applyBibleLive(data.bible);
+    const problems = [data.reason, data.warning, ...(data.screen_failures || [])].filter(Boolean);
+    if (!result.ok || data.ok === false) toast(`Bibeltext: ${problems.join("; ") || "HTTP " + result.status}`, false);
+    else if (problems.length) toast(`Bibeltext: ${problems.join("; ")}`, false);
+    return true;
+  }
   if (result.ok && data.weiter_step) {
     SONG_LIVE = data;
     SONG_LIVE_STEPS++;

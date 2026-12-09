@@ -1,9 +1,9 @@
-"""Live keys on the camera cards and the one "Bibeltext live" key under them
-(js/cameras.js): shortcuts to the Steuerung keys "Cam N Live" and
-"Bibeltext live". They press the same key IDs through the same route and
-take their colour from the same OBS status as Steuerung (js/controls.js
-applyObsStatus: red on air, green in preview; the Bibel key red while the
-text shows in the scene on air).
+"""Live keys on the camera cards (js/cameras.js): shortcuts to the
+Steuerung keys "Cam N Live". They press the same key IDs through the same
+route and take their colour from the same OBS status as Steuerung
+(js/controls.js applyObsStatus: red on air, green in preview). No Bible key
+in the camera section any more (the Bibel section shows a tapped passage at
+once); the Steuerung key "Bibel ein/aus" is red while the text is on air.
 
 The functions run in quickjs with a few fakes; no service, no OBS.
 Skips without quickjs; with REQUIRE_TK=1 (CI) a missing quickjs is an error.
@@ -76,9 +76,9 @@ class CatalogTests(unittest.TestCase):
             live = COMPANION_BUTTONS_BY_ID[f"native-obs-{cam}-live"]["native_action"]
             self.assertEqual((live["type"], live["scene"]), ("obs-live", scene))
             self.assertNotIn(f"native-obs-{cam}-live", NOT_IN_STEUERUNG_IDS)
-        bible = COMPANION_BUTTONS_BY_ID["native-obs-bible-live"]["native_action"]
-        self.assertEqual((bible["type"], bible["scene"], bible["source"]), ("obs-overlay-toggle", "@live", "@bibel"))
-        self.assertNotIn("native-obs-bible-live", NOT_IN_STEUERUNG_IDS)
+        self.assertEqual(COMPANION_BUTTONS_BY_ID["native-bible-toggle"]["native_action"], {"type": "bible-toggle"})
+        self.assertNotIn("native-obs-bible-live", COMPANION_BUTTONS_BY_ID)
+        self.assertNotIn("CAMERA_BIBLE_KEY", (JS / "cameras.js").read_text(encoding="utf-8"))
 
     def test_pad_layout(self):
         css = CSS.read_text(encoding="utf-8")
@@ -86,7 +86,7 @@ class CatalogTests(unittest.TestCase):
         # Two rows like a keyboard's arrow keys; Live beside them over both rows.
         self.assertIn('grid-template-rows: repeat(2, ', pad)
         self.assertIn('"zout up zin live" "left down right live"', pad)
-        self.assertNotIn("bible", re.sub(r"/\*.*?\*/", "", css[css.index(".camera-ptz {"):css.index(".camera-bible {")], flags=re.S))
+        self.assertNotIn("camera-bible", css)
         self.assertIn('.camera-ptz [data-direction="in"] { grid-area: zin; }', css)
         self.assertIn('.camera-ptz [data-direction="out"] { grid-area: zout; }', css)
 
@@ -104,8 +104,7 @@ class CameraObsKeyTests(unittest.TestCase):
             self.js.eval(js_function(controls, name))
         self.js.eval(js_const(cameras, "CAMERA_OBS_KEYS").replace("const ", "var ", 1))
         self.js.eval(js_const(cameras, "CAMERA_OBS_BUSY").replace("const ", "var ", 1))
-        self.js.eval(js_const(cameras, "CAMERA_BIBLE_KEY").replace("const ", "var ", 1))
-        for name in ("cameraObsKeys", "cameraBibleKey", "cameraObsKeyHtml", "pressCameraObsKey"):
+        for name in ("cameraObsKeys", "cameraObsKeyHtml", "pressCameraObsKey"):
             self.js.eval(js_function(cameras, name))
         self.data(steuerung_buttons())
 
@@ -119,20 +118,16 @@ class CameraObsKeyTests(unittest.TestCase):
     def value(self, expression):
         return json.loads(self.js.eval(f"JSON.stringify({expression})"))
 
-    def test_keys_of_each_camera_and_the_one_bible_key(self):
+    def test_keys_of_each_camera(self):
         self.assertEqual(self.value('cameraObsKeys("cam1")'), [
             {"kind": "live", "id": "native-obs-cam1-live", "label": "Cam 1 Live", "scene": "Cam 1", "overlay": None},
         ])
         self.assertEqual([k["id"] for k in self.value('cameraObsKeys("cam2")')], ["native-obs-cam2-live"])
         self.assertEqual(self.value('cameraObsKeys("cam3")'), [])
-        self.assertEqual(self.value("cameraBibleKey()"), {
-            "kind": "bible", "id": "native-obs-bible-live", "label": "Bibeltext live", "scene": None,
-            "overlay": {"scene": "@live", "source": "@bibel"}})
 
     def test_key_removed_from_steuerung_is_not_shown(self):
-        self.data(steuerung_buttons(drop={"native-obs-cam1-live", "native-obs-bible-live"}))
+        self.data(steuerung_buttons(drop={"native-obs-cam1-live"}))
         self.assertEqual(self.value('cameraObsKeys("cam1")'), [])
-        self.assertIsNone(self.value("cameraBibleKey()"))
 
     def test_renamed_key_keeps_its_label(self):
         buttons = steuerung_buttons()
@@ -144,23 +139,19 @@ class CameraObsKeyTests(unittest.TestCase):
         self.assertIn("Kamera &lt;2&gt; live</button>", html)
 
     def test_markup_carries_the_key_id_and_the_status_role(self):
-        live, bible = self.value('cameraObsKeyHtml(cameraObsKeys("cam1")[0])'), self.value("cameraObsKeyHtml(cameraBibleKey())")
+        live = self.value('cameraObsKeyHtml(cameraObsKeys("cam1")[0])')
         # applyObsStatus colours "button.companion-key[data-obs-...]".
-        for html in (live, bible):
-            self.assertRegex(html, r'class="companion-key native camera-obs-key ')
+        self.assertRegex(live, r'class="companion-key native camera-obs-key ')
         self.assertIn('data-camera-obs-press="native-obs-cam1-live"', live)
         self.assertIn('data-obs-scene="Cam 1"', live)
-        self.assertIn('data-camera-obs-press="native-obs-bible-live"', bible)
-        self.assertIn('data-obs-overlay-scene="@live" data-obs-overlay-source="@bibel"', bible)
-        self.assertNotIn("data-obs-scene", bible)
 
     def test_press_uses_the_steuerung_route(self):
-        for key_id in ("native-obs-cam2-live", "native-obs-bible-live"):
+        for key_id in ("native-obs-cam2-live", "native-obs-cam1-live"):
             self.js.eval(f'var key = new FakeKey({{ cameraObsPress: "{key_id}", label: "X" }}); pressCameraObsKey(key);')
             self.run_jobs()
         self.assertEqual(self.value("REQUESTS"), [
             "POST /companion/buttons/native-obs-cam2-live/press",
-            "POST /companion/buttons/native-obs-bible-live/press",
+            "POST /companion/buttons/native-obs-cam1-live/press",
         ])
         self.assertEqual(self.value("REFRESHES"), 2)   # the cut shows at once
         self.assertFalse(self.value("key.disabled"))
@@ -173,11 +164,14 @@ class CameraObsKeyTests(unittest.TestCase):
         self.assertEqual(self.value("REFRESHES"), 0)
 
     def colours(self, status):
-        # The camera keys as rendered (their data-* attributes), coloured by
-        # the same function and status as Steuerung.
+        # The camera keys as rendered (their data-* attributes) and the
+        # Steuerung key "Bibel ein/aus" (its role from obsKeyRole), coloured
+        # by the same function and status as Steuerung.
         self.js.eval("""
           KEYS = [];
-          cameraObsKeys("cam1").concat(cameraObsKeys("cam2"), [cameraBibleKey()]).forEach(function (k) {
+          var toggle = COMPANION_DATA.buttons.filter(function (b) { return b.id === "native-bible-toggle"; })[0];
+          var bibleKey = { id: "native-obs-bible-live", scene: null, overlay: obsKeyRole(toggle).overlay };
+          cameraObsKeys("cam1").concat(cameraObsKeys("cam2"), [bibleKey]).forEach(function (k) {
             var data = { cameraObsPress: k.id };
             if (k.scene) data.obsScene = k.scene;
             if (k.overlay) { data.obsOverlayScene = k.overlay.scene; data.obsOverlaySource = k.overlay.source; }

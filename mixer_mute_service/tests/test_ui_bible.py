@@ -1,18 +1,17 @@
 """The Bibel section (index.html, js/bible.js, css/bible.css) and the
-overlay page (overlay/bible.html): wired like the other sections, its one
-key is the Steuerung key "Bibeltext live" (same ID, "@live" and "@bibel",
-so applyObsStatus colours it), every key a finger can reach is at least 44
-px high, no Lower Third is left in the UI, and the screen shows the preview
-while one is there and the live page otherwise. The book picker
-(BibleShow-like): books by genre with AT and NT apart, chapters, verses (one
-tap a verse, a second tap a range, "Ganzes Kapitel"), breadcrumb and back;
-the choice fills the reference field. The outputs in the settings: OBS
-and the monitors of one PC, each Aus / Bauchbinde / Vollbild (tall enough,
-one tap sets one output, another PC takes the monitors with it); the key
-takes its live colour from the service when OBS is no output.
+overlay page (overlay/bible.html): wired like the other sections; "Antippen
+ist live": the live bar (what is on air, "Seite x/y", ◀ ▶, ✕ Ausblenden,
+„Kein Bibeltext“ while nothing shows, one chip per output that toggles it
+for the moment), no preview screen, no "Live" / "Leeren" / "Bibeltext
+live" key; every key a finger can reach is at least 44 px high, no Lower
+Third is left in the UI. The book picker (BibleShow-like): books by genre
+with AT and NT apart, chapters, verses (a verse tap shows it, a second tap
+the range, "Ganzes Kapitel"), breadcrumb and back. The outputs in the
+settings: OBS and the monitors of one PC, each Aus / Bauchbinde / Vollbild.
+"Bibel ein/aus" in Steuerung takes the live colour from the service.
 
-bibleFrameState and the picker run in quickjs; skips without quickjs
-(REQUIRE_TK=1: error).
+The live bar texts, the chips and the picker run in quickjs; skips without
+quickjs (REQUIRE_TK=1: error).
 """
 
 import json
@@ -46,15 +45,31 @@ class MarkupTests(unittest.TestCase):
         self.assertEqual(scripts[-1], "main")
         self.assertIn('href="css/bible.css?v=__BUILD_ID__"', HTML)
         self.assertIn("initBible();", (STATIC / "js" / "main.js").read_text(encoding="utf-8"))
-        self.assertIn('src="overlay/bible.html?preview"', HTML)
 
-    def test_the_key_is_the_steuerung_key(self):
-        keys = re.findall(r'data-bible-cam="([^"]+)" data-obs-overlay-scene="([^"]+)" data-obs-overlay-source="([^"]+)"', HTML)
-        self.assertEqual(keys, [("native-obs-bible-live", "@live", "@bibel")])
-        for button_id, scene, source in keys:
-            action = COMPANION_BUTTONS_BY_ID[button_id]["native_action"]
-            self.assertEqual((scene, source), (action["scene"], action["source"]))
-            self.assertEqual(source, "@bibel")
+    def test_live_bar_and_nothing_old_left(self):
+        panel = HTML[HTML.index('id="bible-panel"'):HTML.index("</section>", HTML.index('id="bible-panel"'))]
+        for needle in ('id="bible-livebar"', 'id="bible-prev"', 'id="bible-now-label"', 'id="bible-now-page"',
+                       'id="bible-next"', 'id="bible-hide"', 'id="bible-outs"', 'id="bible-refs"', 'id="bible-form"'):
+            self.assertIn(needle, panel)
+        self.assertIn(">✕ Ausblenden</button>", panel)
+        self.assertIn(">Kein Bibeltext</span>", panel)
+        # The live bar first, then the passages, then typing, then the picker
+        order = [panel.index(n) for n in ('id="bible-livebar"', 'id="bible-refs"', 'id="bible-form"', 'id="bible-picker"')]
+        self.assertEqual(order, sorted(order))
+        for gone in ("bible-frame", "overlay/bible.html?preview", "data-bible-cam", "bible-clear", "bp-live",
+                     "Bibeltext live", ">Live<", "Leeren"):
+            self.assertNotIn(gone, panel)
+        for gone in ("native-obs-bible-live", "syncBibleCamKeys", "camera-bible"):
+            for path in (STATIC / "js").glob("*.js"):
+                self.assertNotIn(gone, path.read_text(encoding="utf-8"), f"{gone} in {path.name}")
+        self.assertNotIn("camera-bible", HTML)
+        self.assertRegex(CSS, r"button\.bible-big \{ min-height: 64px; min-width: 64px;")
+        self.assertRegex(CSS, r"button\.bible-out \{ min-height: 44px;")
+
+    def test_bibel_ein_aus_takes_the_live_colour(self):
+        controls = (STATIC / "js" / "controls.js").read_text(encoding="utf-8")
+        self.assertIn('if (action.type === "bible-toggle") return { overlay: { scene: "@live", source: "@bibel" } };', controls)
+        self.assertEqual(COMPANION_BUTTONS_BY_ID["native-bible-toggle"]["native_action"]["type"], "bible-toggle")
 
     def test_no_lower_third_left(self):
         for path in [*(STATIC / "js").glob("*.js"), STATIC / "index.html"]:
@@ -90,7 +105,7 @@ class MarkupTests(unittest.TestCase):
         self.assertIn("event.origin === location.origin", page)
 
     def test_picker_markup(self):
-        for needle in ('id="bible-picker"', 'id="bp-back"', 'id="bp-crumbs"', 'id="bp-whole"', 'id="bp-live"', 'id="bp-grid"'):
+        for needle in ('id="bible-picker"', 'id="bp-back"', 'id="bp-crumbs"', 'id="bp-whole"', 'id="bp-grid"'):
             self.assertIn(needle, HTML)
         # Below the entry, inside the Bibel section
         self.assertLess(HTML.index('id="bible-form"'), HTML.index('id="bible-picker"'))
@@ -146,26 +161,34 @@ class OutputsTests(unittest.TestCase):
 
 
 @unittest.skipIf(quickjs is None, "needs quickjs")
-class FrameStateTests(unittest.TestCase):
+class LiveBarTests(unittest.TestCase):
     def setUp(self):
         self.js = quickjs.Context()
-        self.js.eval("var BIBLE = {status: {settings: {layout: 'lower', numbers: true}}, live: null, preview: null};")
-        self.js.eval(js_function(BIBLE_JS, "bibleFrameState"))
+        self.js.eval(js_function(BIBLE_JS, "bibleNowText") + js_function(BIBLE_JS, "bibleOutChips"))
 
-    def state(self):
-        return json.loads(self.js.eval("JSON.stringify(bibleFrameState())"))
+    def run_js(self, code):
+        return json.loads(self.js.eval(f"JSON.stringify({code})"))
 
-    def test_live_then_preview(self):
-        self.assertIsNone(self.state()["current"])
-        self.js.eval("BIBLE.live = {current: {label: 'Psalm 23,1–2'}, next: {label: 'Psalm 23,3–4'}, layout: 'full', "
-                     "numbers: false, translation: 'TEST'};")
-        state = self.state()
-        self.assertEqual((state["current"]["label"], state["layout"], state["numbers"]), ("Psalm 23,1–2", "full", False))
-        self.js.eval("BIBLE.preview = {pages: [{label: 'Römer 8,28'}], translation: 'TEST'};")
-        state = self.state()
-        self.assertEqual((state["current"]["label"], state["next"], state["layout"]), ("Römer 8,28", None, "lower"))
-        self.js.eval("BIBLE.preview = {pages: [], translation: 'TEST'};")   # a wrong reference: the live page again
-        self.assertEqual(self.state()["current"]["label"], "Psalm 23,1–2")
+    def test_what_is_on_air(self):
+        self.assertEqual(self.run_js("bibleNowText(null)"), {"label": "Kein Bibeltext", "page": ""})
+        live = {"on_air": True, "current": {"label": "Johannes 3,16–18"}, "value": "Joh 3,16-18", "page": 0, "pages": 2}
+        self.assertEqual(self.run_js(f"bibleNowText({json.dumps(live)})"), {"label": "Johannes 3,16–18", "page": "Seite 1/2"})
+        self.assertEqual(self.run_js(f"bibleNowText({json.dumps({**live, 'pages': 1})})")["page"], "")
+        # Chosen but hidden: nothing on air
+        self.assertEqual(self.run_js(f"bibleNowText({json.dumps({**live, 'on_air': False})})")["label"], "Kein Bibeltext")
+
+    def test_output_chips(self):
+        live = {"targets": [{"key": "obs", "kind": "obs", "mode": "lower"},
+                            {"key": "10.0.0.11:1", "kind": "screen", "ip": "10.0.0.11", "monitor": 1, "mode": "full"},
+                            {"key": "10.0.0.11:2", "kind": "screen", "ip": "10.0.0.11", "monitor": 2, "mode": "full"},
+                            {"key": "10.0.0.12:1", "kind": "screen", "ip": "10.0.0.12", "monitor": 1, "mode": "lower"}],
+                "off": ["10.0.0.11:2"]}
+        pcs = [{"ip": "10.0.0.11", "name": "Beamer"}]
+        chips = self.run_js(f"bibleOutChips({json.dumps(live)}, {json.dumps(pcs)})")
+        self.assertEqual([(c["name"], c["mode"], c["on"]) for c in chips], [
+            ("OBS", "Bauchbinde", True), ("Beamer · Monitor 1", "Vollbild", True), ("Beamer · Monitor 2", "Vollbild", False),
+            ("10.0.0.12", "Bauchbinde", True)])
+        self.assertEqual(self.run_js("bibleOutChips(null, null)"), [])
 
 
 @unittest.skipIf(quickjs is None, "needs quickjs")
@@ -211,7 +234,7 @@ class PickerTests(unittest.TestCase):
         self.assertEqual(self.value("bibleVerseTap({from: 16, to: null}, 12)"), {"from": 12, "to": 16})
         self.assertEqual(self.value("bibleVerseTap({from: 12, to: 16}, 4)"), {"from": 4, "to": None})
 
-    def test_books_then_chapter_then_verses_fill_the_field(self):
+    def test_books_then_chapter_then_a_verse_tap_shows_it(self):
         grid = "document.getElementById('bp-grid')"
         self.assertEqual(self.value("document.getElementById('bible-picker').hidden"), False)
         groups = self.value(f"{grid}.children.map(function (g) {{ return g.attrs['aria-label'] || g.className; }})")
@@ -225,18 +248,20 @@ class PickerTests(unittest.TestCase):
         self.tap(bp_chapter=3)
         self.assertEqual(self.value(f"{grid}.children.length"), 36, "verse count from the translation")
         self.assertEqual(self.value("document.getElementById('bp-whole').hidden"), False)
+        # A verse tap shows it at once; a second one the range (16 → 16–18)
         self.tap(bp_verse=16)
-        self.assertEqual(self.value("[document.getElementById('bible-ref').value, LOOKUPS]"), ["Johannes 3,16", ["Johannes 3,16"]])
+        self.assertEqual(self.value("SHOWN"), ["Johannes 3,16"])
+        self.assertEqual(self.value("document.getElementById('bp-hint').textContent"),
+                         "Wird gezeigt – noch einen Vers antippen für einen Bereich")
         self.tap(bp_verse=18)
-        self.assertEqual(self.value("document.getElementById('bible-ref').value"), "Johannes 3,16-18")
+        self.assertEqual(self.value("SHOWN"), ["Johannes 3,16", "Johannes 3,16-18"])
         chosen = self.value(f"{grid}.children.filter(function (b) {{ return b.attrs['aria-pressed'] === 'true'; }}).map(function (b) {{ return b.textContent; }})")
         self.assertEqual(chosen, ["16", "17", "18"])
         crumbs = self.value("document.getElementById('bp-crumbs').children.map(function (c) { return c.textContent; })")
         self.assertEqual(crumbs, ["Bücher", "›", "Johannes", "›", "3", "›", "16–18"])
-        self.assertEqual(self.value("document.getElementById('bp-live').hidden"), False)
         # Ganzes Kapitel
         self.js.eval("Object.assign(BIBLE.pick, {from: null, to: null}); applyBiblePick();")
-        self.assertEqual(self.value("document.getElementById('bible-ref').value"), "Johannes 3")
+        self.assertEqual(self.value("SHOWN[2]"), "Johannes 3")
         # Breadcrumb and back
         self.tap(bp_go="chapters")
         self.assertEqual(self.value("[BIBLE.pick.book, BIBLE.pick.chapter]"), ["JHN", None])
@@ -252,8 +277,8 @@ class PickerTests(unittest.TestCase):
 
 
 FAKE_DOM = r"""
-var LOOKUPS = [];
-function lookupBible(value) { LOOKUPS.push(value); }
+var SHOWN = [];
+function showBible(value) { SHOWN.push(value); }
 function clearTimeout() {}
 function El(tag, attrs) {
   this.tagName = tag; this.attrs = {}; this.children = []; this.dataset = {}; this.textContent = ""; this.hidden = false;

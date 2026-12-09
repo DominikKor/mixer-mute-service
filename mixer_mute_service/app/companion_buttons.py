@@ -44,8 +44,15 @@ _V10_ALIASES = {
 # air). Companion buttons, program rows, shortcuts and own keys that still
 # name an old ID run it.
 BIBLE_LIVE_ID = "native-obs-bible-live"
-_V14_ALIASES = {"native-obs-bible-cam1": BIBLE_LIVE_ID, "native-obs-bible-cam2": BIBLE_LIVE_ID}
-BUTTON_ALIASES = {**_V10_ALIASES, **_V14_ALIASES}
+# v15: "Antippen ist live": the Bible text has three keys of its own, "Bibel
+# ein/aus" (the last chosen passage shown or hidden) and "Bibel ◀ / ▶"; the
+# old Bible keys (Cam1 / Cam2, "Bibeltext live") run "Bibel ein/aus".
+BIBLE_TOGGLE_ID = "native-bible-toggle"
+BIBLE_PREV_ID = "native-bible-prev"
+BIBLE_NEXT_ID = "native-bible-next"
+_V15_ALIASES = {"native-obs-bible-cam1": BIBLE_TOGGLE_ID, "native-obs-bible-cam2": BIBLE_TOGGLE_ID,
+                BIBLE_LIVE_ID: BIBLE_TOGGLE_ID}
+BUTTON_ALIASES = {**_V10_ALIASES, **_V15_ALIASES}
 # How those old keys came in the catalog (all in the OBS category): one the
 # user renamed or moved is kept as an own key (see _merge_duplicate_obs_keys).
 _OLD_DUPLICATE_LABELS = {
@@ -53,6 +60,7 @@ _OLD_DUPLICATE_LABELS = {
     "pc2-live-top-left": "PC2 Live", "pc2-live-top-right": "PC2 Live", "cam1-toggle": "Cam1 ein/aus",
     "start": "Start", "ende": "Ende",
     "native-obs-bible-cam1": "Bibel Cam1 Beamer", "native-obs-bible-cam2": "Bibel Cam2 Beamer",
+    BIBLE_LIVE_ID: "Bibeltext live",
 }
 
 _SHELLY_BUTTONS = [
@@ -132,10 +140,13 @@ NATIVE_BUTTONS.extend([
     {"id": "native-obs-cam1-presentation", "label": "Cam 1 & Präsi", "kind": "native", "category_id": "obs", "native_action": {"type": "obs-scene", "scene": "Cam 1 & Droidcam"}},
     {"id": "native-obs-cam2-presentation", "label": "Cam 2 & Präsi", "kind": "native", "category_id": "obs", "native_action": {"type": "obs-scene", "scene": "Cam 2 & Droidcam"}},
     {"id": "native-obs-picture", "label": "Bild", "kind": "native", "category_id": "obs", "native_action": {"type": "obs-scene", "scene": "Bild / Gebet"}},
-    # v14: one key shows / hides the Bible text in the scene on air ("@live",
-    # app/native_controls.py _overlay_toggle); it never cuts. It replaces
-    # "Bibel Cam1/Cam2 Beamer" (their IDs are aliases, BUTTON_ALIASES).
-    {"id": BIBLE_LIVE_ID, "label": "Bibeltext live", "kind": "native", "category_id": "obs", "native_action": {"type": "obs-overlay-toggle", "scene": "@live", "source": "@bibel", "hide_beamer_while_shown": True}},
+    # v15: the Bible text on every output (app/api/bible.py press_bible_key):
+    # shown / hidden, and paging. Nothing in OBS is switched (the overlay
+    # page shows or hides it); "Bibeltext live" and "Bibel Cam1/Cam2 Beamer"
+    # are aliases of "Bibel ein/aus" (BUTTON_ALIASES).
+    {"id": BIBLE_TOGGLE_ID, "label": "Bibel ein/aus", "kind": "native", "category_id": "obs", "native_action": {"type": "bible-toggle"}},
+    {"id": BIBLE_PREV_ID, "label": "Bibel ◀", "kind": "native", "category_id": "obs", "native_action": {"type": "bible-page", "delta": -1}},
+    {"id": BIBLE_NEXT_ID, "label": "Bibel ▶", "kind": "native", "category_id": "obs", "native_action": {"type": "bible-page", "delta": 1}},
     # v10: Companion's "Übergang Langsam/Schneller": OBS's transition time.
     {"id": "native-obs-transition-slower", "label": "Übergang Langsamer", "kind": "native", "category_id": "obs", "native_action": {"type": "obs-transition-adjust", "delta": 50}},
     {"id": "native-obs-transition-faster", "label": "Übergang Schneller", "kind": "native", "category_id": "obs", "native_action": {"type": "obs-transition-adjust", "delta": -50}},
@@ -266,8 +277,10 @@ def _stored_label(value) -> bool:
 # removes the Overall keys (_remove_overall_keys). v13: the Bibel keys switch
 # "@bibel", our own Bible overlay (BibleShow until a translation is installed,
 # app/bible/service.py). v14: the two Bibel keys become one, "Bibeltext
-# live", in the scene on air (_merge_duplicate_obs_keys with _V14_ALIASES).
-_NATIVE_CATALOG_VERSION = 14
+# live", in the scene on air.
+# v15: "Bibel ein/aus", "Bibel ◀ / ▶"; the old Bible keys merge into
+# "Bibel ein/aus" (_V15_ALIASES).
+_NATIVE_CATALOG_VERSION = 15
 _NATIVE_CATALOG_V3_IDS = {
     "native-artnet-start-up", "native-artnet-start-down",
     "native-artnet-steps-up", "native-artnet-steps-down",
@@ -279,8 +292,8 @@ _NATIVE_CATALOG_V6_IDS = {"beamer-power-off", "beamer-power-on"}
 _NATIVE_CATALOG_V9_IDS = {
     "native-obs-cam1-cam2-small", "native-obs-cam2-cam1-small", "native-obs-droidcam-live",
     "native-obs-cam1-presentation", "native-obs-cam2-presentation", "native-obs-picture",
-    BIBLE_LIVE_ID,   # was "Bibel Cam1/Cam2 Beamer" (v9 to v13)
 }
+_NATIVE_CATALOG_V15_IDS = {BIBLE_TOGGLE_ID, BIBLE_PREV_ID, BIBLE_NEXT_ID}
 _NATIVE_CATALOG_V10_IDS = {"native-obs-transition-slower", "native-obs-transition-faster"}
 
 DEFAULT_CATEGORIES = [
@@ -357,7 +370,7 @@ def resolve_alias(button_id: str) -> str:
 
 
 def _merge_duplicate_obs_keys(buttons: List[dict], aliases: dict = _V10_ALIASES) -> List[dict]:
-    """v10 (v14 with _V14_ALIASES): each old duplicate OBS key leaves
+    """v10 (v15 with _V15_ALIASES): each old duplicate OBS key leaves
     Steuerung, unless the user made it their own:
     - its native key is gone (the user deleted it, or it is new): the first
       old key becomes the native key in its place, keeping its category and
@@ -500,6 +513,8 @@ class CompanionButtonStore:
                 add_v6 = self._catalog_version < 6
                 add_v9 = self._catalog_version < 9
                 add_v10 = self._catalog_version < 10
+                add_v15 = self._catalog_version < 15
+                old_bible_key = any(item.get("id") in _V15_ALIASES for item in buttons)
                 for seed_button in self._buttons:
                     current = button_map.get(seed_button["id"])
                     add_button = (
@@ -508,6 +523,9 @@ class CompanionButtonStore:
                         or (add_v6 and seed_button["id"] in _NATIVE_CATALOG_V6_IDS)
                         or (add_v9 and seed_button["id"] in _NATIVE_CATALOG_V9_IDS)
                         or (add_v10 and seed_button["id"] in _NATIVE_CATALOG_V10_IDS)
+                        or (add_v15 and seed_button["id"] in _NATIVE_CATALOG_V15_IDS
+                            # an old Bible key becomes "Bibel ein/aus" in its place (merge below)
+                            and not (seed_button["id"] == BIBLE_TOGGLE_ID and old_bible_key))
                     )
                     if current is None and add_button:
                         current = deepcopy(seed_button)
@@ -524,8 +542,8 @@ class CompanionButtonStore:
                     buttons = _merge_duplicate_obs_keys(buttons)
                 if self._catalog_version < 12:
                     buttons, categories, self.removed_overall_keys = _remove_overall_keys(buttons, categories)
-                if self._catalog_version < 14:
-                    buttons = _merge_duplicate_obs_keys(buttons, _V14_ALIASES)
+                if self._catalog_version < 15:   # v14's merge too: straight to "Bibel ein/aus"
+                    buttons = _merge_duplicate_obs_keys(buttons, _V15_ALIASES)
                 self._catalog_version = _NATIVE_CATALOG_VERSION
                 migrated = True
             category_ids = {item["id"] for item in categories}

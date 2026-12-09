@@ -70,6 +70,11 @@ def clean(value) -> List[dict]:
     return out
 
 
+def key(output: dict) -> str:
+    """An output's key: "obs", or "<ip>:<monitor>" for a monitor."""
+    return OBS if output["kind"] == OBS else f"{output['ip']}:{output['monitor']}"
+
+
 def obs_output(outputs: List[dict]) -> Optional[dict]:
     return next((output for output in outputs if output["kind"] == OBS), None)
 

@@ -114,7 +114,7 @@ async def obs_status(request: Request):
     """What OBS has on air and in the preview, and its transition time, for
     the live colours of the keys. Cached for a second; ok=false (with
     program/preview null) while OBS does not answer. "bible": whether
-    "Bibeltext live" is on and whether OBS is one of its outputs (without
+    the Bible text is on air and whether OBS is one of its outputs (without
     OBS, or while OBS does not answer, its key takes its colour from here)."""
     status = await request.app.state.obs_status.get()
     bible = getattr(request.app.state, "bible", None)

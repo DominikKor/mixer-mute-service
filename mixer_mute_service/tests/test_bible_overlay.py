@@ -1,15 +1,15 @@
 """Our own Bible overlay (app/bible/service.py, app/api/bible.py,
 app/bible/obs_setup.py, static/overlay/bible.html).
 
-Verifies: without a translation the "Bibel Cam N" keys keep working with
-BibleShow and the Bibel section says so; with one, the keys show / hide our
-browser source "Bibel (Mixer)" (refused while no passage is chosen or the
-source is not set up yet), a program step sets it shown; the preview changes
-nothing live; paging, clearing and the long-poll of the overlay page; "OBS
-einrichten" first only says what it would do, then creates the source hidden
-in Cam 1 and Cam 2 (and repairs its address); translations are imported and
-removed over the API; the settings are checked; stored keys move to "@bibel"
-(catalog v13); the overlay page is served.
+Verifies: without a translation "Bibel ein/aus" switches BibleShow in the
+scene on air and the Bibel section says so; with one, showing needs "OBS
+einrichten" (said where), then nothing in OBS is switched (the page shows
+the text, tests/test_bible_live.py); BibleShow can still be chosen; paging,
+clearing and the long-poll of the overlay page; "OBS einrichten" first only
+says what it would do, then creates the source enabled in every scene (and
+repairs its address); translations are imported and removed over the API;
+the settings are checked; stored old keys move to "Bibel ein/aus" (v15);
+the overlay page is served.
 
 OBS and the projector are faked; nothing leaves the process.
 """
@@ -150,7 +150,7 @@ class App:
     def install(self):
         self.state.bible.library.save(translation())
 
-    def press(self, button_id="native-obs-bible-live"):
+    def press(self, button_id="native-bible-toggle"):
         return self.client.post(f"/companion/buttons/{button_id}/press")
 
     def get(self, path, **params):
@@ -182,10 +182,7 @@ class FallbackTests(unittest.TestCase):
             self.assertEqual((a.obs.shown("Cam 2", LEGACY_SOURCE), a.obs.shown("Cam 1", LEGACY_SOURCE),
                               a.obs.program, a.obs.preview), (True, True, "Cam 2", "Cam 1"))
             self.assertEqual(a.obs.sent("SetCurrentProgramScene") + a.obs.sent("SetCurrentPreviewScene"), [])
-            a.beamer.assert_awaited_once_with(True)   # the projector hides while the text shows
-            overlays = a.get("/obs/status").json()["overlays"]
-            self.assertEqual(overlays, [{"scene": "@live", "source": "@bibel", "obs_source": LEGACY_SOURCE, "shown": True,
-                                         "live_scene": "Cam 2"}])
+            a.beamer.assert_not_awaited()   # the projector is an output of its own now, never hidden by the text
             self.assertEqual(a.press().json()["shown"], False)
             self.assertEqual((a.obs.shown("Cam 2", LEGACY_SOURCE), a.obs.shown("Cam 1", LEGACY_SOURCE)), (False, False))
             # The old Companion IDs run the one key (aliases)
@@ -197,67 +194,22 @@ class FallbackTests(unittest.TestCase):
 
 
 class OverlayKeyTests(unittest.TestCase):
-    def test_keys_switch_our_overlay_once_a_translation_is_there(self):
+    def test_not_set_up_in_obs_yet(self):
         with App(self) as a:
             a.install()
             status = a.get("/bible/status").json()
             self.assertEqual((status["hint"], status["overlay_source"], status["translation"]["id"]),
                              (None, MIXER_SOURCE, "test"))
-            # Not set up in OBS yet: says where to do it, nothing changes
-            a.post("/bible/show", {"ref": "Joh 3,16"})
-            r = a.press()
+            # OBS is the only output and has no source yet: says where to set it up, nothing changes
+            r = a.post("/bible/show", {"ref": "Joh 3,16"})
             self.assertEqual(r.status_code, 503)
             self.assertIn("„Cam 2“ hat keine Quelle „Bibel (Mixer)“ (Bibel → OBS einrichten)", r.json()["reason"])
-            self.assertEqual((a.obs.program, a.obs.sent("SetSceneItemEnabled")), ("Cam 2", []))
+            self.assertEqual((a.obs.program, a.obs.sent("SetSceneItemEnabled"), r.json()["on_air"]), ("Cam 2", [], False))
+            a.setup_obs()
+            r = a.press()
+            self.assertEqual((r.status_code, r.json()["shown"]), (200, True), r.text)
+            self.assertTrue(a.get("/bible/live").json()["obs"])
             a.beamer.assert_not_awaited()
-            a.setup_obs()
-            # No passage: refused, so the stream never shows an empty band
-            a.post("/bible/clear")
-            r = a.press()
-            self.assertEqual(r.status_code, 409)
-            self.assertIn("Erst eine Bibelstelle wählen", r.json()["reason"])
-            self.assertEqual(a.obs.sent("SetSceneItemEnabled"), [])
-            a.post("/bible/show", {"ref": "Joh 3,16-18"})
-            self.assertEqual(a.press().json()["shown"], True)
-            # In the scene on air first, then in every other scene: it stays through a cut
-            sets = a.obs.sent("SetSceneItemEnabled")
-            self.assertEqual([d["sceneName"] for d in sets], ["Cam 2", "Cam 1", "PC2"])
-            self.assertEqual((a.obs.shown("PC2", MIXER_SOURCE), a.obs.shown("Cam 2", LEGACY_SOURCE)), (True, False))
-            self.assertEqual(a.obs.program, "Cam 2", "never a cut")
-            overlays = a.get("/obs/status").json()["overlays"]
-            self.assertEqual(overlays[0], {"scene": "@live", "source": "@bibel", "obs_source": MIXER_SOURCE, "shown": True,
-                                           "live_scene": "Cam 2"})
-            a.obs.program = "PC2"   # cut elsewhere (Cam keys, OBS by hand): still on air
-            a.state.obs_status.invalidate()
-            self.assertEqual(a.get("/obs/status").json()["overlays"][0]["shown"], True)
-            self.assertEqual(a.press().json()["shown"], False)
-            self.assertFalse(any(a.obs.shown(scene, MIXER_SOURCE) for scene in ("Cam 1", "Cam 2", "PC2")))
-            self.assertEqual([call.args for call in a.beamer.await_args_list], [(True,), (False,)])
-            # Clearing takes the text off the stream too (the projector comes back)
-            self.assertTrue(a.press().json()["shown"])
-            a.post("/bible/clear")
-            self.assertFalse(any(a.obs.shown(scene, MIXER_SOURCE) for scene in ("Cam 1", "Cam 2", "PC2")))
-            self.assertEqual(a.beamer.await_args_list[-1].args, (False,))
-            # Hiding works without a passage too (shown in OBS by hand)
-            a.obs.item("PC2", MIXER_SOURCE)["sceneItemEnabled"] = True   # PC2 is on air
-            r = a.press()
-            self.assertEqual(r.json().get("shown"), False, r.text)
-            self.assertFalse(a.obs.shown("PC2", MIXER_SOURCE))
-
-    def test_obs_refusing_the_scene_on_air_leaves_the_projector(self):
-        with App(self) as a:
-            a.install()
-            a.setup_obs()
-            a.post("/bible/show", {"ref": "Joh 3,16"})
-            a.obs.refuse.add("SetSceneItemEnabled")
-            r = a.press()
-            self.assertEqual(r.status_code, 503, r.text)
-            self.assertIn("OBS rejected", r.json()["reason"])
-            a.beamer.assert_not_awaited()   # never dark without the text on the stream
-            self.assertFalse(a.get("/bible/live").json()["on_air"])
-            a.obs.refuse.clear()
-            self.assertTrue(a.press().json()["shown"])
-            self.assertEqual([call.args for call in a.beamer.await_args_list], [(True,)])
 
     def test_bibleshow_can_be_chosen_with_a_translation(self):
         with App(self) as a:
@@ -266,23 +218,12 @@ class OverlayKeyTests(unittest.TestCase):
                              LEGACY_SOURCE)
             a.press()
             self.assertTrue(a.obs.shown("Cam 2", LEGACY_SOURCE))
+            self.assertFalse(a.get("/bible/live").json()["obs"], "our page stays transparent")
             a.press()
             a.obs.program = "PC2"   # BibleShow only sits in the camera scenes
             r = a.press()
             self.assertEqual(r.status_code, 503)
             self.assertIn("„PC2“ hat keine Quelle „BibleShow“", r.json()["reason"])
-
-    def test_set_shows_or_hides_without_toggling(self):
-        with App(self) as a:
-            a.install()
-            a.setup_obs()
-            a.post("/bible/show", {"ref": "Röm 8,28"})
-            controls = a.state.native_controls
-            action = {**COMPANION_BUTTONS_BY_ID["native-obs-bible-live"]["native_action"], "set": True}
-            for _ in range(2):
-                self.assertTrue(asyncio.run(controls.press(action))["shown"])
-            self.assertEqual(len(a.obs.sent("SetSceneItemEnabled")), 3, "already shown: not sent again")
-            self.assertFalse(asyncio.run(controls.press({**action, "set": False}))["shown"])
 
 
 class LiveTests(unittest.TestCase):
@@ -407,7 +348,8 @@ class ObsSetupTests(unittest.TestCase):
             self.assertEqual((created["kind"], created["settings"]["url"], created["settings"]["width"],
                               created["settings"]["height"], created["settings"]["shutdown"]),
                              ("browser_source", url, 1920, 1080, False))
-            self.assertEqual([a.obs.shown(scene, MIXER_SOURCE) for scene in ("Cam 1", "Cam 2", "PC2")], [False] * 3)
+            self.assertEqual([a.obs.shown(scene, MIXER_SOURCE) for scene in ("Cam 1", "Cam 2", "PC2")], [True] * 3,
+                             "enabled: the page itself is transparent while nothing is shown")
             # A scene added later in OBS is offered next time
             a.obs.items["Ende"] = []
             self.assertEqual([(s["do"], s["scene"]) for s in a.get("/bible/obs-setup").json()["steps"]], [("add", "Ende")])
@@ -587,7 +529,7 @@ class ServedTests(unittest.TestCase):
 
 
 class CatalogV13Tests(unittest.TestCase):
-    def test_a_v12_bible_key_becomes_the_live_key_with_label_and_category(self):
+    def test_a_v12_bible_key_becomes_bibel_ein_aus_with_label_and_category(self):
         old = {"id": "native-obs-bible-cam1", "label": "Lesung einblenden", "kind": "native", "category_id": "category-gd",
                "native_action": {"type": "obs-overlay-toggle", "scene": "Cam 1", "source": LEGACY_SOURCE,
                                  "hide_beamer_while_shown": True, "preview_after": "Cam 2"}}
@@ -598,9 +540,8 @@ class CatalogV13Tests(unittest.TestCase):
             path.write_text(json.dumps(stored), encoding="utf-8")
             CompanionButtonStore(path, COMPANION_BUTTONS)
             migrated = json.loads(path.read_text(encoding="utf-8"))
-        (key,) = [b for b in migrated["buttons"] if b["id"] == "native-obs-bible-live"]
-        self.assertEqual((migrated["native_catalog_version"], key["native_action"]),
-                         (14, COMPANION_BUTTONS_BY_ID["native-obs-bible-live"]["native_action"]))
+        (key,) = [b for b in migrated["buttons"] if b["id"] == "native-bible-toggle"]
+        self.assertEqual((migrated["native_catalog_version"], key["native_action"]), (15, {"type": "bible-toggle"}))
         self.assertEqual((key["label"], key["category_id"]), ("Lesung einblenden", "category-gd"))
 
 

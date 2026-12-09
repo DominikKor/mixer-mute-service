@@ -51,7 +51,7 @@ from .shortcuts import ShortcutStore
 from .media import MediaPcs
 from .profile_stops import ShownProfiles
 from .row_files import migrate_stores, remove_overall_references
-from .api.bible import log_key_fullscreen as log_bible_key_fullscreen
+from .api.bible import migrate_bible_keys
 from .program_templates import ProgramTemplateStore
 from .api import router
 from .songs import SongService
@@ -226,7 +226,12 @@ async def lifespan(app: FastAPI):
         await migrate_stores(app.state)
     except Exception:  # noqa: BLE001 - the old values keep working
         log.exception("Desktop steps migration failed; the rows keep their fields as they are")
-    log_bible_key_fullscreen(app.state.cfg.desktop_display.profiles)
+    # Bibeltext keys are gone: their monitors become Bible outputs, the keys
+    # are deleted (after the rows' steps became "Bibeltext" above).
+    try:
+        await migrate_bible_keys(app.state)
+    except Exception:  # noqa: BLE001 - the keys only do nothing
+        log.exception("Moving the Bibeltext keys into the Bible outputs failed")
     app.state.companion_button_store = _optional(
         app, "control keys", lambda: CompanionButtonStore(data_dir / "companion_buttons.json", COMPANION_BUTTONS))
     # The Overall keys are gone (catalog v12): rows, templates and shortcuts
