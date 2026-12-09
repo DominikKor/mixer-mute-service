@@ -514,7 +514,7 @@ button.camera-recall-go { min-height: 44px; padding: 0 14px; font-size: 12px; }
   }
   .camera-ptz.no-obs { grid-template-columns: repeat(3, minmax(44px, 1fr)); grid-template-rows: repeat(2, minmax(52px, auto)); }
   .camera-ptz button.camera-move-key { min-height: 52px; }
-  .camera-ptz button.camera-obs-key { min-height: 52px; padding: 4px 6px; font-size: 12px; line-height: 1.2; }
+  .camera-ptz button.camera-obs-key { min-height: 52px; padding: 4px 6px 4px 24px; font-size: 12px; line-height: 1.2; }
   .camera-ptz .camera-obs-live { font-size: 13px; }
   .camera-presets { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); }
   button.camera-preset { padding: 5px 6px; }
