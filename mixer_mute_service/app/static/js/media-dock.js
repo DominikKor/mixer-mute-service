@@ -7,16 +7,18 @@
 // videos, images, documents, files in other apps. One line each:
 //   VIDEO  Spotlight  01_Video.mp4                 -2:34  [⏮] [⏯] [−10] [+10] [■]
 //   ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔ (a thin progress bar)
-// A document has its page keys instead ([‹ Seite] Seite 3/12 [Seite ›]), an
-// image only its stop. Where:
+// A document has its page keys instead ([‹ Seite] Seite 3/12 [Seite ›]).
+// Only music, videos and documents get a line (mediaDockShows): an image,
+// the clock, a web page, a file in another app or a step on a PC whose agent
+// is too old for /media would only have a stop, and that is on the step's
+// chip in the row (or the Desktop key) already. Where:
 // - at the running program row (its last line, under the song dock): the
 //   lines of the steps the program started there (GET /program/status
-//   "running", by the id the agent knows the start by). A step on a PC whose
-//   agent is too old for /media still gets a line: "Display Service zu alt"
-//   and its stop;
+//   "running", by the id the agent knows the start by);
 // - under the Desktop keys (#desktop-media): the lines of the keys that play
 //   or show something now, started by hand or by the program; their tiles get
-//   a thin progress bar.
+//   a thin progress bar (every key that plays or shows something, a line or
+//   not).
 // GET /media every second while something runs (MEDIA_POLL_MS), else every
 // few seconds; the time counts on locally between two answers, so the
 // remaining time runs smoothly. A line that just appeared takes no taps for
@@ -26,7 +28,7 @@
 // Hooks: renderProgramItems() (program.js) and renderDesktopProfiles()
 // (cameras.js) call renderMediaDock(); main.js calls startMediaDock().
 
-const MEDIA = { items: [], pcs: {}, oldReason: "Display Service zu alt", timer: null, ticker: null, asking: false,
+const MEDIA = { items: [], pcs: {}, timer: null, ticker: null, asking: false,
   busy: new Set(), soon: null };
 const MEDIA_POLL_MS = 1000;
 const MEDIA_IDLE_MS = 4000;
@@ -72,7 +74,6 @@ function mediaNow(item) {
 
 // What the time slot says.
 function mediaTimeText(item) {
-  if (item.old) return MEDIA.oldReason;
   if (item.kind === "document") return item.pages ? `Seite ${item.page}/${item.pages}` : "angezeigt";
   if (item.kind === "image") return "angezeigt";
   if (item.state === "unknown") return item.kind === "window" ? "geöffnet" : "Status unbekannt";
@@ -82,9 +83,14 @@ function mediaTimeText(item) {
   return now.position != null ? mediaClock(now.position) : "…";
 }
 
+// Worth a line: it has more keys than its stop (time and pause, or pages).
+function mediaDockShows(item) {
+  return item.kind === "audio" || item.kind === "video" || item.kind === "document";
+}
+
 // The lines of one dock: [{item, label, sub}].
 function mediaLinesFor(entries) {
-  return entries.map(item => {
+  return entries.filter(mediaDockShows).map(item => {
     const profile = mediaProfile(item.id);
     const label = (profile && profile.title) || item.title || MEDIA_KIND_LABELS[item.kind] || "Medium";
     let sub = item.media_title || (item.title && item.title !== label ? item.title : "");
@@ -101,23 +107,22 @@ function mediaRowLines() {
   const entries = [];
   for (const run of running) {
     const item = MEDIA.items.find(entry => entry.id === run.start && (!run.pc || entry.pc === run.pc));
-    if (item) {
-      if (!entries.includes(item)) entries.push(item);
-    } else if (run.pc && MEDIA.pcs[run.pc] === "old" && !entries.some(entry => entry.id === run.start)) {
-      // Its agent cannot tell: the step's stop only.
-      entries.push({ id: run.start, pc: run.pc, kind: run.kind === "audio" ? "audio" : "window", state: "unknown",
-                     old: true, controls: false, at: performance.now() });
-    }
+    if (item && !entries.includes(item)) entries.push(item);
   }
   return mediaLinesFor(entries);
 }
 
-// The Desktop keys' lines: what a key plays or shows on its PC.
-function mediaDesktopLines() {
-  return mediaLinesFor(MEDIA.items.filter(item => {
+// What the Desktop keys play or show on their PCs (their tiles' bars).
+function mediaDesktopItems() {
+  return MEDIA.items.filter(item => {
     const profile = mediaProfile(item.id);
     return profile && profile.target_ip === item.pc && profile.kind !== "program";
-  }));
+  });
+}
+
+// The Desktop keys' lines.
+function mediaDesktopLines() {
+  return mediaLinesFor(mediaDesktopItems());
 }
 
 function mediaLineKey(item) {
@@ -134,19 +139,18 @@ function buildMediaLine(line) {
   const player = item.kind === "audio" || item.kind === "video";
   const doc = item.kind === "document";
   let keys = "";
-  if (player && !item.old) {
+  if (player) {
     keys += `<button type="button" class="md-key md-restart" data-media-action="restart" title="Von vorn" aria-label="Von vorn">${ICON_MEDIA_RESTART}</button>`
       + `<button type="button" class="md-key md-toggle" data-media-action="toggle"></button>`
       + `<button type="button" class="md-key md-seek md-back" data-media-action="back" title="${MEDIA_SEEK_SECONDS} Sekunden zurück" aria-label="${MEDIA_SEEK_SECONDS} Sekunden zurück">${ICON_MEDIA_BACK}<span>${MEDIA_SEEK_SECONDS}</span></button>`
       + `<button type="button" class="md-key md-seek md-fwd" data-media-action="forward" title="${MEDIA_SEEK_SECONDS} Sekunden vor" aria-label="${MEDIA_SEEK_SECONDS} Sekunden vor"><span>${MEDIA_SEEK_SECONDS}</span>${ICON_MEDIA_FWD}</button>`;
-  } else if (doc && !item.old) {
+  } else if (doc) {
     keys += `<button type="button" class="md-key md-page" data-media-action="prev" title="Vorherige Seite" aria-label="Vorherige Seite">${ICON_MEDIA_PAGE_PREV}<span class="md-key-text">Seite</span></button>`
       + `<button type="button" class="md-key md-page" data-media-action="next" title="Nächste Seite" aria-label="Nächste Seite"><span class="md-key-text">Seite</span>${ICON_MEDIA_PAGE_NEXT}</button>`;
   }
   el.classList.add(`md-${item.kind}`);
-  el.classList.toggle("md-player", player && !item.old);
-  el.classList.toggle("md-doc", doc && !item.old);
-  el.classList.toggle("md-old", !!item.old);
+  el.classList.toggle("md-player", player);
+  el.classList.toggle("md-doc", doc);
   el.innerHTML = `<div class="md-info">`
     + `<div class="md-head"><span class="md-kind"></span><span class="md-title"></span><span class="md-sub"></span></div>`
     + `<div class="md-progress" aria-hidden="true"><span class="md-fill"></span></div></div>`
@@ -167,7 +171,7 @@ function updateMediaLine(el, line) {
   el.querySelector(".md-time").textContent = mediaTimeText(item);
   el.classList.toggle("paused", item.state === "paused");
   el.classList.toggle("ended", item.state === "ended");
-  el.classList.toggle("unknown", item.state === "unknown" && !item.old);
+  el.classList.toggle("unknown", item.state === "unknown");
   el.classList.toggle("busy", busy);
   const now = mediaNow(item);
   const fill = el.querySelector(".md-fill");
@@ -206,8 +210,8 @@ function fillMediaDock(body, lines) {
   let changed = false;
   for (const el of [...body.querySelectorAll(".md-line")]) {
     const line = wanted.get(el.dataset.mediaKey);
-    // A line whose kind changed (an old agent updated) is built again.
-    if (!line || !el.classList.contains(`md-${line.item.kind}`) || el.classList.contains("md-old") !== !!line.item.old) {
+    // A line whose kind changed is built again.
+    if (!line || !el.classList.contains(`md-${line.item.kind}`)) {
       el.remove();
       changed = true;
     }
@@ -333,13 +337,13 @@ function renderMediaDesktopDock() {
     else mediaDockKeep(box.parentElement, apply);
   }
   // The tiles: a thin bar while their key plays or shows something.
-  const byKey = new Map(lines.map(line => [mediaKeyOf(line.item.id), line]));
+  const byKey = new Map(mediaDesktopItems().map(item => [mediaKeyOf(item.id), item]));
   for (const tile of $("desktop-profiles").querySelectorAll(".display-tile")) {
     const key = tile.querySelector("[data-display-profile], [data-audio-profile]");
-    const line = key ? byKey.get(key.dataset.displayProfile || key.dataset.audioProfile) : null;
+    const item = key ? byKey.get(key.dataset.displayProfile || key.dataset.audioProfile) : null;
     let bar = tile.querySelector(".tile-media-bar");
-    tile.classList.toggle("media-on", !!line);
-    if (!line) { if (bar) bar.remove(); continue; }
+    tile.classList.toggle("media-on", !!item);
+    if (!item) { if (bar) bar.remove(); continue; }
     if (!bar) {
       bar = document.createElement("span");
       bar.className = "tile-media-bar";
@@ -347,8 +351,8 @@ function renderMediaDesktopDock() {
       bar.innerHTML = `<span class="md-fill"></span>`;
       tile.append(bar);
     }
-    const now = mediaNow(line.item);
-    bar.classList.toggle("paused", line.item.state === "paused");
+    const now = mediaNow(item);
+    bar.classList.toggle("paused", item.state === "paused");
     bar.firstElementChild.style.transform = `scaleX(${now.fraction != null ? now.fraction : 1})`;
   }
 }
@@ -396,7 +400,6 @@ function mediaTake(data) {
   const at = performance.now();
   MEDIA.items = (data.media || []).map(item => ({ ...item, at }));
   MEDIA.pcs = data.pcs || {};
-  if (data.old_reason) MEDIA.oldReason = data.old_reason;
 }
 
 async function askMedia() {
