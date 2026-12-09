@@ -101,6 +101,22 @@ class MixerLockTests(unittest.TestCase):
         self.assertEqual(self.fn("channelLockReason", state(ok, enabled=False), 1, False), "Panic aktiv")
         self.assertIsNone(self.fn("channelLockReason", state(ok), 1, False))
 
+    def test_every_channel_locked_alike_is_one_lock(self):
+        # Right after a reconnect, before the console's first state arrives.
+        old = {ch: channel(reason="fader value predates current session") for ch in (1, 2, 3)}
+        lock = self.fn("mixerLock", state(old), False)
+        self.assertEqual((lock["kind"], lock["text"]), ("offline", "Alle Kanäle gesperrt"))
+        self.assertEqual(self.fn("lockedChannels", state(old), False), [])
+        self.assertEqual(self.fn("channelLockReason", state(old), 2, False), "Faderwert von vor dem Neuverbinden")
+        # Mixed reasons: still one line, the most common reason first.
+        old[3] = channel(reason="no fader value known")
+        lock = self.fn("mixerLock", state(old), False)
+        self.assertEqual(lock["reason"], "Faderwert von vor dem Neuverbinden")
+        # One channel free: listed one by one.
+        old[3] = channel()
+        self.assertIsNone(self.fn("mixerLock", state(old), False))
+        self.assertEqual(len(self.fn("lockedChannels", state(old), False)), 2)
+
     def test_older_service_without_block_reason(self):
         old = {1: {"muted": False, "fader_value": 700, "safe": True},
                2: {"muted": None, "fader_value": 700, "safe": False},

@@ -48,6 +48,7 @@ var REQUESTS = [], TOASTS = [], REFRESHES = 0, KEYS = [], OBS_STATUS = null, ANS
 function api(method, path) { REQUESTS.push(method + " " + path); return Promise.resolve(ANSWER); }
 function toast(text, ok) { TOASTS.push([text, ok]); }
 function refreshObsStatus() { REFRESHES += 1; }
+function applyObsHealth() {}  // the OBS health line and LIVE badges: tests/test_ui_mixer_lock.py
 function escapeAttr(s) { return String(s).replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;"); }
 function FakeKey(attrs) {
   var self = this; this.dataset = attrs; this.classes = {}; this.attrs = {}; this.disabled = false; this.textContent = attrs.label || "";
@@ -97,8 +98,11 @@ class CameraObsKeyTests(unittest.TestCase):
         cameras = (JS / "cameras.js").read_text(encoding="utf-8")
         controls = (JS / "controls.js").read_text(encoding="utf-8")
         core = (JS / "core.js").read_text(encoding="utf-8")
+        lock = (JS / "mixer-lock.js").read_text(encoding="utf-8")
         self.js = quickjs.Context()
         self.js.eval(FAKES)
+        self.js.eval(js_const(lock, "MIXER_REASON_TEXTS").replace("const ", "var ", 1))
+        self.js.eval(js_function(lock, "mixerReasonText"))
         self.js.eval(js_function(core, "escapeHtml"))
         for name in ("obsKeyRole", "applyObsStatus"):
             self.js.eval(js_function(controls, name))
@@ -160,7 +164,7 @@ class CameraObsKeyTests(unittest.TestCase):
         self.js.eval('ANSWER = { ok: false, status: 503, data: { ok: false, reason: "OBS not reachable" } };'
                      'var key = new FakeKey({ cameraObsPress: "native-obs-cam1-live", label: "Cam 1 Live" }); pressCameraObsKey(key);')
         self.run_jobs()
-        self.assertEqual(self.value("TOASTS"), [["Cam 1 Live: OBS not reachable", False]])
+        self.assertEqual(self.value("TOASTS"), [["Cam 1 Live: OBS nicht erreichbar", False]])
         self.assertEqual(self.value("REFRESHES"), 0)
 
     def colours(self, status):

@@ -51,20 +51,32 @@ function mixerReasonDetails(details) {
 // itself did not answer the last poll (the page shows its last state).
 function mixerLock(state, stale) {
   if (stale) {
-    return { kind: "service", text: "Dienst nicht erreichbar",
+    return { kind: "service", text: "Dienst nicht erreichbar", reason: "Dienst nicht erreichbar",
       detail: "Zu sehen ist der letzte bekannte Stand. Es wird nichts gesendet." };
   }
   if (!state || state.enabled === false) {
-    return { kind: "panic", text: "Panic: Senden an das Pult gesperrt",
+    return { kind: "panic", text: "Panic: Senden an das Pult gesperrt", reason: "Panic aktiv",
       detail: "Mute, Solo und Fader senden nichts, bis oben „Senden ein“ gedrückt wird." };
   }
   if (!state.mixer_connected) {
-    return { kind: "offline", text: "Keine Verbindung zum Pult",
+    return { kind: "offline", text: "Keine Verbindung zum Pult", reason: "keine Verbindung zum Pult",
       detail: "Die Werte sind von vor der Trennung und können am Pult inzwischen anders sein. Gesperrt, bis das Pult wieder Daten schickt." };
   }
   if (state.block_reason) {
-    return { kind: "offline", text: mixerReasonText(state.block_reason).replace(/^./, c => c.toUpperCase()),
+    const reason = mixerReasonText(state.block_reason);
+    return { kind: "offline", text: reason.replace(/^./, c => c.toUpperCase()), reason,
       detail: "Das Pult antwortet nicht. Gesperrt, bis es wieder Daten schickt." };
+  }
+  // Every channel locked (e.g. right after a reconnect, before the console's
+  // first state arrives): one line with the most common reason, not a list.
+  const reasons = Object.values(state.channels || {}).map(c => c.block_reason);
+  if (reasons.length > 1 && reasons.every(Boolean)) {
+    const count = {};
+    for (const r of reasons) count[r] = (count[r] || 0) + 1;
+    const top = Object.keys(count).sort((a, b) => count[b] - count[a])[0];
+    const reason = mixerReasonText(top);
+    return { kind: "offline", text: "Alle Kanäle gesperrt", reason,
+      detail: `${reason.replace(/^./, c => c.toUpperCase())}. Gesperrt, bis das Pult sie wieder meldet.` };
   }
   return null;
 }
@@ -74,7 +86,7 @@ function mixerLock(state, stale) {
 // checks an older service allows.
 function channelLockReason(state, ch, stale = false) {
   const lock = mixerLock(state, stale);
-  if (lock) return lock.kind === "panic" ? "Panic aktiv" : lock.kind === "service" ? "Dienst nicht erreichbar" : "keine Verbindung zum Pult";
+  if (lock) return lock.reason;
   const c = state.channels && state.channels[ch];
   if (!c) return "Kanal unbekannt";
   if (c.block_reason) return mixerReasonText(c.block_reason);
