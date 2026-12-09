@@ -9,6 +9,7 @@
 <link rel="stylesheet" href="css/song-dock.css?v=__BUILD_ID__" />
 <link rel="stylesheet" href="css/media-dock.css?v=__BUILD_ID__" />
 <link rel="stylesheet" href="css/bible.css?v=__BUILD_ID__" />
+<link rel="stylesheet" href="css/program-live.css?v=__BUILD_ID__" />
 </head>
 <body>
 <header>
@@ -70,6 +71,7 @@
       <button id="program-back-btn" type="button" class="program-back" disabled title="Zurück: im Lied die vorige Folie, sonst den Punkt davor als Nächstes wählen (startet nichts)"><span class="program-go-text">Zurück</span><span id="program-back-sub" class="program-go-sub" hidden></span></button>
       <button id="program-go-btn" class="program-play program-go" title="Nächsten Programmpunkt starten (Presenter: Bild ab); im Lied des laufenden Punkts erst die nächste Folie, dann schwarz"><span class="program-go-text">Weiter</span><span id="program-go-sub" class="program-go-sub" hidden></span></button>
     </div>
+    <div id="program-leftover" class="program-leftover" hidden></div>
     <div class="program-table-wrap">
       <table class="program-table">
         <colgroup>
@@ -865,10 +867,26 @@
     </div>
   </div>
 </dialog>
+<dialog id="program-keys-dialog" class="update-dialog program-keys-dialog" aria-labelledby="program-keys-title">
+  <div class="update-body">
+    <h3 id="program-keys-title">Tasten im Gottesdienst</h3>
+    <p class="program-keys-note">Presenter (Klicker) und Tastatur, überall auf der Seite außer in Eingabefeldern und Dialogen:</p>
+    <dl class="program-keys">
+      <dt><kbd>→</kbd> <kbd>Bild ab</kbd></dt><dd><b>Weiter</b>: im Lied die nächste Folie, nach der letzten schwarz; im Bibeltext die nächste Seite, dann ausblenden; sonst der nächste Programmpunkt</dd>
+      <dt><kbd>←</kbd> <kbd>Bild auf</kbd></dt><dd><b>Zurück</b>: vorige Folie oder Seite; sonst wird der Punkt davor „Als Nächstes“ – es startet nichts</dd>
+      <dt><kbd>Leertaste</kbd></dt><dd>Nur die nächste Folie des gezeigten Lieds, nie ein Programmpunkt</dd>
+      <dt><kbd>B</kbd> <kbd>.</kbd></dt><dd>Bildschirm schwarz und wieder an</dd>
+      <dt><kbd>H</kbd></dt><dd>Beamer hide / unhide</dd>
+      <dt><kbd>?</kbd></dt><dd>Diese Übersicht</dd>
+    </dl>
+    <div class="update-actions"><button type="button" class="primary" data-keys-close>Schließen</button></div>
+  </div>
+</dialog>
 <div id="program-head-menu" class="tile-menu panel-menu" role="menu" hidden>
   <button type="button" role="menuitem" id="program-export-btn" title="Programmpunkte als bearbeitbare JSON-Datei exportieren"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14"/></svg><span>JSON exportieren</span></button>
   <button type="button" role="menuitem" id="program-import-btn" title="Programmpunkte aus einer JSON-Datei importieren (ersetzt das Programm)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M5 19h14"/></svg><span>JSON importieren…</span></button>
   <button type="button" role="menuitem" id="program-mic-sheet-btn" title="Programm als eine PDF-Seite für die Mikrofon-Helfer: Zeit, Punkt, Person, Liednummer, Mutegruppe und Mikrofone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/><path d="M10 13h6M10 17h6"/></svg><span>PDF für Mikrohelfer</span></button>
+  <button type="button" role="menuitem" id="program-keys-btn" title="Presenter- und Tastaturtasten für Weiter, Zurück, Schwarz und Beamer (Taste ?)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h1M10 10h1M14 10h1M18 10h0M7 14h10"/></svg><span>Tasten…</span></button>
   <div class="menu-sep" role="separator"></div>
   <button type="button" role="menuitem" id="program-reset-btn" class="danger" title="Startzeiten und Verzögerungen vergessen (neuer Gottesdienst, Probe)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 13a8 8 0 1 0 2.3-5.7"/><path d="M4 4v7h7"/></svg><span>Ablauf zurücksetzen…</span></button>
 </div>
@@ -906,6 +924,7 @@
 <script src="js/song-settings.js?v=__BUILD_ID__"></script>
 <script src="js/lights.js?v=__BUILD_ID__"></script>
 <script src="js/bible.js?v=__BUILD_ID__"></script>
+<script src="js/program-live.js?v=__BUILD_ID__"></script>
 <script src="js/channel-views.js?v=__BUILD_ID__"></script>
 <script src="js/main.js?v=__BUILD_ID__"></script>
 </body>

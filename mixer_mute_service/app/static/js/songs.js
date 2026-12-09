@@ -258,6 +258,7 @@ function renderSongLive() {
   renderSongDock();   // js/song-dock.js: the same keys at the running program row
   updateProgramCue();   // program.js: in the running row's song, Weiter says "Nächste Folie" / "Schwarz"
   renderSongScreens();   // js/song-screens.js: where the lyrics go, which screen failed
+  if (typeof renderProgramLive === "function") renderProgramLive();   // js/program-live.js: "Noch sichtbar"
   const wrap = $("song-live");
   const song = SONG_LIVE.song;
   wrap.classList.toggle("idle", !song);
@@ -373,7 +374,7 @@ new ResizeObserver(() => { if (SONG_LIVE.song && SONG_SETTINGS) renderSongLive()
 //   back (Page Up, ←): the Zurück key (in the song the previous slide; else
 //        the row before becomes "Als Nächstes", nothing starts)
 //   space: next slide of the song on screen only, never a program row
-//   b or .: black screen and back on;  h: Beamer hide / unhide
+//   b or .: black screen and back on;  h: Beamer hide / unhide;  ?: the keys (js/program-live.js)
 // Not while typing in a field or with a dialog open.
 
 function presenterNext() {
@@ -397,6 +398,7 @@ function presenterKeyAction(key) {
   if (key === " ") return "song-next";
   if (key === "b" || key === ".") return "blank";
   if (key === "h") return "beamer";
+  if (key === "?") return "keys";
   return null;
 }
 
@@ -437,6 +439,7 @@ document.addEventListener("keydown", event => {
   else if (action === "song-next") { if (SONG_LIVE.song) { event.preventDefault(); songNext(); } }
   else if (action === "blank") { event.preventDefault(); songBlankToggle(); }
   else if (action === "beamer") { event.preventDefault(); presenterBeamerToggle(); }
+  else if (action === "keys") { event.preventDefault(); openProgramKeys(); }   // js/program-live.js
 });
 
 // ---- new song -----------------------------------------------------------------

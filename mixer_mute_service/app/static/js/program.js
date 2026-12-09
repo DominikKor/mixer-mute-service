@@ -1029,6 +1029,12 @@ function updateProgramRowState(row, item) {
     hide.title = hidden ? "Wieder einblenden: „Weiter“ startet ihn wieder" : "Ausblenden: grau, „Weiter“ überspringt ihn";
     hide.setAttribute("aria-label", `${label} ${hidden ? "wieder einblenden" : "ausblenden und überspringen"}`);
   }
+  // PLAY names its row (screen readers, the tooltip on a desktop).
+  const play = row.querySelector('[data-program-action="play"]');
+  if (play) {
+    play.title = `„${label}“ jetzt starten`;
+    play.setAttribute("aria-label", `„${label}“ starten`);
+  }
   const menu = row.querySelector('[data-program-action="menu"]');
   if (menu) menu.setAttribute("aria-label", `${label}: duplizieren, als Programmpunkt-Vorlage speichern, Programmpunkt-Vorlage laden oder löschen`);
 }
@@ -1076,6 +1082,7 @@ function renderProgramItems() {
   renderShortcuts();
   renderSongDock();   // js/song-dock.js: verse keys at the running row
   renderMediaDock();  // js/media-dock.js: time, pause, pages and stop of what the running row plays or shows
+  renderProgramLive(); // js/program-live.js: "Noch sichtbar", the Bible dock, skipped rows
   followProgramRun(); // js/program-follow.js: the list scrolls to the running row
 }
 
@@ -1353,6 +1360,14 @@ function programCountdownText(diff) {
   return diff < 0 ? `-${text}` : text;
 }
 
+// Before today's run has started (no anchor), a row more than
+// PROGRAM_COUNTDOWN_MAX_S away is another day's plan (the evening before, a
+// rehearsal): no countdown, rather than "-11:56:19" in red.
+const PROGRAM_COUNTDOWN_MAX_S = 3 * 3600;
+function programCountdownShown(diff, anchored) {
+  return anchored || Math.abs(diff) <= PROGRAM_COUNTDOWN_MAX_S;
+}
+
 // Clock, the next row and the time until it is due.
 function updateProgramCue() {
   const liveRow = PROGRAM_STATUS.current_id
@@ -1411,10 +1426,12 @@ function updateProgramCue() {
     count.classList.remove("late");
     return;
   }
-  const due = programDue(next.time, now, programRunAnchor());
+  const anchor = programRunAnchor();
+  const due = programDue(next.time, now, anchor);
   const diff = Math.round((due - now) / 1000);
-  count.textContent = programCountdownText(diff);
-  count.classList.toggle("late", diff < 0);
+  const shown = programCountdownShown(diff, !!anchor);
+  count.textContent = shown ? programCountdownText(diff) : "";
+  count.classList.toggle("late", shown && diff < 0);
 }
 
 // The verse keys under the row's Bibelverse field: one per reference, each
@@ -1928,6 +1945,7 @@ $("program-export-btn").addEventListener("click", () => {
   link.click();
 });
 $("program-import-btn").addEventListener("click", () => $("program-import-file").click());
+$("program-keys-btn").addEventListener("click", () => openProgramKeys());   // js/program-live.js
 // The Programm as one PDF page for the microphone helpers (app/mic_sheet.py),
 // opened in a new tab: Safari on the iPad and desktop browsers show it there
 // to print or share. The file name gives the date, so "?t=" only stops caching.
