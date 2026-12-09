@@ -1736,7 +1736,7 @@ function programPlayToast(result) {
     const failed = ((result.data && result.data.linked_actions) || []).find(action => action.ok === false);
     const detail = failed && failed.reason ? ` – ${failed.file ? failed.file + ": " : ""}${failed.reason}` : "";
     if (result.data && result.data.reason === "program moved on") {
-      toast("Schon weiter: der nächste Punkt wurde gerade gestartet (anderes Gerät oder doppelt getippt)", false);
+      toast("Schon weiter: der nächste Punkt wurde gerade gestartet (anderes Gerät oder doppelt getippt)", "info");
       return;
     }
     toast(`${title}: ${(result.data && result.data.reason) || "HTTP " + result.status}${detail}`, false);
@@ -1941,9 +1941,9 @@ function programBackAnswer(result) {
   if (result.ok && data.zurueck_step === "row") {
     toast(`„${data.title || "Punkt"}“ ist jetzt Als Nächstes – Weiter startet ihn`, true);
   } else if (data.reason === "program moved on") {
-    toast("Schon weiter: gerade geändert (anderes Gerät oder doppelt getippt)", false);
+    toast("Schon weiter: gerade geändert (anderes Gerät oder doppelt getippt)", "info");
   } else if (data.reason === "nothing before") {
-    toast("Kein Punkt davor", false);
+    toast("Kein Punkt davor", "info");
   } else {
     toast(`Zurück: ${data.reason || "HTTP " + result.status}`, false);
   }
@@ -1960,14 +1960,14 @@ function programWeiterSongAnswer(result) {
     const problems = [data.reason, data.warning, ...(data.screen_failures || [])].filter(Boolean);
     if (!result.ok || data.ok === false) toast(`Bibeltext: ${problems.join("; ") || "HTTP " + result.status}`, false);
     else if (problems.length) toast(`Bibeltext: ${problems.join("; ")}`, false);
-    else if (data.hint) toast(data.hint, false);   // Zurück on its first page: it stays
+    else if (data.hint) toast(data.hint, "info");   // Zurück on its first page: it stays
     return true;
   }
   if (result.ok && (data.weiter_step || (data.zurueck_step && data.zurueck_step !== "row"))) {
     SONG_LIVE = data;
     SONG_LIVE_STEPS++;
     noteSongScreensFailed(data);
-    if (data.hint) toast(data.hint, false);   // Zurück on the first slide: it stays
+    if (data.hint) toast(data.hint, "info");   // Zurück on the first slide: it stays
     renderSongLive();
     return true;
   }

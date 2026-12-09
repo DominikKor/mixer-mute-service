@@ -479,7 +479,7 @@ $("program-items").addEventListener("click", event => {
   const tap = { left: event.clientX, right: event.clientX + 1, top: event.clientY, bottom: event.clientY + 1 };
   if (shield && (button.classList.contains("sd-shield") || (event.detail > 0 && songDockOverlaps(tap, shield)))) {
     // Said once; the amber note in the dock keeps saying it (no pile of toasts over the rows).
-    if (!SONG_DOCK.shieldToasted) toast("Diese Taste liegt, wo eben PLAY war – erst woanders tippen, dann geht sie", false);
+    if (!SONG_DOCK.shieldToasted) toast("Diese Taste liegt, wo eben PLAY war – erst woanders tippen, dann geht sie", "info");
     SONG_DOCK.shieldToasted = true;
     return;
   }
