@@ -52,6 +52,18 @@ class StateStore:
         # channel). Our own commands do not count: /health shows how fresh the
         # mixer's data is, not how recently we sent something.
         self.last_update_at: Optional[float] = None
+        # Per channel: how often its fader, mute or solo changed (observed or
+        # commanded). A held mute's retry (controller) only goes out if this
+        # did not move since the hold: a change at the console, even one put
+        # back meanwhile, cancels it.
+        self._changes: Dict[int, int] = {}
+
+    def change_count(self, channel: int) -> int:
+        return self._changes.get(channel, 0)
+
+    def _count_change(self, channel: int, before: Optional[ChannelState], after: ChannelState) -> None:
+        if before is None or (before.fader_hex, before.muted, before.solo) != (after.fader_hex, after.muted, after.solo):
+            self._changes[channel] = self._changes.get(channel, 0) + 1
 
     async def apply_event(self, event: FrameEvent) -> bool:
         """Apply an observed frame. Returns False if it was ignored as a dump
@@ -61,13 +73,16 @@ class StateStore:
             commanded = self._commanded_at.get(event.channel)
             if event.from_dump and commanded is not None and now - commanded < self._dump_guard:
                 return False
-            cs = self._channels.get(event.channel) or ChannelState()
+            old = self._channels.get(event.channel)
+            before = replace(old) if old is not None else None
+            cs = old or ChannelState()
             cs.fader_hex = event.fader_hex
             cs.fader_updated_at = now
             cs.muted = event.muted
             cs.muted_updated_at = now
             cs.solo = event.solo
             self._channels[event.channel] = cs
+            self._count_change(event.channel, before, cs)
             self.last_update_at = now
             return True
 
@@ -92,10 +107,13 @@ class StateStore:
         """
         now = time.monotonic()
         async with self._lock:
-            cs = self._channels.get(channel) or ChannelState()
+            old = self._channels.get(channel)
+            before = replace(old) if old is not None else None
+            cs = old or ChannelState()
             cs.muted = muted
             cs.muted_updated_at = now
             self._channels[channel] = cs
+            self._count_change(channel, before, cs)
             self._commanded_at[channel] = now
 
     async def set_fader(self, channel: int, fader_hex: str) -> None:
@@ -103,10 +121,13 @@ class StateStore:
         not echo our own commands back, same as for set_muted)."""
         now = time.monotonic()
         async with self._lock:
-            cs = self._channels.get(channel) or ChannelState()
+            old = self._channels.get(channel)
+            before = replace(old) if old is not None else None
+            cs = old or ChannelState()
             cs.fader_hex = fader_hex
             cs.fader_updated_at = now
             self._channels[channel] = cs
+            self._count_change(channel, before, cs)
             self._commanded_at[channel] = now
 
     async def get_channel(self, channel: int) -> Optional[ChannelState]:

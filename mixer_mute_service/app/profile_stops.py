@@ -237,6 +237,20 @@ def row_audio_pcs(row: dict, profiles: dict) -> set:
     return pcs
 
 
+def to_stop(state, row: dict) -> dict:
+    """Profile id -> (target ip, kind) of what earlier program rows started
+    that this row does not start itself (what stop_previous stops)."""
+    tracker: Optional[ShownProfiles] = getattr(state, "shown_profiles", None)
+    if tracker is None:
+        return {}
+    keep = row_profiles(row)
+    # A document of a file field stays only if the row shows the same file there.
+    keep |= {doc_id for doc_id, value in row_documents(row).items() if tracker.source(doc_id) == value}
+    audio_pcs = row_audio_pcs(row, state.cfg.desktop_display.profiles)
+    return {profile_id: (ip, kind) for profile_id, (ip, kind) in tracker.shown().items()
+            if profile_id not in keep and not (kind == "audio" and ip in audio_pcs)}
+
+
 def stop_previous(state, row: dict) -> Optional[asyncio.Task]:
     """Stop, in the background, what earlier program rows started that this
     row does not start itself. Returns the task (tests wait for it), or None
@@ -244,14 +258,11 @@ def stop_previous(state, row: dict) -> Optional[asyncio.Task]:
     tracker: Optional[ShownProfiles] = getattr(state, "shown_profiles", None)
     if tracker is None:
         return None
-    keep = row_profiles(row)
-    # A document of a file field stays only if the row shows the same file there.
-    keep |= {doc_id for doc_id, value in row_documents(row).items() if tracker.source(doc_id) == value}
-    audio_pcs = row_audio_pcs(row, state.cfg.desktop_display.profiles)
-    stops = [(profile_id, tracker.take(profile_id)) for profile_id, (ip, kind) in tracker.shown().items()
-             if profile_id not in keep and not (kind == "audio" and ip in audio_pcs)]
+    stops = [(profile_id, tracker.take(profile_id)) for profile_id in to_stop(state, row)]
     if not stops:
         return None
+    from . import fade_mutes  # fade_mutes imports this module
+    fade_mutes.stopping(state, [(profile_id, noted[1]) for profile_id, noted in stops])
     task = asyncio.create_task(_stop_all(state, tracker, stops))
     tracker._tasks.add(task)  # keep a reference until it is done
     task.add_done_callback(tracker._tasks.discard)
@@ -327,6 +338,8 @@ async def stop_started(state, start: str) -> tuple:
     if tracker is None or not tracker.program_has(start):
         return {"ok": False, "reason": "not running from the program"}, 404
     noted = tracker.take(start)
+    from . import fade_mutes  # fade_mutes imports this module
+    fade_mutes.stopping(state, [(start, noted[1])])
     reason = await _stop_one(state, tracker, start, noted)
     if reason:
         return {"ok": False, "step": start, "reason": reason}, 502

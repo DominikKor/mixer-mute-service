@@ -160,7 +160,58 @@ miniatures, and **Standard** restores the original one.
   does, Play / hide / "⋮"); tapping the line opens its fields for editing
   (one row at a time, Esc or another tap closes it).
   Play activates the group first, then runs
-  the rest **best effort per area**: the light, the cameras and the content
+  the rest **best effort per area**. **Musik ausfaden lassen:** an audio
+  Desktop key with Ein-/Ausfaden can name **Mischpult-Kanal(e) dieser
+  Audioquelle** (profile editor; `mixer_channels` in config.yaml; set by
+  hand, never guessed). When "Weiter" stops that music with its fade and the
+  next row's group would mute those channels (exclusive unmute), the group
+  is set at once as before (its speakers are live at once, all other
+  channels muted at once), only those channels stay open until the fade is
+  over (fade + 1.5 s, at most 35 s; GET /state `held_mutes`). Then they are
+  muted through the normal path and checks; nothing is sent when a newer
+  command for the channel replaced it (a group or channel key; a newer row
+  that mutes it too keeps the time, one that opens it drops it), panic, a
+  lost or renewed connection, an unknown fader / mute / solo, or the channel
+  is already muted. The check and the send happen under both locks, and
+  every mute/unmute of a channel counts up its command number: a held mute
+  never goes out after a newer command, even one queued in between. Every
+  step is logged (`HELD`, once per hold). The key's own stop and a step's
+  stop key with a fade let a held mute wait for that fade (still on the
+  connection it was decided on). A held mute cancelled by panic or not sent
+  when due (reconnect, unknown state, failed send) leaves the channel
+  possibly **open**: GET /state `held_open`, and the page shows „Kanal 3
+  noch offen (Ausblenden abgebrochen …)“ with **Jetzt stummschalten**
+  (`POST /channels/3/mute`, the normal guarded path). The service tries the
+  mute once more by itself only if it could not go out because the link was
+  stale or the send failed, and only while the channel is exactly as observed when it was held
+  (same connection, fader, mute and solo, no change seen in between, even
+  one put back) and no newer command came, within 120 s. Panic, a lost or
+  renewed connection, or any change at the console (or through the
+  service) cancels that for good („Am Pult geändert, nicht
+  stummgeschaltet.“); the warning goes
+  when the channel is seen muted or a newer command for it was sent. If
+  working out the fading channels fails, the row mutes at once as before.
+  `mixer_channels` in config.yaml are checked at start: invalid entries
+  and a non-audio key's channels are logged and ignored. Without
+  channels: muted at once with the group, as before (app/fade_mutes.py).
+  **Fader übernehmen** (key under the
+  row's mute group, on unless switched off; the summary chip then says
+  "· ohne Fader"): before the group unmutes, the channels it opens (those
+  observed **muted** now) with a stored fader value (Mute Gruppen, **Use**)
+  are set to it, the same commands as the Use key, while they are still
+  muted (so a video's channel never opens at −∞ or at an old level); then
+  the group unmutes at the new values. A channel that is already open keeps
+  its fader (a level raised by hand during the sermon never jumps back), as
+  does one that is opened by hand in between (checked again at sending);
+  always-on channels and main L/R are never moved.
+  The fader part is all or nothing on its own (area `faders`): every
+  channel with a stored value must have its fader, mute and solo observed
+  on the current connection (no panic, a live link), the value must be a
+  real position (0..1000); one unknown or unsafe channel blocks all of the
+  fader part with a reason ("unsafe group operation" + `details`) and
+  nothing of it is sent. The group still unmutes as before and the rest of
+  the row runs. A group without stored values: only the mutes, as before,
+  and no message. Then: the light, the cameras and the content
   (beamer, the file / key fields, the desktop profiles, the song) side by
   side, each on its own, so a light that does not answer or a mixer that is
   not connected costs only that part (steps on the same PC keep their

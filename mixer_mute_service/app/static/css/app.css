@@ -347,6 +347,21 @@ dialog.settings-dialog { width: min(1180px, calc(100vw - 32px)); }
 }
 .reload-banner[hidden] { display: none; }
 .reload-banner button { min-height: 44px; min-width: 44px; }
+/* A channel still open because its held mute (music fade-out) did not go out. */
+.held-open-banner {
+  position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 52;
+  display: flex; flex-direction: column; gap: 8px; width: max-content; max-width: min(640px, calc(100vw - 32px));
+  padding: 10px 10px 10px 16px; border-radius: 8px;
+  background: var(--panel2); border: 2px solid var(--red); color: var(--text);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, .45);
+}
+.held-open-banner[hidden] { display: none; }
+.reload-banner:not([hidden]) ~ .held-open-banner { bottom: 84px; }
+.held-open-line { display: flex; align-items: center; gap: 12px; }
+.held-open-text { flex: 1 1 auto; min-width: 0; }
+.held-open-text strong { display: block; }
+.held-open-text span { display: block; font-size: 13px; color: var(--muted); }
+.held-open-line button { flex: 0 0 auto; min-height: 44px; min-width: 44px; white-space: nowrap; }
 .toast-wrap {
   position: fixed; right: 16px; bottom: 16px; z-index: 50;
   display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-width: calc(100vw - 32px);
@@ -553,6 +568,7 @@ textarea.pf-input { resize: vertical; min-height: 64px; }
 .pf-display-row { display: flex; gap: 18px 24px; flex-wrap: wrap; align-items: flex-start; }
 /* Audio: fade in on play, out on stop, to a fixed level */
 .pf-fade-row { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: 12px; align-items: start; }
+.pf-fade-row .pf-mixer-channels { grid-column: 1 / -1; }
 @media (max-width: 560px) { .pf-fade-row { grid-template-columns: 1fr; } }
 .monitor-picker { display: flex; gap: 6px; flex-wrap: wrap; }
 button.monitor-key { width: 52px; height: 44px; padding: 0; font: 800 15px/1 var(--mono); }
@@ -996,6 +1012,22 @@ dialog.shortcut-dialog { width: min(1000px, calc(100vw - 32px)); }
   box-shadow: inset 0 2px 4px rgba(0,0,0,.8), 0 0 0 1px rgba(231,76,60,.55);
 }
 .program-table td.pc-group select option { color: var(--lcd-text); }
+.program-group-box { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
+.program-group-box > select, .program-group-box > button.program-single { flex: 1 1 140px; min-width: 0; width: auto; }
+/* "Fader übernehmen": a check key, on by default (app/api/program.py) */
+.program-table button.program-group-faders {
+  flex: 0 0 auto; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; min-width: 44px;
+  padding: 0 12px; font-size: 12px; font-weight: 700; white-space: nowrap;
+}
+.program-group-faders .pgf-box {
+  width: 16px; height: 16px; border-radius: 4px; border: 2px solid currentColor; flex-shrink: 0;
+  display: grid; place-items: center; opacity: .7;
+}
+.program-group-faders[aria-pressed="true"] .pgf-box { opacity: 1; background: var(--accent); border-color: var(--accent); }
+.program-group-faders[aria-pressed="true"] .pgf-box::after {
+  content: ""; width: 4px; height: 8px; border: solid #0b1418; border-width: 0 2px 2px 0; transform: translateY(-1px) rotate(45deg);
+}
+.program-table button.program-group-faders:disabled { opacity: .45; }
 .program-sum-chevron { display: grid; place-items: center; color: #6f8a93; transition: transform .2s; }
 .program-open .program-sum-chevron { transform: rotate(180deg); color: #e6f4f8; }
 .program-draft-row .program-sum-chevron { visibility: hidden; }

@@ -125,6 +125,20 @@ class ConvertTests(unittest.TestCase):
                 cb.main([str(source), "--out", str(cb.PROJECT / "bibles-out")])
             self.assertFalse((cb.PROJECT / "bibles-out").exists())
 
+    def test_out_inside_a_repository_is_found_whatever_the_spelling(self):
+        import os, shutil, subprocess
+        root = cb.PROJECT.parent
+        self.assertTrue(cb._inside_repo(root / "new" / "folder"))
+        self.assertTrue(cb._inside_repo(cb.PROJECT / ".." / "mixer_mute_service" / "x"))
+        other = Path(str(root).swapcase())
+        if os.path.exists(other):   # case-insensitive file system (macOS, Windows)
+            self.assertTrue(cb._inside_repo(other / "bibles-out"))
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertFalse(cb._inside_repo(Path(tmp) / "out"))
+            if shutil.which("git"):   # any git working tree is refused, not only this one
+                subprocess.run(["git", "init", "-q", tmp], check=True)
+                self.assertTrue(cb._inside_repo(Path(tmp) / "out"))
+
     def test_read_bib(self):
         from tests import jet_fixture
         verses = [(book, chapter, verse, text) for book, chapter, verse, text in rows()]

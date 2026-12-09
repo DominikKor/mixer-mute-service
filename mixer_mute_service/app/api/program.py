@@ -41,6 +41,7 @@ from ..program_file import Names, annotate, resolve
 from .. import native_controls
 from ..native_controls import NativeControlError
 from .bible import send_screens, show_key
+from ..fade_mutes import hold_for_row
 from ..profile_kind import is_bible
 from ..profile_stops import program_starts, running_steps, stop_previous, stop_started
 from ..program_items import ProgramItemError, unlink_shortcut
@@ -55,7 +56,7 @@ _PROGRAM_FILE_FORMAT = "mixer-mute-service-program"
 _PROGRAM_FILE_VERSION = 1
 _MAX_PROGRAM_FILE_ITEMS = 100
 _PROGRAM_FILE_FIELDS = (
-    "time", "title", "person", "group", "playback", "translation", "lyrics",
+    "time", "title", "person", "group", "group_faders", "playback", "translation", "lyrics",
     "playback_description", "translation_description", "lyrics_description", "song", "light",
     "cam1_preset", "cam2_preset", "camera_wait_seconds", "desktop", "cam1_scene", "cam2_scene", "beamer", "bible",
 )
@@ -479,6 +480,17 @@ async def _play(item_id: str, request: Request):
         return await _run_steps(request, item, summary, started)
 
 
+async def _stored_faders(state, group: str) -> Optional[dict]:
+    """{channel: fader_hex} saved for the group's channels (app/group_presets.py);
+    None when the store is not available."""
+    presets = getattr(state, "group_presets", None)
+    channels = await state.groups.get(group)
+    if presets is None or channels is None:
+        return None if presets is None else {}
+    entries = (await presets.view({group: channels})).get(group, {})
+    return {int(channel): entry["fader_hex"] for channel, entry in entries.items() if entry.get("fader_hex")}
+
+
 async def _run_steps(request: Request, item: dict, summary: dict, started=None):
     """Run what a program row or shortcut does, best effort per area.
 
@@ -515,11 +527,45 @@ async def _run_steps(request: Request, item: dict, summary: dict, started=None):
             done(area, False, f"internal error: {exc}")
 
     # -- the mixer ------------------------------------------------------------
+    # First the group's stored fader values ("Use" in Mute Gruppen, unless the
+    # row says "Fader übernehmen" off) for the channels this row opens, i.e.
+    # those observed muted now, while they are still muted: nothing is heard
+    # at an old level (e.g. a video's channel opened with its fader still at
+    # -inf, or loud). A channel already open keeps its level (one raised by
+    # hand never jumps back); always-on channels and main L/R are never
+    # moved. All or nothing (controller group_recall_faders); a blocked fader
+    # part is reported and the group still unmutes as before. A group
+    # without stored values: mutes only.
     group_result = None
+    fader_result = None
+    if item.get("group") and item.get("group_faders") is not False and "mixer" not in problems:
+        async def faders():
+            nonlocal fader_result
+            stored = await _stored_faders(state, item["group"])
+            if stored is None:
+                done("faders", False, "stored fader values unavailable")
+                return
+            if not stored:
+                return  # nothing saved for this group: the mutes only, as before
+            fader_result = await state.controller.group_recall_faders(item["group"], stored)
+            if fader_result.get("ok"):
+                done("faders", True)
+            else:
+                done("faders", False, fader_result.get("reason", "faders could not be set"),
+                     details=fader_result.get("details"), sent=fader_result.get("sent", 0))
+        await guarded("faders", faders)
     if item.get("group"):
         async def mixer():
             nonlocal group_result
-            group_result = await state.controller.group_set(item["group"], False)
+            # Music the row's start fades out keeps its mixer channels open
+            # until the fade is over (app/fade_mutes.py). If working that out
+            # fails, the mutes go out at once as before: the group still unmutes.
+            try:
+                hold = hold_for_row(state, item)
+            except Exception:  # noqa: BLE001 - never costs the group unmute
+                log.exception("Program row: fade-out channels could not be worked out; muting at once")
+                hold = None
+            group_result = await state.controller.group_set(item["group"], False, hold=hold)
             if group_result.get("ok"):
                 done("mixer", True)
             else:
@@ -529,6 +575,7 @@ async def _run_steps(request: Request, item: dict, summary: dict, started=None):
     if started is not None:
         summary.update(await started())
     summary["group_result"] = group_result
+    summary["fader_result"] = fader_result
 
     # -- the light --------------------------------------------------------------
     async def light():

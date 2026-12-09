@@ -12,7 +12,7 @@ from app.bible.parse import MAX_REFERENCE_LENGTH, MAX_REFERENCES, parse, parse_o
 
 
 def spans(value):
-    return [(ref.book.code, [tuple(span) for span in ref.spans]) for ref in parse(value)]
+    return [(ref.book.code, [tuple(span)[:4] for span in ref.spans]) for ref in parse(value)]
 
 
 def labels(value):
@@ -82,6 +82,8 @@ class ReferenceTests(unittest.TestCase):
             "Hohes Lied 2,1": [("SNG", [(2, 1, 2, 1)])],
             "1. Kor 13,4-7": [("1CO", [(13, 4, 13, 7)])],
             "  3. Mose 19,18 ": [("LEV", [(19, 18, 19, 18)])],
+            "Joh 3,16f.": [("JHN", [(3, 16, 3, 17)])],   # a sentence's dot
+            "Joh 3,16.": [("JHN", [(3, 16, 3, 16)])],
         }
         for value, expected in cases.items():
             with self.subTest(value=value):
@@ -98,6 +100,7 @@ class ReferenceTests(unittest.TestCase):
         self.assertEqual(labels("1kor 13"), ["1. Korinther 13"])
         self.assertEqual(labels("Jud 3"), ["Judas 3"])   # one chapter: no "1,"
         self.assertEqual(labels("Ps 23-24"), ["Psalm 23–24"])
+        self.assertEqual(labels("Mk 16,8f"), ["Markus 16,8f"])
 
     def test_errors_say_what_is_wrong(self):
         cases = {
@@ -109,6 +112,18 @@ class ReferenceTests(unittest.TestCase):
             "Joh 3,a": "nicht erkannt",
             "": "Keine Bibelstelle",
             " ; \n ": "Keine Bibelstelle",
+            # 0 never reaches the translation (it would index from the end)
+            "Joh 0": "beginnen bei 1",
+            "Ps 0-2": "beginnen bei 1",
+            "Ps 0": "beginnen bei 1",
+            "Jud 0": "beginnen bei 1",
+            "Jud 0-2": "beginnen bei 1",
+            "Joh 0,16": "beginnen bei 1",
+            "Joh 3,0": "beginnen bei 1",
+            "Joh 3,0-2": "beginnen bei 1",
+            "Joh 3,16-0,2": "beginnen bei 1|rückwärts",
+            "Joh 3,16.0": "beginnen bei 1",
+            "Joh 3,0f": "beginnen bei 1",
         }
         for value, reason in cases.items():
             with self.subTest(value=value), self.assertRaisesRegex(BibleError, reason):

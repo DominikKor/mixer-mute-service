@@ -233,11 +233,20 @@ async def bible_obs_plan(request: Request):
 
 
 @router.post("/bible/obs-setup")
-async def bible_obs_apply(request: Request):
+async def bible_obs_apply(request: Request, body: dict = Body(default_factory=dict)):
+    """Carry out the plan GET showed ({"plan": its "id"}), only on this PC."""
+    if not _from_this_pc(request):
+        return fail("OBS nur am Dienst-PC selbst einrichten (Browser dort öffnen)", 403)
+    confirmed = body.get("plan") if isinstance(body, dict) else None
+    if not isinstance(confirmed, str) or not confirmed:
+        return fail("Erst „OBS einrichten…“ prüfen, dann bestätigen", 400)
     try:
-        done = await asyncio.to_thread(obs_setup.apply, _obs, _overlay_scenes(), request.app.state.cfg.server.port)
+        done = await asyncio.to_thread(obs_setup.apply, _obs, _overlay_scenes(), request.app.state.cfg.server.port,
+                                       confirmed)
     except NativeControlError as exc:
         return fail(f"OBS nicht erreichbar: {exc}", 503)
+    except obs_setup.PlanChanged as exc:
+        return fail(str(exc), 409, plan=exc.plan)
     except obs_setup.SetupError as exc:
         return fail(str(exc), 502)
     log.info("Bible overlay set up in OBS: %s", "; ".join(step["text"] for step in done["steps"]) or "nothing to do")

@@ -101,13 +101,24 @@ class BibleService:
         return None
 
     def has_text(self) -> bool:
-        """Cheap (a key press asks it): a translation file is there, or the web API."""
-        return bool(self.library.ids()) or online.configured()
+        """A usable translation is there, or the web API. Cheap after the
+        first call (a key press asks it): each file is read once, a broken
+        one counts as missing, so the keys fall back to BibleShow."""
+        return bool(self.library.list()) or online.configured()
 
     def overlay_mode(self) -> str:
         """"mixer" only when there is text to show; otherwise BibleShow, so
         the camera keys keep working before a translation is installed."""
-        return "mixer" if self.settings["overlay"] == "mixer" and self.has_text() else "bibleshow"
+        if self.settings["overlay"] != "mixer":
+            return "bibleshow"
+        if self.has_text():
+            self._fallback_logged = False
+            return "mixer"
+        if self.library.ids() and not getattr(self, "_fallback_logged", False):
+            self._fallback_logged = True
+            log.warning("No usable Bible translation (the files in %s are broken): the Bible keys use BibleShow",
+                        self.library.folder)
+        return "bibleshow"
 
     def overlay_source(self) -> str:
         return MIXER_SOURCE if self.overlay_mode() == "mixer" else LEGACY_SOURCE

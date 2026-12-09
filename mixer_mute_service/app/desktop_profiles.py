@@ -36,11 +36,11 @@ PROFILE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 # Order in which a new profile's keys are written.
 FIELD_ORDER = (
     "title", "kind", "path", "args", "target_ip", "fullscreen", "monitor", "monitors", "position",
-    "fade", "fade_seconds", "mission_spotlight",
+    "fade", "fade_seconds", "mixer_channels", "mission_spotlight",
 )
 # Written for a new profile only when they differ from the default, so image,
 # program and file profiles stay as short as before.
-_OPTIONAL_FIELDS = {"monitors", "fade", "fade_seconds", "mission_spotlight"}
+_OPTIONAL_FIELDS = {"monitors", "fade", "fade_seconds", "mixer_channels", "mission_spotlight"}
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
 _PRINTABLE_ASCII_RE = re.compile(r"^[\x20-\x7e]*$")
 _EMPTY_VALUE_RE = re.compile(r"^[ \t]*(\{[ \t]*\}|null|Null|NULL|~)?[ \t]*(#.*)?$")
@@ -70,6 +70,9 @@ def validate_profile(profile: DesktopProfileConfig) -> None:
         raise ProfileEditError(f"monitor must be 1 to {MAX_DESKTOP_MONITORS}")
     if profile.monitors and profile.kind != "image" and not (profile.kind == "file" and is_document(profile.path)):
         raise ProfileEditError("several monitors are only possible for images and documents")
+    # Before the early returns below: no special type may carry mixer channels.
+    if profile.kind != "audio" and profile.mixer_channels:
+        raise ProfileEditError("mixer channels are only used for audio profiles")
     if is_clock(profile.path) or is_bible(profile.path) or is_web_url(profile.path):
         # The agent's own clock, the live Bible page in the agent's song
         # window, or a web page in the agent's browser window.
