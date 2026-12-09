@@ -469,7 +469,7 @@ The connection closes when the service stops.
 | PUT/DELETE | `/shortcuts/{id}` | edit / delete (program rows keep what they loaded from it) |
 | POST | `/shortcuts/{id}/duplicate`, `/shortcuts/{id}/play` | copy ("… (Kopie)") / run now |
 | GET  | `/program/obs-scenes` | OBS's scenes for a row's OBS scene (503 if OBS is not reachable) |
-| GET  | `/program/status` | `current_id` (started last today), `next_id` (hidden rows skipped), `live_seconds` (how long the current row runs; `null` without a start today), `weiter` (what the next Weiter does: `step` `slide`/`blank`/`page`/`hide`/`row`/`end` and `key`; `page` adds `page`, `page_count`; key `bible:<row>:<version>:<page>`) |
+| GET  | `/program/status` | `current_id` (started last today), `next_id` (hidden rows skipped), `live_seconds` (how long the current row runs; `null` without a start today), `weiter` (what the next Weiter does: `step` `slide`/`blank`/`page`/`hide`/`row`/`end` and `key`; `page` adds `page`, `page_count`; key `bible:<row>:<version>:<page>`), `zurueck` (Zurück: `slide`/`page`/`start`/`row`/`none`), `back_id` (the row Zurück would choose), `next_chosen` (Zurück chose `next_id`) |
 | GET  | `/bible/status` | translation, settings, overlay source in use, hint, live state |
 | PUT  | `/bible/settings` | `{translation, overlay: mixer\|bibleshow, outputs, numbers}`; `outputs`: `[{"kind": "obs", "mode": "lower"\|"full"}, {"kind": "screen", "ip", "monitor": 1-5, "mode"}]` (`layout` from older pages: the OBS output's form) |
 | GET  | `/bible/lookup?ref=...` | only checks a reference: its pages (nothing goes live) |
@@ -488,6 +488,7 @@ The connection closes when the service stops.
 | GET  | `/bible/books` | the book picker: books of the translation in use (`code`, `name`, `short`, `genre`, `testament`, `verses` per chapter) |
 | POST | `/program/items/{item_id}/bible/show` | `{"reference": "Johannes 3,16"}`: shown at once on every active output; `outputs` / `warning` say what did not follow |
 | POST | `/program/next` | Weiter: in the running row's song (on screen) its next slide, after the last one black, then the running row's Bible text (next page, after the last one hide; a Bible text shown by hand does not hold Weiter); otherwise start the next row (409 `program finished` at the end). If no song window answers, the next row (`weiter.song_down`). `{"expected_step": key}` (from `/program/status` `weiter`) or `{"expected_next_id": id}`: 409 `program moved on` if that already happened |
+| POST | `/program/back` | Zurück: in the running row's Bible text (shown) its previous page, else in its song the previous slide (both stay on the first, `hint`); otherwise `back_id` becomes `next_id` (nothing starts; 409 `nothing before`). `{"expected_step": key}` from `/program/status` `zurueck` |
 | POST | `/program/reset` | forget all start times and delays |
 | GET  | `/groups` | list all groups and their channels |
 | POST | `/groups` | create group `{name, channels}` |
@@ -1655,19 +1656,30 @@ Taste und die Zeile „Als Nächstes“ sagen, was der nächste Druck tut („N�
 Folie“ mit Folie und erster Zeile, „Schwarz“, „Nächste Seite“, „Ausblenden“,
 sonst der nächste Programmpunkt). Wer das Lied nicht ganz zeigen
 will, drückt PLAY an einem anderen Punkt. Der Dienst entscheidet das (eine
-Stelle: `song_weiter` in `app/songs.py`, Bibel in `app/api/program.py`); zwei
-Drücke gleichzeitig von zwei Geräten schalten nur einen Schritt weiter
-(`expected_step`, bei der Bibel `bible:<Zeile>:<Version>:<Seite>`; der zweite
-Druck: 409 „program moved on“).
+Stelle: `song_step` in `app/songs.py` und `bible_step` in `app/api/bible.py`,
+eingehängt über `app/program_steps.py`); zwei Drücke gleichzeitig von zwei
+Geräten schalten nur einen Schritt weiter (`expected_step`, bei der Bibel
+`bible:<Zeile>:<Version>:<Seite>`; der zweite Druck: 409 „program moved on“).
+**Zurück** (kleinere Taste links neben Weiter, Bild auf, ←, die Zurück-Taste der
+Leiste, Companion „Programm zurück“) ist das Gegenstück, in umgekehrter
+Reihenfolge: im gezeigten Bibeltext des Punkts die vorige Seite; sonst im Lied
+die vorige Folie, aus Schwarz die Folie davor wieder (nach dem Ende die
+letzte). Auf der ersten Seite bzw. Folie (oder der Titelfolie) bleibt es dort,
+mit Hinweis – es springt nie versehentlich in den Punkt davor. Ohne Lied und
+Bibeltext wird der Punkt davor **Als Nächstes** gewählt (amber „mit Zurück
+gewählt“), gestartet wird nichts: erst Weiter startet ihn. Einen Punkt neu zu
+starten würde Mutegruppe, Licht und Kameras live noch einmal setzen; ein
+versehentlicher Presenter-Klick soll das nie tun. Jeder Start (Weiter oder
+PLAY) beendet die Wahl.
 
 Tastatur und Presenter (immer, solange die Seite offen ist; nicht beim Tippen in
 einem Feld oder bei offenem Dialog):
 
 | Taste | Wirkung |
 |---|---|
-| Bild ab | wie das große Weiter (im Lied des laufenden Programmpunkts: nächste Folie, dann schwarz; zeigt er seinen Bibeltext: nächste Seite, dann ausblenden; dann der nächste Punkt); ein von Hand gezeigtes Lied wird zuerst durchgeschaltet |
-| →, Leertaste | nur nächste Liedfolie, nie ein Programmpunkt (eine versehentlich gedrückte Taste schaltet so keine Mutegruppe) |
-| Bild auf, ← | vorige Folie (im Programm geht es nie zurück) |
+| Bild ab, → (Presenter vor) | das große Weiter (im Lied des laufenden Programmpunkts: nächste Folie, dann schwarz; zeigt er seinen Bibeltext: nächste Seite, dann ausblenden; dann der nächste Punkt) |
+| Bild auf, ← (Presenter zurück) | Zurück (im Bibeltext die vorige Seite, im Lied die vorige Folie; sonst den Punkt davor als Nächstes wählen, ohne ihn zu starten) |
+| Leertaste | nur nächste Folie des gezeigten Lieds, nie ein Programmpunkt |
 | B oder . | Bildschirm schwarz / wieder an (ohne Lied: Anzeige-PC schwarz / aus) |
 | H | Beamer hide / unhide (wie die Tasten „Beamer hide/unhide“; nach dem Start gilt der Beamer als sichtbar) |
 

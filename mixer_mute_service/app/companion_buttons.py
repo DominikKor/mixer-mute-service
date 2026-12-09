@@ -150,6 +150,9 @@ NATIVE_BUTTONS.extend([
     # v10: Companion's "Übergang Langsam/Schneller": OBS's transition time.
     {"id": "native-obs-transition-slower", "label": "Übergang Langsamer", "kind": "native", "category_id": "obs", "native_action": {"type": "obs-transition-adjust", "delta": 50}},
     {"id": "native-obs-transition-faster", "label": "Übergang Schneller", "kind": "native", "category_id": "obs", "native_action": {"type": "obs-transition-adjust", "delta": -50}},
+    # v16: the program's Weiter and Zurück (app/api/program.py; app/actions.py press_button).
+    {"id": "native-program-back", "label": "Programm zurück", "kind": "native", "category_id": "program", "native_action": {"type": "program-step", "direction": "back"}},
+    {"id": "native-program-next", "label": "Programm weiter", "kind": "native", "category_id": "program", "native_action": {"type": "program-step", "direction": "next"}},
 ])
 
 # The Overall keys (native-overall-*, catalog v4 to v11) are gone since v12:
@@ -280,7 +283,9 @@ def _stored_label(value) -> bool:
 # live", in the scene on air.
 # v15: "Bibel ein/aus", "Bibel ◀ / ▶"; the old Bible keys merge into
 # "Bibel ein/aus" (_V15_ALIASES).
-_NATIVE_CATALOG_VERSION = 15
+# v16 adds "Programm weiter" and "Programm zurück" (category Programm): the
+# program's Weiter and Zurück (POST /program/next, /program/back).
+_NATIVE_CATALOG_VERSION = 16
 _NATIVE_CATALOG_V3_IDS = {
     "native-artnet-start-up", "native-artnet-start-down",
     "native-artnet-steps-up", "native-artnet-steps-down",
@@ -295,10 +300,13 @@ _NATIVE_CATALOG_V9_IDS = {
 }
 _NATIVE_CATALOG_V15_IDS = {BIBLE_TOGGLE_ID, BIBLE_PREV_ID, BIBLE_NEXT_ID}
 _NATIVE_CATALOG_V10_IDS = {"native-obs-transition-slower", "native-obs-transition-faster"}
+PROGRAM_NEXT_ID, PROGRAM_BACK_ID = "native-program-next", "native-program-back"
+_NATIVE_CATALOG_V16_IDS = {PROGRAM_NEXT_ID, PROGRAM_BACK_ID}
 
 DEFAULT_CATEGORIES = [
     {"id": "beamer", "name": "Beamer", "visible": True},
     {"id": "obs", "name": "OBS", "visible": True},
+    {"id": "program", "name": "Programm", "visible": True},
 ]
 
 
@@ -514,6 +522,7 @@ class CompanionButtonStore:
                 add_v9 = self._catalog_version < 9
                 add_v10 = self._catalog_version < 10
                 add_v15 = self._catalog_version < 15
+                add_v16 = self._catalog_version < 16
                 old_bible_key = any(item.get("id") in _V15_ALIASES for item in buttons)
                 for seed_button in self._buttons:
                     current = button_map.get(seed_button["id"])
@@ -526,6 +535,7 @@ class CompanionButtonStore:
                         or (add_v15 and seed_button["id"] in _NATIVE_CATALOG_V15_IDS
                             # an old Bible key becomes "Bibel ein/aus" in its place (merge below)
                             and not (seed_button["id"] == BIBLE_TOGGLE_ID and old_bible_key))
+                        or (add_v16 and seed_button["id"] in _NATIVE_CATALOG_V16_IDS)
                     )
                     if current is None and add_button:
                         current = deepcopy(seed_button)

@@ -288,6 +288,44 @@ class BibleWeiterTests(unittest.TestCase):
             self.assertEqual(r.status_code, 200, r.text)
             self.assertEqual(f.client.get("/program/status").json()["current_id"], second["id"])
 
+    def test_zurueck_pages_back_and_stays_on_the_first(self):
+        """Zurück (POST /program/back) in the running row's Bible text: the
+        page before, guarded by its key; on the first page it stays (hint,
+        nothing sent); hidden, Zurück chooses the row before as before."""
+        with Fixture(self) as f:
+            f.client.put("/bible/settings", json={"outputs": [{"kind": "screen", "ip": BEAMER_PC, "monitor": 2,
+                                                               "mode": "full"}]})
+            before = f.create()
+            first = f.create(bible="Ps 23", desktop=["@bible"])
+            f.play(first)
+            self.assertGreater(f.live()["pages"], 1)
+            zurueck = lambda: f.client.get("/program/status").json()["zurueck"]
+            self.assertEqual((zurueck()["step"], zurueck()["by"]), ("start", "bible"))
+            f.client.post("/program/next", json={"expected_step": self.weiter(f)["key"]})
+            self.assertEqual(f.live()["page"], 1)
+            step = zurueck()
+            self.assertEqual((step["step"], step["page"], step["by"]), ("page", 0, "bible"))
+            f.agent.clear()
+            r = f.client.post("/program/back", json={"expected_step": step["key"]})
+            self.assertEqual((r.status_code, r.json()["zurueck_step"], r.json()["bible"]["page"]), (200, "page", 0), r.text)
+            self.assertEqual((f.live()["page"], len(f.sent("/bible"))), (0, 1))
+            # The same press again (a second device): refused, nothing paged
+            r = f.client.post("/program/back", json={"expected_step": step["key"]})
+            self.assertEqual((r.status_code, r.json()["reason"]), (409, "program moved on"))
+            # On the first page it stays, with a hint
+            f.agent.clear()
+            r = f.client.post("/program/back", json={"expected_step": zurueck()["key"]})
+            self.assertEqual((r.status_code, r.json()["zurueck_step"]), (200, "start"), r.text)
+            self.assertIn("Erste Seite", r.json()["hint"])
+            self.assertEqual((f.live()["page"], f.live()["on_air"], f.sent("/bible")), (0, True, []))
+            self.assertEqual(f.client.get("/program/status").json()["current_id"], first["id"])
+            # Hidden: Zurück chooses the row before (nothing starts)
+            f.client.post("/bible/hide")
+            self.assertEqual(zurueck(), {"step": "row", "key": "end", "back_id": before["id"]})
+            r = f.client.post("/program/back")
+            self.assertEqual((r.status_code, r.json()["next_id"]), (200, before["id"]), r.text)
+            self.assertEqual(f.client.get("/program/status").json()["current_id"], first["id"])
+
     def test_another_passage_or_none_shown_starts_the_next_row(self):
         with Fixture(self) as f:
             f.client.put("/bible/settings", json={"outputs": [{"kind": "screen", "ip": BEAMER_PC, "monitor": 2,

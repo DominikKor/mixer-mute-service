@@ -543,7 +543,7 @@ class CatalogV13Tests(unittest.TestCase):
             CompanionButtonStore(path, COMPANION_BUTTONS)
             migrated = json.loads(path.read_text(encoding="utf-8"))
         (key,) = [b for b in migrated["buttons"] if b["id"] == "native-bible-toggle"]
-        self.assertEqual((migrated["native_catalog_version"], key["native_action"]), (15, {"type": "bible-toggle"}))
+        self.assertEqual((migrated["native_catalog_version"], key["native_action"]), (16, {"type": "bible-toggle"}))
         self.assertEqual((key["label"], key["category_id"]), ("Lesung einblenden", "category-gd"))
 
 

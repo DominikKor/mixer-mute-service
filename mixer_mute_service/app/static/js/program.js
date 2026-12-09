@@ -1372,11 +1372,20 @@ function updateProgramCue() {
   const weiter = programWeiter();
   const said = programWeiterText(weiter, SONG_LIVE.song ? songDisplaySlides(SONG_LIVE.song, SONG_SETTINGS || {}) : [], next);
   go.dataset.step = weiter.step;
-  $("program-cue-label").classList.toggle("warn", !!weiter.song_down);
+  $("program-cue-label").classList.toggle("warn", !!weiter.song_down || (weiter.step === "row" && !!PROGRAM_STATUS.next_chosen));
   $("program-go-sub").textContent = said.sub;
   $("program-go-sub").hidden = !said.sub;
   go.setAttribute("aria-label", said.sub ? `Weiter: ${said.title}` : "Weiter");
   go.disabled = weiter.step === "end" || PROGRAM_BUSY.size > 0;
+  const back = programZurueck();
+  const backSaid = programZurueckText(back, PROGRAM_ITEMS.find(item => item.id === back.back_id));
+  const backKey = $("program-back-btn");
+  backKey.dataset.step = back.step;
+  $("program-back-sub").textContent = backSaid.sub;
+  $("program-back-sub").hidden = !backSaid.sub;
+  backKey.title = backSaid.title;
+  backKey.setAttribute("aria-label", backSaid.sub ? `Zurück: ${backSaid.title}` : "Zurück");
+  backKey.disabled = back.step === "none" || PROGRAM_BUSY.size > 0;
   if (["slide", "blank", "page", "hide"].includes(weiter.step)) {
     $("program-cue-label").textContent = said.label;
     $("program-cue-title").textContent = said.text;
@@ -1393,7 +1402,8 @@ function updateProgramCue() {
     go.title = "Kein weiterer Programmpunkt";
     return;
   }
-  $("program-cue-label").textContent = weiter.song_down ? said.label : "Als Nächstes";
+  $("program-cue-label").textContent = weiter.song_down ? said.label
+    : PROGRAM_STATUS.next_chosen ? "Als Nächstes – mit Zurück gewählt" : "Als Nächstes";
   $("program-cue-title").textContent = `${next.time} · ${programRowTitle(next)}${next.person ? " · " + next.person : ""}`;
   go.title = weiter.song_down ? said.title : `„${next.title}“ starten`;
   if (!/^\d{2}:\d{2}$/.test(next.time || "")) {  // a row without a time has nothing to count down to
@@ -1661,21 +1671,27 @@ async function startProgram(key, path, button) {
   PROGRAM_BUSY.add(key);
   button.disabled = true;
   updateProgramCue();
-  if (key === "next") {
-    renderSongDock();   // its Weiter is the same key
+  const step = key === "next" || key === "back";   // Weiter / Zurück
+  if (step) {
+    renderSongDock();   // its Weiter and back key are these keys
     SONG_LIVE_STEPS++;   // a song poll sent before this press is old
   }
-  let songStep = false;
+  let quiet = false;   // a song step or Zurück's choice: no row started
   try {
-    // "Weiter" names what it means (the row, or the song's slide): if another
-    // device (or a double tap) already did it, the service refuses instead
-    // of skipping a row or a slide.
+    // Weiter / Zurück name what they mean (the row, or the song's slide): if
+    // another device (or a double tap) already did it, the service refuses
+    // instead of skipping a row or a slide.
     const body = key === "next"
       ? { expected_step: programWeiter().key, ...(PROGRAM_STATUS.next_id ? { expected_next_id: PROGRAM_STATUS.next_id } : {}) }
-      : undefined;
+      : key === "back" ? { expected_step: programZurueck().key } : undefined;
     const result = await api("POST", path, body, { timeout: 30000 });
-    songStep = key === "next" && programWeiterSongAnswer(result);
-    if (!songStep) {
+    quiet = step && programWeiterSongAnswer(result);
+    if (!quiet && key === "back") {
+      programBackAnswer(result);
+      quiet = true;
+      await loadProgramItems();
+    }
+    if (!quiet) {
       programPlayToast(result);
       await loadProgramItems();
       await refreshSongLive();
@@ -1684,8 +1700,8 @@ async function startProgram(key, path, button) {
     PROGRAM_BUSY.delete(key);
     button.disabled = false;
     updateProgramCue();
-    if (key === "next") renderSongDock();
-    if (!songStep) await refresh();
+    if (step) renderSongDock();
+    if (!quiet) await refresh();
   }
 }
 
@@ -1767,22 +1783,103 @@ function programWeiterGo() {
   return startProgram("next", "/program/next", $("program-go-btn"));
 }
 
+// ---- Zurück: the mirror of Weiter ---------------------------------------------
+// While the running row's Bible text is shown: its previous page (on the
+// first it stays, a hint). Else in the row's song: the previous slide (from
+// black the slide it hid, after the end the last one); on the first slide it
+// stays (a hint, no jump). Otherwise the row before becomes "Als Nächstes"
+// (GET /program/status "back_id"): nothing starts, the next Weiter starts it.
+// Same rules as bible_step_state, song_zurueck_state and _zurueck_view
+// (app/api/bible.py, app/songs.py, app/api/program.py).
+function programZurueckState(rowSong, live, slideCount, nextId, backId, rowId, bible) {
+  if (rowId && bible && bible.on_air && bible.row === rowId && bible.current && bible.pages > 0) {
+    const key = `bible:${rowId}:${bible.version}:${bible.page}`;
+    if (bible.page > 0) {
+      return { step: "page", key, page: bible.page - 1, page_count: bible.pages,
+        label: (bible.labels || [])[bible.page - 1] || "" };
+    }
+    return { step: "start", key, page: 0, page_count: bible.pages };
+  }
+  const screens = (live && live.screens) || [];
+  const down = !!(rowSong && live && live.song_id === rowSong && screens.length > 0 && screens.every(screen => screen.ok === false));
+  if (rowSong && live && live.song_id === rowSong && slideCount > 0 && !down) {
+    const last = slideCount - 1, slide = live.slide, blank = !!live.blank;
+    const key = `song:${rowSong}:${slide}:${blank ? 1 : 0}`;
+    if (blank) return { step: "slide", key, slide: Math.min(slide, last), slide_count: slideCount };
+    if (slide <= 0) return { step: "start", key, slide: 0, slide_count: slideCount };
+    return { step: "slide", key, slide: slide - 1, slide_count: slideCount };
+  }
+  const key = nextId ? `row:${nextId}` : "end";
+  if (!backId) return { step: "none", key };
+  return { step: "row", key, back_id: backId, ...(down ? { song_down: PROGRAM_SONG_DOWN } : {}) };
+}
+
+function programZurueck() {
+  const current = PROGRAM_STATUS.current_id && PROGRAM_ITEMS.find(item => item.id === PROGRAM_STATUS.current_id);
+  const rowSong = current ? current.song : null;
+  const live = SONG_LIVE.song && SONG_LIVE.song_id === rowSong ? SONG_LIVE : null;
+  const count = live ? songDisplaySlides(live.song, SONG_SETTINGS || {}).length : 0;
+  const bible = typeof BIBLE !== "undefined" ? BIBLE.live : null;   // js/bible.js
+  return programZurueckState(rowSong, live, count, PROGRAM_STATUS.next_id, PROGRAM_STATUS.back_id || null,
+    current ? current.id : null, bible);
+}
+
+// What the Zurück key says: {sub, title} ("sub": its small second line).
+function programZurueckText(back, backItem) {
+  if (back.step === "page") {
+    return { sub: `Seite ${back.page + 1}/${back.page_count}`, title: "Vorige Seite des Bibeltexts zeigen" };
+  }
+  if (back.step === "start" && back.page_count) {
+    return { sub: "Erste Seite", title: "Erste Seite: Zurück bleibt im Bibeltext (den Punkt davor mit PLAY starten)" };
+  }
+  if (back.step === "slide") {
+    return { sub: `Folie ${back.slide + 1}/${back.slide_count}`, title: `Folie ${back.slide + 1} zeigen` };
+  }
+  if (back.step === "start") return { sub: "Liedanfang", title: "Erste Folie: Zurück bleibt im Lied (den Punkt davor mit PLAY starten)" };
+  if (back.step === "row") {
+    const title = backItem ? backItem.title : "";
+    return { sub: "Punkt davor", title: `„${title}“ als Nächstes wählen – startet nichts, Weiter startet ihn` };
+  }
+  return { sub: "", title: "Kein Punkt davor" };
+}
+
+function programZurueckGo() {
+  return startProgram("back", "/program/back", $("program-back-btn"));
+}
+
+// Zurück's answer outside a song: the row it chose as "Als Nächstes".
+function programBackAnswer(result) {
+  const data = result.data || {};
+  if (result.ok && data.zurueck_step === "row") {
+    toast(`„${data.title || "Punkt"}“ ist jetzt Als Nächstes – Weiter startet ihn`, true);
+  } else if (data.reason === "program moved on") {
+    toast("Schon weiter: gerade geändert (anderes Gerät oder doppelt getippt)", false);
+  } else if (data.reason === "nothing before") {
+    toast("Kein Punkt davor", false);
+  } else {
+    toast(`Zurück: ${data.reason || "HTTP " + result.status}`, false);
+  }
+}
+
 // A song step's answer (POST /program/next in the song): the song's live
 // state, as songAction takes it; true if it was one (no row started).
 function programWeiterSongAnswer(result) {
   const data = result.data || {};
-  // A Bible step (page or Ausblenden): its live state, as the Bibel section takes it.
-  if (data.weiter_step === "page" || data.weiter_step === "hide") {
+  // A Bible step (page, Ausblenden, Zurück on its first page): its live
+  // state, as the Bibel section takes it.
+  if (data.bible && (data.weiter_step || data.zurueck_step)) {
     if (data.bible && typeof applyBibleLive === "function") applyBibleLive(data.bible);
     const problems = [data.reason, data.warning, ...(data.screen_failures || [])].filter(Boolean);
     if (!result.ok || data.ok === false) toast(`Bibeltext: ${problems.join("; ") || "HTTP " + result.status}`, false);
     else if (problems.length) toast(`Bibeltext: ${problems.join("; ")}`, false);
+    else if (data.hint) toast(data.hint, false);   // Zurück on its first page: it stays
     return true;
   }
-  if (result.ok && data.weiter_step) {
+  if (result.ok && (data.weiter_step || (data.zurueck_step && data.zurueck_step !== "row"))) {
     SONG_LIVE = data;
     SONG_LIVE_STEPS++;
     noteSongScreensFailed(data);
+    if (data.hint) toast(data.hint, false);   // Zurück on the first slide: it stays
     renderSongLive();
     return true;
   }
@@ -1791,7 +1888,7 @@ function programWeiterSongAnswer(result) {
     // answers, the reason says the next Weiter starts the next row.
     const screens = songScreensFailedText(data.screens);
     toast(`Lied: ${data.reason || "HTTP " + result.status}${screens && screens !== data.reason ? " (" + screens + ")" : ""}`, false);
-    if (data.weiter_step && "song_id" in data) {
+    if ((data.weiter_step || data.zurueck_step) && "song_id" in data) {
       SONG_LIVE = { ...data, song: data.song || SONG_LIVE.song };
       SONG_LIVE_STEPS++;
       renderSongLive();
@@ -1823,6 +1920,7 @@ $("program-stop-btn").addEventListener("click", async () => {
   }
 });
 $("program-go-btn").addEventListener("click", programWeiterGo);
+$("program-back-btn").addEventListener("click", programZurueckGo);
 $("program-export-btn").addEventListener("click", () => {
   const link = document.createElement("a");
   link.href = "/program/export";

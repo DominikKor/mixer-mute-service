@@ -193,7 +193,7 @@ class CatalogV14Tests(unittest.TestCase):
         before = {"id": "native-obs-start", "label": "Start", "kind": "native", "category_id": "obs",
                   "native_action": COMPANION_BUTTONS_BY_ID["native-obs-start"]["native_action"]}
         migrated, _ = _migrate([before, _old(1), _old(2)])
-        self.assertEqual(migrated["native_catalog_version"], 15)
+        self.assertEqual(migrated["native_catalog_version"], 16)
         self.assertEqual([b["id"] for b in migrated["buttons"]][:2], ["native-obs-start", LIVE])
         key = migrated["buttons"][1]
         self.assertEqual((key["label"], key["kind"], key["category_id"], key["native_action"]),
@@ -214,7 +214,7 @@ class CatalogV14Tests(unittest.TestCase):
             CompanionButtonStore(path, COMPANION_BUTTONS)
             second = json.loads(path.read_text(encoding="utf-8"))
         self.assertEqual(first, second, "the migration runs once")
-        self.assertEqual(first["native_catalog_version"], 15)
+        self.assertEqual(first["native_catalog_version"], 16)
         ids = [b["id"] for b in first["buttons"]]
         self.assertEqual(ids.count(LIVE), 1)
         self.assertFalse(set(OLD) & set(ids))
@@ -236,9 +236,10 @@ class CatalogV14Tests(unittest.TestCase):
 
     def test_the_new_keys_come_once_and_a_deleted_one_stays_deleted(self):
         migrated, _ = _migrate([])   # the old keys deleted: the new v15 keys come all the same
-        self.assertEqual([b["id"] for b in migrated["buttons"]], [LIVE, "native-bible-prev", "native-bible-next"])
-        migrated, _ = _migrate([], version=15)   # deleted after v15: not again
-        self.assertEqual(migrated["buttons"], [])
+        self.assertEqual([b["id"] for b in migrated["buttons"]], [LIVE, "native-bible-prev", "native-bible-next",
+                                                                  "native-program-back", "native-program-next"])   # v16
+        migrated, _ = _migrate([], version=15)   # deleted after v15: not again (only v16's program keys come)
+        self.assertEqual([b["id"] for b in migrated["buttons"]], ["native-program-back", "native-program-next"])
         with tempfile.TemporaryDirectory() as folder:   # a fresh service
             path = Path(folder) / "buttons.json"
             CompanionButtonStore(path, COMPANION_BUTTONS)

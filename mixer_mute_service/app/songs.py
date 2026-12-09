@@ -82,7 +82,7 @@ from fastapi import APIRouter, Body, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_serializer, model_validator
 
-from . import agent_features, display_agent
+from . import agent_features, display_agent, program_steps
 from .config import MAX_DESKTOP_MONITORS
 from . import slide_layout as layout_engine
 from .display_agent import AgentError
@@ -1299,6 +1299,19 @@ def song_weiter_state(service: SongService, song_id: Optional[str]) -> Optional[
     (another song, none, the window closed) or already black after its
     last slide, or when every song screen is down (song_screens_down):
     Weiter then starts the next row."""
+    return song_step_state(service, song_id, "next")
+
+
+def song_zurueck_state(service: SongService, song_id: Optional[str]) -> Optional[dict]:
+    """What Zurück does now in the running row's song: {"step": "slide",
+    "slide"} (the previous slide; from black the slide it hid, after the end
+    the last one) or {"step": "start"} on the first slide (or the title
+    slide): it stays there, the song does not hand Zurück on to the
+    program. None when that song is not on screen or no screen answers."""
+    return song_step_state(service, song_id, "back")
+
+
+def song_step_state(service: SongService, song_id: Optional[str], direction: str) -> Optional[dict]:
     live = service.live
     if not song_id or live["song_id"] != song_id or song_id not in service.songs:
         return None
@@ -1306,56 +1319,85 @@ def song_weiter_state(service: SongService, song_id: Optional[str]) -> Optional[
         return None   # no song window answers: the song cannot hold the program up
     last = len(service.slides(song_id)) - 1
     slide, blank = live["slide"], bool(live["blank"])
+    key = f"song:{song_id}:{slide}:{1 if blank else 0}"
+    if direction == "back":
+        if blank:
+            return {"step": "slide", "key": key, "slide": min(slide, last), "slide_count": last + 1}
+        if slide <= 0:
+            return {"step": "start", "key": key, "slide": 0, "slide_count": last + 1}
+        return {"step": "slide", "key": key, "slide": slide - 1, "slide_count": last + 1}
     if blank and slide >= last:
         return None
-    key = f"song:{song_id}:{slide}:{1 if blank else 0}"
     if slide >= last:
         return {"step": "blank", "key": key, "slide_count": last + 1}
     return {"step": "slide", "key": key, "slide": slide + (0 if blank else 1), "slide_count": last + 1}
 
 
+SONG_START_HINT = "Erste Folie – Zurück bleibt im Lied (den Punkt davor mit PLAY starten)"
+
+
 async def song_weiter(request: Request, song_id: Optional[str], expected: Optional[str] = None):
-    """Weiter in the running row's song: one step (_plan_next), decided and
-    queued under the song lock. None when the song is not on screen or done
-    (the caller starts the next row); 409 "program moved on" when
-    ``expected`` names a state the song has already left."""
+    """Weiter in the running row's song (song_step)."""
+    return await song_step(request, song_id, "next", expected)
+
+
+async def song_step(request: Request, song_id: Optional[str], direction: str, expected: Optional[str] = None):
+    """Weiter ("next": _plan_next) or Zurück ("back": _plan_prev) in the
+    running row's song: one step, decided and queued under the song lock.
+    None when the song does not take it (not on screen, done for Weiter, no
+    screen answers): the caller goes on with the program. 409 "program moved
+    on" when ``expected`` names a state the song has already left. The
+    answer carries "weiter_step" or "zurueck_step"."""
     service: SongService = request.app.state.songs
     if not song_id or service.live["song_id"] != song_id:
         return None
     await _prepare_live(request)
     taken: dict = {}
+    field = "weiter_step" if direction == "next" else "zurueck_step"
 
     def plan(service: SongService):
-        state = song_weiter_state(service, song_id)
+        state = song_step_state(service, song_id, direction)
         if state is None:
             return None
         if expected is not None and expected != state["key"]:
-            return JSONResponse({"ok": False, "reason": "program moved on", "weiter": state}, 409)
+            return JSONResponse({"ok": False, "reason": "program moved on",
+                                 "weiter" if direction == "next" else "zurueck": state}, 409)
         taken.update(state)
-        return _plan_next(request, service)
+        if state["step"] == "start":   # first slide: Zurück stays (no accidental jump)
+            return {"ok": True, "hint": SONG_START_HINT, **_live_view(service)}
+        return _plan_next(request, service) if direction == "next" else _plan_prev(request, service)
 
     answer = await _step(request, plan)
     if isinstance(answer, dict) and taken:
-        return {**answer, "weiter_step": taken["step"]}
+        return {**answer, field: taken["step"]}
     if taken and getattr(answer, "status_code", 200) != 200 and song_screens_down(service):
-        # No screen took it and they are down now: said so, the next press starts the next row.
+        # No screen took it and they are down now: said so, the next press goes on with the program.
         body = json.loads(answer.body)
         return JSONResponse({**body, "ok": False, "reason": SONG_DOWN_REASON, "agent_reason": body.get("reason"),
-                             "weiter_step": taken["step"], **_live_view(service)}, answer.status_code)
+                             field: taken["step"], **_live_view(service)}, answer.status_code)
     return answer
+
+
+# The song as a stepper of Weiter / Zurück (app/program_steps.py).
+program_steps.register(program_steps.FunctionStepper(
+    "song", 10,
+    lambda app_state, item, direction: song_step_state(app_state.songs, item.get("song"), direction),
+    lambda request, item, direction, expected: song_step(request, item.get("song"), direction, expected)))
+
+
+def _plan_prev(request: Request, service: SongService):
+    """One step back in the live song: the previous slide; from black the
+    slide it hid (after the end the last one). /songs/prev and Zurück."""
+    live = service.live
+    if live["song_id"] not in service.songs:
+        return JSONResponse({"ok": False, "reason": "no song selected"}, 409)
+    return _plan_show(request, service, live["song_id"], live["slide"] if live["blank"] else max(0, live["slide"] - 1))
 
 
 @router.post("/songs/prev")
 async def song_prev(request: Request):
     await _prepare_live(request)
-
-    def plan(service: SongService):
-        live = service.live
-        if live["song_id"] not in service.songs:
-            return JSONResponse({"ok": False, "reason": "no song selected"}, 409)
-        # Dark after the last slide: "back" shows the last slide again.
-        return _plan_show(request, service, live["song_id"], live["slide"] if live["blank"] else max(0, live["slide"] - 1))
-    return await _step(request, plan)
+    return await _step(request, lambda service: _plan_prev(request, service))
 
 
 @router.post("/songs/blank")

@@ -415,7 +415,7 @@ class CatalogV15Tests(unittest.TestCase):
                 CompanionButtonStore(path, COMPANION_BUTTONS)   # twice: nothing more happens
                 self.assertEqual(json.loads(path.read_text(encoding="utf-8")), stored)
                 ids = [b["id"] for b in stored["buttons"]]
-                self.assertEqual(stored["native_catalog_version"], 15)
+                self.assertEqual(stored["native_catalog_version"], 16)
                 self.assertEqual(ids[0], "native-bible-toggle", "in the old key's place")
                 self.assertEqual(ids.count("native-bible-toggle"), 1)
                 self.assertTrue({"native-bible-prev", "native-bible-next"} <= set(ids))

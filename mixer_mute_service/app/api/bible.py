@@ -22,7 +22,7 @@ from ..bible.pages import page_text
 from ..bible.store import MAX_IMPORT_BYTES, TRANSLATION_ID_RE, import_file, import_translations
 from ..companion_buttons import COMPANION_BUTTONS
 from ..file_actions import _from_this_pc
-from .. import native_controls
+from .. import native_controls, program_steps
 from ..native_controls import NativeControlError
 from ..responses import fail
 
@@ -683,41 +683,73 @@ async def _apply_live(state, service, shown: Optional[bool]) -> Tuple[dict, int]
     return result, 200
 
 
-def bible_weiter_state(service, row_id: Optional[str]) -> Optional[dict]:
-    """What Weiter does while the running row's Bible text is shown (as
-    song_weiter_state does for its song): {"step": "page", "page": the one it
-    shows}, after the last page {"step": "hide"}, with "key" (sent back as
-    "expected_step": a double press is refused instead of stepping twice).
-    None when that text is not shown (any more): Weiter starts the next row."""
+BIBLE_START_HINT = "Erste Seite – Zurück bleibt im Bibeltext (den Punkt davor mit PLAY starten)"
+
+
+def bible_step_state(service, row_id: Optional[str], direction: str = "next") -> Optional[dict]:
+    """What Weiter ("next") or Zurück ("back") does while the running row's
+    Bible text is shown (as song_step_state does for its song). Weiter:
+    {"step": "page", "page": the one it shows}, after the last page
+    {"step": "hide"}. Zurück: the page before, on the first one
+    {"step": "start"} (it stays there, with a hint). With "key" (sent back
+    as "expected_step": a double press is refused instead of stepping
+    twice). None when that text is not shown (any more): the program moves."""
     if service is None or not row_id or not service.on_air or service.source_row != row_id or service.current() is None:
         return None
     key = f"bible:{row_id}:{service.version}:{service.page}"
-    if service.page + 1 < len(service.pages):
-        return {"step": "page", "key": key, "page": service.page + 1, "page_count": len(service.pages)}
-    return {"step": "hide", "key": key, "page_count": len(service.pages)}
+    count = len(service.pages)
+    if direction == "back":
+        if service.page > 0:
+            return {"step": "page", "key": key, "page": service.page - 1, "page_count": count}
+        return {"step": "start", "key": key, "page": 0, "page_count": count}
+    if service.page + 1 < count:
+        return {"step": "page", "key": key, "page": service.page + 1, "page_count": count}
+    return {"step": "hide", "key": key, "page_count": count}
 
 
-async def bible_weiter(request: Request, row_id: Optional[str], expected: Optional[str] = None):
-    """Weiter in the running row's Bible text: its next page, after the last
-    one hidden everywhere. None when the row's text is not shown (the caller
-    starts the next row); 409 "program moved on" when ``expected`` names a
-    state already left. A hide that fails still leaves the text "off", so
-    the next press starts the next row instead of holding the program up."""
+def bible_weiter_state(service, row_id: Optional[str]) -> Optional[dict]:
+    return bible_step_state(service, row_id, "next")
+
+
+async def bible_step(request: Request, row_id: Optional[str], direction: str = "next",
+                     expected: Optional[str] = None):
+    """Weiter / Zurück in the running row's Bible text: the next / previous
+    page; Weiter after the last one hides it everywhere, Zurück on the first
+    one stays (hint). None when the row's text is not shown (the program
+    moves); 409 "program moved on" when ``expected`` names a state already
+    left. A hide that fails still leaves the text "off", so the next press
+    starts the next row instead of holding the program up."""
     service = getattr(request.app.state, "bible", None)
-    state = bible_weiter_state(service, row_id)
+    state = bible_step_state(service, row_id, direction)
     if state is None:
         return None
+    field = "weiter_step" if direction == "next" else "zurueck_step"
+    view = "weiter" if direction == "next" else "zurueck"
     if expected is not None and expected != state["key"]:
-        return JSONResponse({"ok": False, "reason": "program moved on", "weiter": state}, 409)
+        return JSONResponse({"ok": False, "reason": "program moved on", view: state}, 409)
+    if state["step"] == "start":
+        return {"ok": True, field: "start", "hint": BIBLE_START_HINT, "bible": service.live()}
     if state["step"] == "page":
         async with service.lock:
-            service.turn(1)
+            service.turn(index=state["page"])
             failures = await send_screens(request)
-        return {"ok": True, "weiter_step": "page", "bible": service.live(),
+        return {"ok": True, field: "page", "bible": service.live(),
                 **({"screen_failures": failures} if failures else {})}
     result, status = await apply_live(request.app.state, False)
     log.info("Weiter: Bible text %s hidden after its last page", service.value)
     return JSONResponse({**result, "weiter_step": "hide", "bible": service.live()}, status)
+
+
+async def bible_weiter(request: Request, row_id: Optional[str], expected: Optional[str] = None):
+    return await bible_step(request, row_id, "next", expected)
+
+
+# The running row's Bible text as a stepper of Weiter / Zurück
+# (app/program_steps.py): after its song for Weiter, before it for Zurück.
+program_steps.register(program_steps.FunctionStepper(
+    "bible", 20,
+    lambda app_state, item, direction: bible_step_state(getattr(app_state, "bible", None), item.get("id"), direction),
+    lambda request, item, direction, expected: bible_step(request, item.get("id"), direction, expected)))
 
 
 async def set_off(state, key: str, off: bool) -> Tuple[dict, int]:

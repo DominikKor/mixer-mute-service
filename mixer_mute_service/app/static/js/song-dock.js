@@ -455,7 +455,7 @@ function renderSongDock() {
   const finished = (ended || down) && !nextItem;
   next.querySelector(".sd-next-text").textContent = finished ? "Ende" : "Weiter";
   next.setAttribute("aria-label", finished ? "Lied zu Ende" : ended || down ? "Nächster Programmpunkt" : index >= last && !blank ? "Bildschirm schwarz" : "Nächste Folie");
-  cell.querySelector(".sd-prev").disabled = SONG_BUSY || (!blank && index === 0);
+  cell.querySelector(".sd-prev").disabled = SONG_BUSY || PROGRAM_BUSY.has("back") || (!blank && index === 0);
   next.disabled = SONG_BUSY || PROGRAM_BUSY.has("next") || finished;
   blankKey.disabled = SONG_BUSY;
   cell.querySelector(".sd-hide").disabled = SONG_BUSY;
@@ -489,7 +489,7 @@ $("program-items").addEventListener("click", event => {
   if (action === "warn") { toast(button.title, false); return; }
   if (action === "show") songAction("/songs/show", { song_id: target.item.song, slide: 0 });
   else if (SONG_LIVE.song_id !== target.item.song) return;   // another song took the screen meanwhile
-  else if (action === "prev") songPrev();
+  else if (action === "prev") programZurueckGo();   // the same as the cue bar's Zurück
   else if (action === "next") programWeiterGo();   // the same as the cue bar's Weiter
   else if (action === "blank") songBlankToggle();
   else if (action === "hide") songAction("/songs/hide");

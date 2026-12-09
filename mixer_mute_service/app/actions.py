@@ -80,6 +80,12 @@ def native_action_of(button: dict) -> Optional[dict]:
     return None
 
 
+def is_program_step(button: dict) -> bool:
+    """"Programm weiter" / "Programm zurück" (or an own key that runs one)."""
+    action = native_action_of(button)
+    return bool(action) and action.get("type") == "program-step"
+
+
 def switches_mutes(button: dict) -> bool:
     """Channel and group keys change mutes."""
     return button["kind"] in ("channel", "group")
@@ -133,6 +139,11 @@ async def press_button(request: Request, button_id: str) -> Result:
     action = native_action_of(button)
     if action is None:
         return {"ok": False, "reason": "invalid control button target"}, 400
+    if action.get("type") == "program-step":
+        # The program's Weiter / Zurück: the same call as the page's keys.
+        from .api.program import program_key_press   # (the API imports this module)
+        result, status = await program_key_press(request, action.get("direction"))
+        return {**result, "button": button_id}, status
     result, status = await press_native(request, button_id, action)
     if kind == "companion":
         result["target_button"] = button.get("target_button_id", button["id"])
