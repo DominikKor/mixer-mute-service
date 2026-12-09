@@ -230,6 +230,37 @@ async function pressCameraObsKey(key) {
   }
 }
 
+// A badge in each camera card's head: LIVE while its "Cam N Live" scene is
+// on air, VORSCHAU while it is in the studio mode preview, "OBS ?" while OBS
+// does not answer (js/mixer-lock.js obsSceneState).
+const CAMERA_ONAIR_TEXT = { live: "LIVE", preview: "VORSCHAU", unknown: "OBS ?" };
+
+function applyCameraOnAir() {
+  const health = obsHealthText(OBS_STATUS);
+  const line = $("camera-obs-status");
+  const show = !!health && !!document.querySelector(".camera-card .camera-obs-live");
+  line.hidden = !show;
+  if (show && line.textContent !== health) line.textContent = health;
+  for (const card of document.querySelectorAll(".camera-card")) {
+    const key = card.querySelector(".camera-obs-live[data-obs-scene]");
+    const scene = key ? key.dataset.obsScene : null;
+    const state = obsSceneState(OBS_STATUS, scene);
+    const head = card.querySelector(".camera-card-head");
+    let badge = head.querySelector(".camera-onair");
+    if (!state) { if (badge) badge.remove(); continue; }
+    if (!badge) {
+      badge = document.createElement("span");
+      badge.className = "camera-onair";
+      badge.setAttribute("role", "status");
+      head.insertBefore(badge, head.querySelector(".menu-btn"));
+    }
+    badge.dataset.state = state;
+    badge.textContent = CAMERA_ONAIR_TEXT[state];
+    badge.title = state === "live" ? `„${scene}“ ist in OBS live`
+      : state === "preview" ? `„${scene}“ ist in der OBS-Vorschau` : health;
+  }
+}
+
 // Rename mode of one camera's presets on or off.
 function setCameraRenaming(cam, on) {
   if (on) CAMERA_RENAMING.add(cam); else CAMERA_RENAMING.delete(cam);

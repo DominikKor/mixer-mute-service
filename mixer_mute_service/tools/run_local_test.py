@@ -227,6 +227,10 @@ class FakeDevices:
             self.bible[data["sceneName"]] = data["sceneItemEnabled"]
             log.info("FAKE OBS BibleShow in %s -> %s", data["sceneName"], data["sceneItemEnabled"])
             return {}
+        if request_type == "SetSceneItemEnabled" and data.get("sceneItemId") == 1:
+            # The scene's main source (a "Cam N Live" key makes it visible first).
+            log.info("FAKE OBS main source of %s -> %s", data.get("sceneName"), data["sceneItemEnabled"])
+            return {}
         if request_type == "SetSceneItemEnabled":
             for item in self.added.get(data.get("sceneName"), []):
                 if item["sceneItemId"] == data.get("sceneItemId"):

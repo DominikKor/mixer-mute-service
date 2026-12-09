@@ -125,6 +125,8 @@
   </div>
   <div id="cameras-body" class="panel-body">
     <div id="camera-stream-status" class="camera-stream-status" role="status" aria-live="polite"></div>
+    <!-- OBS does not answer: the Live keys cannot show what is on air (js/cameras.js applyCameraOnAir) -->
+    <div id="camera-obs-status" class="camera-obs-status" role="status" aria-live="polite" hidden></div>
     <div id="camera-grid" class="camera-grid"></div>
     <!-- One "Bibeltext live" key for the scene on air, whatever camera (js/cameras.js) -->
     <div id="camera-empty" class="empty-state camera-empty" hidden>Noch keine Kamera. Mit „+ Kamera“ eine RTSP-Kamera hinzufügen.</div>

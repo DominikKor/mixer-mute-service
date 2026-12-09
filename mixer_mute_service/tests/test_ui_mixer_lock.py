@@ -142,6 +142,20 @@ class MixerLockTests(unittest.TestCase):
         g = self.fn("groupKeyState", state(chans, enabled=False), [3], False)
         self.assertEqual((g["muteLocked"], g["soloLocked"], g["lock"]["kind"]), ([], [], "panic"))
 
+    def test_obs_health_and_scene_state(self):
+        down = {"ok": False, "reason": "OBS did not name its program scene", "program": None}
+        self.assertEqual(self.fn("obsHealthText", down), "OBS nicht erreichbar – was live ist, ist unbekannt")
+        self.assertEqual(self.fn("obsHealthText", {"ok": False, "reason": "OBS WebSocket password is required"}),
+                         "OBS: Passwort fehlt oder ist falsch – was live ist, ist unbekannt")
+        self.assertEqual(self.fn("obsHealthText", {"ok": False, "reason": "weird"}), "OBS: weird – was live ist, ist unbekannt")
+        up = {"ok": True, "program": "Cam 1", "preview": "Cam 2"}
+        self.assertEqual(self.fn("obsHealthText", up), "")
+        self.assertEqual(self.fn("obsHealthText", None), "")       # the service itself is gone: its own banner
+        self.assertEqual([self.fn("obsSceneState", up, s) for s in ("Cam 1", "Cam 2", "PC2")], ["live", "preview", None])
+        self.assertEqual(self.fn("obsSceneState", down, "Cam 1"), "unknown")
+        self.assertIsNone(self.fn("obsSceneState", None, "Cam 1"))
+        self.assertIsNone(self.fn("obsSceneState", up, None))
+
     def test_locked_mute_key_sends_nothing(self):
         app = (JS / "app.js").read_text(encoding="utf-8")
         body = app[app.index("async function toggleChannel(ch)"):]
@@ -150,6 +164,27 @@ class MixerLockTests(unittest.TestCase):
         self.assertLess(lock, body.index("optimistic("))
         self.assertLess(lock, body.index('act("POST"'))
         self.assertIn("return;", body[lock:body.index("optimistic(")])
+
+
+
+@unittest.skipIf(quickjs is None, "needs quickjs")
+class FaderFineTests(unittest.TestCase):
+    """js/channels.js: fine adjustment with the finger beside the strip (or Shift)."""
+
+    def setUp(self):
+        self.js = quickjs.Context()
+        self.js.eval((JS / "channels.js").read_text(encoding="utf-8"))
+
+    def fine(self, x, shift=False):
+        return self.js.eval(f"faderFine({{left: 100, width: 70}}, {x}, {json.dumps(shift)})")
+
+    def test_on_the_strip_normal_beside_it_fine(self):
+        self.assertFalse(self.fine(135))        # middle of the strip
+        self.assertFalse(self.fine(100))        # its edge
+        self.assertTrue(self.fine(200))         # a finger's width beside it
+        self.assertTrue(self.fine(40))          # the other side too
+        self.assertTrue(self.fine(135, True))   # Shift
+        self.assertLess(self.js.eval("FADER_FINE"), 0.5)
 
 
 if __name__ == "__main__":

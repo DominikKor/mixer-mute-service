@@ -1,4 +1,4 @@
-// Mixer Mute Service UI (mixer-lock.js): why the mixer keys are locked, in German, and the state of a mute group.
+// Mixer Mute Service UI (mixer-lock.js): why the mixer keys are locked, in German, the state of a mute group and of OBS.
 // Classic script: all files share one global scope and load in the order
 // of index.html; main.js runs last and starts everything.
 //
@@ -31,6 +31,7 @@ const MIXER_REASON_TEXTS = [
   [/^service did not answer in time$/, "Dienst antwortet nicht"],
   [/^VISCA camera \S+ unreachable/, "Kamera nicht erreichbar"],
   [/^OBS (did not answer in time|connection closed|did not name its program scene|unreachable)|^OBS.*not reachable|^OBS WebSocket unavailable/i, "OBS nicht erreichbar"],
+  [/^OBS WebSocket (password is required|identification failed)/, "OBS: Passwort fehlt oder ist falsch"],
   [/^Beamer (unreachable|did not answer in time|HTTP control unavailable)/, "Beamer nicht erreichbar"],
 ];
 
@@ -124,6 +125,29 @@ function groupKeyState(state, channels, stale = false) {
     all: own.length > 0 && muted === own.length,
     soloed, lock, muteLocked, soloLocked,
   };
+}
+
+// ---- OBS: what its keys can tell ------------------------------------------
+// GET /obs/status: {ok, program, preview, reason}; null when the service
+// itself did not answer.
+
+// A short line where OBS keys are, while OBS does not answer: a key without
+// colour would otherwise read as "not on air". "" while OBS answers.
+function obsHealthText(status) {
+  if (!status || status.ok !== false) return "";
+  const reason = mixerReasonText(status.reason || "");
+  const what = /^OBS\b/.test(reason) ? reason : `OBS: ${reason || "Fehler"}`;
+  return `${what} – was live ist, ist unbekannt`;
+}
+
+// "live" (on air), "preview" (studio mode preview), "unknown" (OBS does not
+// answer) or null for one scene.
+function obsSceneState(status, scene) {
+  if (!scene) return null;
+  if (!status || status.ok !== true) return status && status.ok === false ? "unknown" : null;
+  if (status.program === scene) return "live";
+  if (status.preview === scene) return "preview";
+  return null;
 }
 
 // ---- Banners at the top of Channels and Mute Gruppen -----------------------

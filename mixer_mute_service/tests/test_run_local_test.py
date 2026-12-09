@@ -89,6 +89,15 @@ class FakeFaultRouteTests(unittest.TestCase):
         self.assertEqual(self.fakes.obs("h", 1, "GetCurrentProgramScene")["sceneName"], "Cam 1")
         self.assertEqual(self.client.post("/_fake/device/mixer/off").status_code, 404)
 
+    def test_cam_live_key_finds_its_source(self):
+        # native_controls "obs-live": the scene's source made visible, then the cut.
+        items = self.fakes.obs("h", 1, "GetSceneItemList", {"sceneName": "Cam 2"})["sceneItems"]
+        item = next(i for i in items if i["sourceName"] == "Cam2")
+        self.fakes.obs("h", 1, "SetSceneItemEnabled",
+                       {"sceneName": "Cam 2", "sceneItemId": item["sceneItemId"], "sceneItemEnabled": True})
+        self.fakes.obs("h", 1, "SetCurrentProgramScene", {"sceneName": "Cam 2"})
+        self.assertEqual(self.fakes.obs("h", 1, "GetCurrentProgramScene")["sceneName"], "Cam 2")
+
 
 if __name__ == "__main__":
     unittest.main()

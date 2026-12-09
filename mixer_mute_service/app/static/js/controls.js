@@ -292,6 +292,27 @@ function applyObsStatus() {
     if (typeof ms === "number") key.dataset.value = `${ms} ms`;
     else delete key.dataset.value;
   }
+  applyObsHealth();
+}
+
+// While OBS does not answer, every category with OBS keys says so in its
+// head, and each camera card shows it (js/cameras.js).
+function applyObsHealth() {
+  const text = obsHealthText(OBS_STATUS);
+  for (const section of document.querySelectorAll(".companion-category")) {
+    const hasObs = section.querySelector("button.companion-key[data-obs-scene], button.companion-key[data-obs-overlay-scene], button.companion-key[data-obs-transition]");
+    let note = section.querySelector(".obs-health");
+    if (!hasObs || !text) { if (note) note.remove(); continue; }
+    if (!note) {
+      note = document.createElement("span");
+      note.className = "obs-health";
+      note.setAttribute("role", "status");
+      // Inside the title key: the whole head stays the open/close key.
+      section.querySelector(".companion-category-toggle").appendChild(note);
+    }
+    if (note.textContent !== text) note.textContent = text;
+  }
+  if (typeof applyCameraOnAir === "function") applyCameraOnAir();
 }
 
 async function refreshObsStatus() {
