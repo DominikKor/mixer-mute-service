@@ -42,7 +42,7 @@ PROGRAM_EXTENSIONS = frozenset({".exe"})
 KINDS = ("image", "audio", "program", "file")
 # The display agent's own clock (desktop_agent/webpage.py CLOCK_PATH).
 CLOCK_PATH = "clock:"
-_WEB_URL_RE = re.compile(r"^https?://[^\s\"<>]+$", re.IGNORECASE)
+_WEB_URL_RE = re.compile(r"https?://[^\s\"<>]+", re.IGNORECASE)
 MAX_URL = 2000
 
 
@@ -53,8 +53,14 @@ def is_clock(path) -> bool:
 def is_web_url(path) -> bool:
     """An http(s) link the agent opens in its own browser window (not YouTube:
     that is audio)."""
-    return (isinstance(path, str) and len(path) <= MAX_URL and bool(_WEB_URL_RE.match(path))
-            and bool(urlsplit(path).hostname) and not is_youtube_url(path))
+    if not isinstance(path, str) or len(path) > MAX_URL or any(ord(c) < 0x20 or ord(c) == 0x7F for c in path):
+        return False
+    if not _WEB_URL_RE.fullmatch(path) or is_youtube_url(path):
+        return False
+    try:
+        return bool(urlsplit(path).hostname)
+    except ValueError:
+        return False
 
 
 def detect_kind(path: str, mission_spotlight: bool = False) -> Optional[str]:

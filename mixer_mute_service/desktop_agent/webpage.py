@@ -18,10 +18,13 @@ app as before.
 
 from __future__ import annotations
 
+import base64
 import configparser
 import os
 import re
 import shutil
+import subprocess
+import time
 from pathlib import Path, PureWindowsPath
 from urllib.parse import urlsplit
 
@@ -30,14 +33,21 @@ CLOCK_PATH = "clock:"
 # The clock page the agent's own clock replaces (Uhr.url).
 CLOCK_HOSTS = {"lifeofriley.de", "www.lifeofriley.de"}
 MAX_URL = 2000
-_WEB_URL_RE = re.compile(r"^https?://[^\s\"<>]+$", re.IGNORECASE)
+_WEB_URL_RE = re.compile(r"https?://[^\s\"<>]+", re.IGNORECASE)
 MAX_URL_FILE_BYTES = 64 * 1024
 
 
 def is_web_url(value) -> bool:
-    """An http(s) link (what a browser may open)."""
-    return isinstance(value, str) and len(value) <= MAX_URL and bool(_WEB_URL_RE.match(value)) \
-        and bool(urlsplit(value).hostname)
+    """An http(s) link (what a browser may open): the whole text, no control
+    characters, with a host."""
+    if not isinstance(value, str) or len(value) > MAX_URL or any(ord(c) < 0x20 or ord(c) == 0x7F for c in value):
+        return False
+    if not _WEB_URL_RE.fullmatch(value):
+        return False
+    try:
+        return bool(urlsplit(value).hostname)
+    except ValueError:
+        return False
 
 
 def is_url_file(path) -> bool:
@@ -97,11 +107,85 @@ def find_browser(env=None, exists=None) -> tuple[str, str] | None:
     return next(((path, kind) for path, kind in candidates if exists(path)), None)
 
 
-def profile_folder(base: Path, profile_id: str) -> Path:
-    """The browser's own profile folder for this desktop profile (a
-    separate instance: never the user's browser)."""
-    safe = re.sub(r"[^A-Za-z0-9_-]", "_", profile_id)[:64] or "page"
+def profile_folder(base: Path, start_id: str) -> Path:
+    """The browser's own profile folder for a desktop key (a separate
+    instance: never the user's browser). One per key: a step's start id
+    "<key>--<hash of the link>" uses its key's folder (app/row_files.py)."""
+    key = start_id.split("--", 1)[0]
+    safe = re.sub(r"[^A-Za-z0-9_-]", "_", key)[:64] or "page"
     return base / safe
+
+
+FOLDER_KEEP_SECONDS = 30 * 86400  # a key's folder not used for this long is removed
+
+
+def stale_folders(base: Path, keep: Path, now: float | None = None) -> list:
+    """Profile folders of keys not used for FOLDER_KEEP_SECONDS (never keep)."""
+    now = time.time() if now is None else now
+    try:
+        entries = list(base.iterdir())
+    except OSError:
+        return []
+    stale = []
+    for entry in entries:
+        try:
+            if entry.is_dir() and entry != keep and now - entry.stat().st_mtime > FOLDER_KEEP_SECONDS:
+                stale.append(entry)
+        except OSError:
+            continue
+    return stale
+
+
+def remove_stale_folders(base: Path, keep: Path, now: float | None = None) -> list:
+    removed = []
+    for folder in stale_folders(base, keep, now):
+        shutil.rmtree(folder, ignore_errors=True)
+        removed.append(folder)
+    return removed
+
+
+# The browser processes started with this profile folder, as Windows lists
+# them (the folder goes in through an environment variable, never into the
+# script text).
+_FOLDER_PROCESSES_SCRIPT = r"""
+$folder = $env:MIXER_BROWSER_FOLDER.TrimEnd('\')
+Get-CimInstance Win32_Process -Filter "Name = 'msedge.exe' OR Name = 'chrome.exe'" |
+    Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf("--user-data-dir=$folder", [StringComparison]::OrdinalIgnoreCase) -ge 0 } |
+    ForEach-Object { $_.ProcessId }
+"""
+
+
+def processes_using_folder(folder: Path, run=None) -> list:
+    """Process ids of Edge / Chrome running with this profile folder (a
+    browser that survived a close or an agent restart); [] where that cannot
+    be told."""
+    if os.name != "nt" and run is None:
+        return []
+    run = run or subprocess.run
+    encoded = base64.b64encode(_FOLDER_PROCESSES_SCRIPT.encode("utf-16-le")).decode("ascii")
+    try:
+        finished = run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
+                        "-EncodedCommand", encoded], env={**os.environ, "MIXER_BROWSER_FOLDER": str(folder)},
+                       stdin=subprocess.DEVNULL, capture_output=True, timeout=20,
+                       creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    except (OSError, subprocess.SubprocessError):
+        return []
+    text = (finished.stdout or b"").decode("utf-8", "replace")
+    return sorted({int(line) for line in text.split() if line.strip().isdigit()})
+
+
+def end_processes(pids, run=None) -> list:
+    """End these processes and their children (taskkill /T /F)."""
+    run = run or subprocess.run
+    ended = []
+    for pid in pids:
+        try:
+            run(["taskkill", "/PID", str(pid), "/T", "/F"], stdin=subprocess.DEVNULL, capture_output=True,
+                timeout=15, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            ended.append(pid)
+        except (OSError, subprocess.SubprocessError):
+            continue
+    return ended
 
 
 def browser_command(browser: str, kind: str, url: str, bounds: tuple[int, int, int, int], fullscreen: bool,
@@ -118,6 +202,8 @@ def browser_command(browser: str, kind: str, url: str, bounds: tuple[int, int, i
         "--disable-session-crashed-bubble",
         "--hide-crash-restore-bubble",
         "--disable-infobars",
+        # No browser left running in the background once its window closes.
+        "--disable-background-mode",
         "--autoplay-policy=no-user-gesture-required",
         f"--window-position={left},{top}",
         f"--window-size={right - left},{bottom - top}",

@@ -51,7 +51,9 @@ function isClockPath(value) {
 }
 
 function isWebUrl(value) {
-  return value.length <= 2000 && WEB_URL_RE.test(value) && !isYoutubeUrl(value);
+  // The whole text, no control characters, with a host (as the service checks).
+  if (value.length > 2000 || /[\u0000-\u001f\u007f]/.test(value) || !WEB_URL_RE.test(value) || isYoutubeUrl(value)) return false;
+  return /^https?:\/\/[^\/?#:@\s]*[^\/?#:@\s.]/i.test(value.replace(/^(https?:\/\/)[^@\/?#]*@/i, "$1"));
 }
 
 function isYoutubeUrl(value) {
@@ -234,7 +236,6 @@ function syncProfileForm() {
     : /\.url$/i.test(pathValue) ? WEB_HINT : pathValue ? KIND_INFO[kind].hint + WILDCARD_HINT
       : "Die Art ergibt sich aus der Dateiendung: Bild, Audio (auch YouTube-Link), Programm (.exe), sonst öffnet Windows die Datei mit der Standard-App." + WILDCARD_HINT;
   $("pf-path-hint").classList.toggle("youtube", youtube && !spotlight);
-  $("pf-clock").setAttribute("aria-pressed", String(!!detected.clock));
   $("pf-args-wrap").hidden = kind !== "program";
   $("pf-display-row").hidden = kind === "audio";
   $("pf-fade-row").hidden = kind !== "audio";

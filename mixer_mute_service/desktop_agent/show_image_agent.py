@@ -452,6 +452,10 @@ def _launch_profile(profile: dict) -> None:
         if url is not None:
             _open_web(profile, url)
             return
+        if profile["kind"] == "file" and webpage is not None and webpage.is_url_file(profile["path"]):
+            # Not an http(s) link (file:, a program, ...): never opened (do_POST refuses it already).
+            logger.warning("Shortcut %s holds no http(s) link; not opened", profile["path"])
+            return
         path = Path(profile["path"])
         if profile["kind"] == "file" and _open_document(profile, path):
             document = True  # its /display answer comes from the tk thread (or the cancel)
@@ -526,8 +530,6 @@ def _web_target(profile: dict) -> str | None:
         return path
     if webpage.is_url_file(path):
         url = webpage.read_url_file(Path(path))
-        if url is None:
-            logger.warning("Shortcut %s holds no http(s) link; opened with the default app", path)
         return url
     return None
 
@@ -540,6 +542,7 @@ def _open_web(profile: dict, url: str, find=None) -> None:
         before = set(_visible_windows())
         if webpage.is_web_url(profile["path"]):
             os.startfile(url)  # noqa: S606 - an http(s) link, checked above
+            _remember_unknown(profile["id"])  # a tab of the user's browser: nothing to close later
             return
         process_id = _shell_open_file(Path(profile["path"]))
         _place_process_window(process_id, before, profile["monitor"], profile["fullscreen"], profile["position"],
@@ -550,13 +553,16 @@ def _open_web(profile: dict, url: str, find=None) -> None:
 
 
 def _launch_web(browser: str, browser_kind: str, url: str, profile: dict, before: set, popen=None,
-                remember=None, bounds_of=None) -> subprocess.Popen:
-    """Start the browser for the page; an earlier one of the same profile
-    ends first (it uses the same profile folder: a second start would only
-    hand the page over to it)."""
+                remember=None, bounds_of=None, leftovers=None, end=None) -> subprocess.Popen:
+    """Start the browser for the page. Whatever still runs with the key's
+    profile folder ends first: the earlier start of it, and a browser that
+    survived a close or an agent restart. A new start would only hand the
+    page over to that one, which ignores the position and kiosk flags."""
     popen = popen or subprocess.Popen
     remember = remember or _remember_web_window
     bounds_of = bounds_of or monitor_bounds
+    leftovers = leftovers or webpage.processes_using_folder
+    end = end or webpage.end_processes
     profile_id = profile["id"]
     _close_remembered(profile_id)
     with _opened_lock:
@@ -573,8 +579,17 @@ def _launch_web(browser: str, browser_kind: str, url: str, profile: dict, before
     except Exception:  # noqa: BLE001 - the first monitor then
         logger.exception("Monitor %s for the web page not found; monitor 1 instead", profile["monitor"])
         bounds = bounds_of(1)
-    folder = webpage.profile_folder(web_profile_directory(), profile_id)
+    base = web_profile_directory()
+    folder = webpage.profile_folder(base, profile_id)
+    running = leftovers(folder)
+    if running:
+        logger.warning("Web page profile=%s: browser(s) %s still ran with %s; ended first", profile_id, running,
+                       folder)
+        end(running)
     folder.mkdir(parents=True, exist_ok=True)
+    os.utime(folder)  # in use: kept by the clean-up below
+    for removed in webpage.remove_stale_folders(base, folder):
+        logger.info("Browser profile folder %s not used for 30 days: removed", removed)
     command = webpage.browser_command(browser, browser_kind, url, bounds, profile["fullscreen"], folder)
     logger.info("Web page %s in %s on monitor %s %s: %s", url, browser_kind, profile["monitor"], bounds,
                 subprocess.list2cmdline(command))
@@ -1384,13 +1399,34 @@ def _close_profile_windows(profile_id: str, window_pid=None, post_close=None, st
             logger.info("Close profile=%s: still opening, closed once its window is there", profile_id)
         process = _video_processes.pop(profile_id, None)
     closed = _close_remembered(profile_id, window_pid, post_close)
-    if process is not None and process.poll() is None and not closed:
-        # Its window was not found (or not yet): the agent's own process
-        # ends directly. With a window, its close lets mpv end by itself.
-        process.terminate()
-        logger.info("Close profile=%s: its mpv pid=%s ended (no window known)", profile_id, process.pid)
-        closed = 1
+    if process is not None and process.poll() is None:
+        if not closed:
+            # Its window was not found (or not yet): the agent's own process
+            # ends directly.
+            process.terminate()
+            logger.info("Close profile=%s: its process pid=%s ended (no window known)", profile_id, process.pid)
+            closed = 1
+        else:
+            # Its window got WM_CLOSE: mpv ends by itself; a browser may stay
+            # in the background. Whatever still runs shortly after ends.
+            threading.Thread(target=_end_after_close, args=(profile_id, process), daemon=True).start()
     return closed
+
+
+CLOSE_GRACE_SECONDS = 3.0
+
+
+def _end_after_close(profile_id: str, process, grace: float = CLOSE_GRACE_SECONDS) -> bool:
+    """The agent's own player / browser still running after its window was
+    closed: ended. True when it had to be."""
+    try:
+        process.wait(grace)
+        return False
+    except subprocess.TimeoutExpired:
+        pass
+    process.terminate()
+    logger.info("Close profile=%s: pid=%s still ran after its window closed; ended", profile_id, process.pid)
+    return True
 
 
 def _close_if_cancelled(profile_id: str, window_pid=None, post_close=None) -> bool:
@@ -3454,7 +3490,7 @@ CLOCK_FONTS = ("Consolas", "Lucida Console", "Courier New", "Courier")
 CLOCK_FADE_STEPS = 8
 CLOCK_FADE_MS = 40
 CLOCK_CHECK_TICKS = 5      # seconds between the checks of a full-screen clock's place
-_clock: dict = {"canvas": None, "item": None, "job": None, "fade": None, "place": None, "ticks": 0}
+_clock: dict = {"canvas": None, "item": None, "job": None, "fade": None, "place": None, "ticks": 0, "family": None}
 
 
 def clock_text(now: float) -> str:
@@ -3484,9 +3520,27 @@ def _clock_family(families) -> str:
 
 def _clock_canvas(root) -> tk.Canvas:
     if _clock["canvas"] is None:
-        _clock["canvas"] = tk.Canvas(root, background="black", highlightthickness=0, borderwidth=0)
-        _clock["item"] = _clock["canvas"].create_text(0, 0, text="", fill="#000000", anchor="center")
+        canvas = tk.Canvas(root, background="black", highlightthickness=0, borderwidth=0)
+        _clock["canvas"] = canvas
+        _clock["item"] = canvas.create_text(0, 0, text="", fill="#000000", anchor="center")
+        # A framed clock maximised, restored or resized: centred and sized again.
+        canvas.bind("<Configure>", lambda event: _clock_layout(root, event.width, event.height))
     return _clock["canvas"]
+
+
+def _clock_layout(root, width: int, height: int) -> tuple:
+    """Centre the text in the window and size it to fill it; the font."""
+    if width < 2 or height < 2:
+        return ()
+    ref = 100
+    if _clock.get("family") is None:
+        _clock["family"] = _clock_family(tkfont.families(root))
+    family = _clock["family"]
+    measured = tkfont.Font(root=root, family=family, size=-ref).measure(CLOCK_SAMPLE)
+    font = (family, -clock_font_px(measured, ref, width, height))
+    _clock["canvas"].coords(_clock["item"], width / 2, height / 2)
+    _clock["canvas"].itemconfigure(_clock["item"], font=font)
+    return font
 
 
 def _stop_clock(root) -> None:
@@ -3510,7 +3564,7 @@ def _show_clock(root, profile: dict) -> None:
     canvas = _clock_canvas(root)
     place = (monitor, fullscreen, width, height, x, y)
     if (_clock["place"] == place and _clock["job"] is not None and root.pack_slaves() == [canvas]
-            and _keeps_style(root, fullscreen)):
+            and root.state() == "normal" and _keeps_style(root, fullscreen)):
         logger.info("Clock profile=%s already shown on monitor %s", profile["id"], monitor)
         return
     _show_widget(root, canvas)
@@ -3518,12 +3572,8 @@ def _show_clock(root, profile: dict) -> None:
     root.configure(background="black")
     restyled = _set_style(root, fullscreen)
     root.geometry(f"{width}x{height}+{x}+{y}")
-    ref = 100
-    family = _clock_family(tkfont.families(root))
-    measured = tkfont.Font(root=root, family=family, size=-ref).measure(CLOCK_SAMPLE)
-    font = (family, -clock_font_px(measured, ref, width, height))
-    canvas.coords(_clock["item"], width / 2, height / 2)
-    canvas.itemconfigure(_clock["item"], text=clock_text(time.time()), font=font, fill=clock_fade_color(0))
+    font = _clock_layout(root, width, height)
+    canvas.itemconfigure(_clock["item"], text=clock_text(time.time()), fill=clock_fade_color(0))
     root.deiconify()
     root.state("normal")
     root.update_idletasks()
@@ -3553,7 +3603,9 @@ def _clock_tick(root) -> None:
     _clock["job"] = None
     canvas, place = _clock["canvas"], _clock["place"]
     try:
-        showing = place is not None and root.pack_slaves() == [canvas] and root.state() == "normal"
+        # Hidden (withdrawn) or replaced: stop. A framed clock maximised
+        # ("zoomed") or minimised ("iconic") keeps running.
+        showing = place is not None and root.pack_slaves() == [canvas] and root.state() != "withdrawn"
     except tk.TclError:
         showing = False
     if not showing:
@@ -3771,8 +3823,15 @@ class DisplayHandler(BaseHTTPRequestHandler):
             return
         # A shortcut to the clock page: the agent's own clock instead (and
         # the service is told, so it can switch the profile to "clock:").
-        clock = (body["kind"] == "file" and webpage is not None and webpage.is_url_file(target)
-                 and webpage.is_clock_url(webpage.read_url_file(target)))
+        shortcut = body["kind"] == "file" and webpage is not None and webpage.is_url_file(target)
+        link = webpage.read_url_file(target) if shortcut else None
+        if shortcut and link is None:
+            # Windows would open it with whatever its scheme starts (file:, a
+            # program): never. Only http(s) links open, in the agent's browser window.
+            logger.warning("Refused %s: the shortcut holds no http(s) link", target)
+            self._send_json(422, {"ok": False, "reason": "the shortcut holds no http(s) link"})
+            return
+        clock = shortcut and webpage.is_clock_url(link)
         if clock:
             logger.info("Profile %s: %s points to the clock page; the agent's own clock is shown", body["id"],
                         target)
@@ -3789,9 +3848,10 @@ class DisplayHandler(BaseHTTPRequestHandler):
                     _opened_stamps[body["id"]] = body["stamp"]
                 else:
                     _opened_stamps.pop(body["id"], None)
-                launch_token = uuid.uuid4().hex
-                _launching[body["id"]] = (time.monotonic() + LAUNCH_PENDING_SECONDS, launch_token)
                 _cancelled.discard(body["id"])
+                if not clock:  # the clock opens nothing that is still being started
+                    launch_token = uuid.uuid4().hex
+                    _launching[body["id"]] = (time.monotonic() + LAUNCH_PENDING_SECONDS, launch_token)
         if clock:
             # On the tk thread like an image (closed with it, by profile and stamp).
             requests.put({**body, "kind": "clock", "path": webpage.CLOCK_PATH, "requested": body["path"]})

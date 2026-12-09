@@ -66,9 +66,13 @@ class UrlFileTests(unittest.TestCase):
         self.assertFalse(webpage.is_clock_url(None))
 
     def test_web_links(self):
-        self.assertTrue(webpage.is_web_url("https://example.org/a b".replace(" ", "")))
-        for value in ("ftp://x", "javascript:alert(1)", "https://", "C:\\x.url", "https://x y", 5):
-            self.assertFalse(webpage.is_web_url(value), value)
+        self.assertTrue(webpage.is_web_url("https://example.org/a?b=1#c"))
+        for value in ("ftp://x", "javascript:alert(1)", "https://", "C:\\x.url", "https://x y", 5,
+                      "https://example.org/\n", "https://example.org/\x01", "https://example.org/\x7f"):
+            self.assertFalse(webpage.is_web_url(value), repr(value))
+        from app.profile_kind import is_web_url
+        for value in ("https://example.org/a", "https://example.org/\n", "https://", "https://x.org/\x01"):
+            self.assertEqual(is_web_url(value), webpage.is_web_url(value), repr(value))
 
 
 class BrowserTests(unittest.TestCase):
@@ -90,7 +94,7 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(command[0], self.EDGE)
         self.assertIn(f"--user-data-dir={folder}", command, "a separate instance: never the user's browser")
         for flag in ("--window-position=1920,0", "--window-size=1920,1080", "--kiosk", "--no-first-run",
-                     "--disable-features=Translate", "--edge-kiosk-type=fullscreen"):
+                     "--disable-features=Translate", "--edge-kiosk-type=fullscreen", "--disable-background-mode"):
             self.assertIn(flag, command)
         self.assertEqual(command[-1], "https://example.org/")
 
@@ -101,9 +105,37 @@ class BrowserTests(unittest.TestCase):
         self.assertNotIn("--kiosk", command)
         self.assertNotIn("--edge-kiosk-type=fullscreen", command)
 
-    def test_profile_folders_are_safe_names(self):
-        self.assertEqual(webpage.profile_folder(Path("b"), "seite--1a2b").name, "seite--1a2b")
+    def test_one_profile_folder_per_desktop_key(self):
+        self.assertEqual(webpage.profile_folder(Path("b"), "seite").name, "seite")
+        self.assertEqual(webpage.profile_folder(Path("b"), "seite--1a2b").name, "seite", "a step uses its key's")
         self.assertEqual(webpage.profile_folder(Path("b"), "../x").name, "___x")
+
+    def test_old_folders_are_cleaned_up(self):
+        with tempfile.TemporaryDirectory() as name:
+            base = Path(name)
+            old, recent, current = base / "alt", base / "neu", base / "seite"
+            for folder in (old, recent, current):
+                folder.mkdir()
+            day = 86400
+            os.utime(old, (time.time() - 40 * day, time.time() - 40 * day))
+            os.utime(current, (time.time() - 40 * day, time.time() - 40 * day))
+            self.assertEqual(webpage.remove_stale_folders(base, current), [old])
+            self.assertEqual(sorted(p.name for p in base.iterdir()), ["neu", "seite"], "never the one in use")
+
+    def test_browsers_still_using_a_folder(self):
+        seen = {}
+
+        def run(command, **kwargs):
+            seen.update(command=command, env=kwargs["env"])
+            return SimpleNamespace(stdout=b"4711\r\n815\r\n4711\r\n", returncode=0)
+
+        folder = Path(r"C:\Users\eweah\AppData\Local\MixerMuteDisplayAgent\browser\seite'; Stop-Computer; '")
+        self.assertEqual(webpage.processes_using_folder(folder, run=run), [815, 4711])
+        self.assertEqual(seen["env"]["MIXER_BROWSER_FOLDER"], str(folder))
+        self.assertNotIn("Stop-Computer", " ".join(seen["command"]), "never inside the script")
+        killed = []
+        self.assertEqual(webpage.end_processes([815], run=lambda command, **k: killed.append(command)), [815])
+        self.assertEqual(killed[0][:5], ["taskkill", "/PID", "815", "/T", "/F"])
 
 
 PROFILE = {"id": "seite", "title": "Seite", "kind": "file", "path": "https://example.org/live", "args": [],
@@ -153,8 +185,10 @@ class AgentWebTests(unittest.TestCase):
             shortcut.write_text("[InternetShortcut]\nURL=https://example.org/stream\n", encoding="utf-8")
             self.assertEqual(agent._web_target({**PROFILE, "path": str(shortcut)}), "https://example.org/stream")
             shortcut.write_text("[InternetShortcut]\nURL=file:///C:/Windows/x.exe\n", encoding="utf-8")
-            with self.assertLogs(agent.logger, "WARNING"):
-                self.assertIsNone(agent._web_target({**PROFILE, "path": str(shortcut)}), "the default app then")
+            self.assertIsNone(agent._web_target({**PROFILE, "path": str(shortcut)}))
+            with patch.object(agent, "_shell_open_file", side_effect=AssertionError("never the default app")), \
+                    patch.object(agent, "_visible_windows", return_value={}), self.assertLogs(agent.logger, "WARNING"):
+                agent._launch_profile({**PROFILE, "path": str(shortcut)})
         self.assertIsNone(agent._web_target({**PROFILE, "path": r"D:\Folien\Predigt.pptx"}))
         self.assertIsNone(agent._web_target({**PROFILE, "kind": "image", "path": "https://x.org/a.png"}))
 
@@ -168,11 +202,15 @@ class AgentWebTests(unittest.TestCase):
 
         earlier = FakeProcess(pid=1)
         agent._video_processes["seite"] = earlier
-        with patch.object(agent, "_allow_foreground"):
+        ended = []
+        with patch.object(agent, "_allow_foreground"), self.assertLogs(agent.logger, "WARNING") as logs:
             agent._launch_web(BrowserTests.EDGE, "edge", PROFILE["path"], PROFILE, set(), popen=popen,
                               remember=lambda *args: remembered.append(args),
-                              bounds_of={2: (1920, 0, 3840, 1080)}.get)
+                              bounds_of={2: (1920, 0, 3840, 1080)}.get,
+                              leftovers=lambda folder: [9999] if folder.name == "seite" else [], end=ended.extend)
         self.assertTrue(earlier.ended, "never two browsers for one profile (same profile folder)")
+        self.assertEqual(ended, [9999], "one left over from before (a close, an agent restart) ends first")
+        self.assertIn("still ran", "\n".join(logs.output))
         command = started[0]
         self.assertIn("--window-position=1920,0", command)
         self.assertIn("--kiosk", command)
@@ -182,13 +220,39 @@ class AgentWebTests(unittest.TestCase):
     def test_close_ends_the_browser(self):
         process = FakeProcess()
         agent._video_processes["seite"] = process
-        posted = []
+        posted, later = [], []
         agent._remember_window("seite", 77, 4242, {77: 4242}.get)
-        self.assertEqual(agent._close_profile_windows("seite", {77: 4242}.get, lambda h: posted.append(h) or True), 1)
-        self.assertEqual(posted, [77], "its window closes as by its close button: the browser ends")
+        with patch.object(agent, "_end_after_close", lambda profile_id, proc: later.append(proc)):
+            self.assertEqual(agent._close_profile_windows("seite", {77: 4242}.get,
+                                                          lambda h: posted.append(h) or True), 1)
+            time.sleep(0.05)
+        self.assertEqual(posted, [77], "its window closes as by its close button")
+        self.assertEqual(later, [process], "and the process is checked afterwards")
         agent._video_processes["seite"] = process
         self.assertEqual(agent._close_profile_windows("seite", {}.get, lambda h: True), 1)
         self.assertTrue(process.ended, "no window known: the agent's own browser process ends")
+
+    def test_a_browser_still_running_after_its_close_ends(self):
+        class Lingering(FakeProcess):
+            def wait(self, timeout=None):
+                if self.code is None:
+                    raise agent.subprocess.TimeoutExpired("msedge", timeout)
+                return 0
+
+        stays = Lingering()
+        with self.assertLogs(agent.logger, "INFO"):
+            self.assertTrue(agent._end_after_close("seite", stays, grace=0.01))
+        self.assertTrue(stays.ended)
+        gone = FakeProcess()
+        self.assertFalse(agent._end_after_close("seite", gone, grace=0.01))
+        self.assertFalse(gone.ended)
+
+    def test_without_a_browser_the_tab_is_not_tracked(self):
+        with patch.object(agent, "_visible_windows", return_value={}), \
+                patch.object(agent.os, "startfile", lambda url: None, create=True), \
+                self.assertLogs(agent.logger, "WARNING"):
+            agent._open_web(PROFILE, PROFILE["path"], find=lambda: None)
+        self.assertIn("seite", agent._unknown_windows)
 
     def test_the_window_is_found_checked_and_brought_to_the_front(self):
         calls = []
@@ -270,9 +334,15 @@ class AgentDisplayRequestTests(unittest.TestCase):
             self.assertEqual((jobs[0]["kind"], jobs[0]["monitor"], jobs[0]["fullscreen"]), ("clock", 2, True))
             self.assertIn("own clock", "\n".join(logs.output))
             shortcut.write_text("[InternetShortcut]\nURL=https://example.org/\n", encoding="utf-8")
+            self.assertNotIn("uhrzeit", agent._launching, "the clock leaves no start pending")
+            shortcut.write_text("[InternetShortcut]\nURL=https://example.org/\n", encoding="utf-8")
             status, answer, jobs = self.post({**PROFILE, "id": "uhrzeit", "path": str(shortcut)})
             self.assertNotIn("clock", answer)
             self.assertEqual(jobs[0]["kind"], "file", "another page: the browser (on the launch thread)")
+            shortcut.write_text("[InternetShortcut]\nURL=file:///C:/Windows/System32/calc.exe\n", encoding="utf-8")
+            with self.assertLogs(agent.logger, "WARNING"):
+                status, answer, jobs = self.post({**PROFILE, "id": "boese", "path": str(shortcut)})
+            self.assertEqual((status, answer["ok"], jobs), (422, False, []), "never opened with the default app")
 
     def test_info_names_the_features(self):
         self.assertEqual(set(agent.FEATURES), {"clock", "web"})
@@ -313,6 +383,38 @@ class ClockTests(unittest.TestCase):
             agent.handle_request(None, None, None, {"kind": "close", "id": "uhrzeit"})
         self.assertEqual(hidden, [True])
 
+    def test_the_clock_keeps_running_maximised_or_minimised(self):
+        scheduled = []
+        canvas = SimpleNamespace(itemconfigure=lambda *a, **k: None)
+
+        class Root:
+            state_now = "zoomed"
+
+            def pack_slaves(self):
+                return [canvas]
+
+            def state(self):
+                return self.state_now
+
+            def after(self, ms, *args):
+                scheduled.append(ms)
+                return "job"
+
+        root = Root()
+        saved = dict(agent._clock)
+        try:
+            agent._clock.update(canvas=canvas, item=1, place=(1, False, 640, 360, 0, 0), ticks=0)
+            for state in ("zoomed", "iconic", "normal"):
+                root.state_now = state
+                agent._clock_tick(root)
+            self.assertEqual(len(scheduled), 3, "maximised or minimised it keeps ticking")
+            root.state_now = "withdrawn"
+            agent._clock_tick(root)
+            self.assertEqual((len(scheduled), agent._clock["place"]), (3, None), "hidden: it stops")
+        finally:
+            agent._clock.clear()
+            agent._clock.update(saved)
+
     def test_a_real_clock_window_ticks_on_the_second(self):
         try:
             root = tkinter.Tk()
@@ -328,6 +430,12 @@ class ClockTests(unittest.TestCase):
                 self.assertRegex(canvas.itemcget(agent._clock["item"], "text"), r"^\d\d:\d\d:\d\d$")
                 self.assertIsNotNone(agent._clock["job"], "the next second is scheduled")
                 agent._show_clock(root, profile)  # shown again where it runs: nothing redone
+                font = agent._clock_layout(root, 1000, 400)  # resized (a framed window maximised)
+                self.assertEqual(canvas.coords(agent._clock["item"]), [500.0, 200.0], "centred again")
+                self.assertLessEqual(-font[1], 400 * agent.CLOCK_HEIGHT_SHARE)
+                root.withdraw()  # a song's "hide" took the window away
+                agent._show_clock(root, profile)
+                self.assertEqual(root.state(), "normal", "shown again, not taken for still on screen")
                 agent._hide_all(root)
                 self.assertEqual((agent._clock["job"], agent._clock["place"]), (None, None), "stops when hidden")
         finally:

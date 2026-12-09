@@ -951,14 +951,17 @@ sucht eine unbekannte Taste über ihren Namen (benannte Tasten zuerst), dann
 über eine Desktop-Taste) mit einem http(s)-Link als Pfad oder einer
 `.url`-Verknüpfung öffnet der Display-Agent nicht als Tab im Browser des
 Benutzers, sondern in einem eigenen Edge-Fenster (sonst Chrome) mit eigenem
-Profilordner (`%LOCALAPPDATA%\MixerMuteDisplayAgent\browser\<profil>`): auf
+Profilordner je Desktop-Taste (`%LOCALAPPDATA%\MixerMuteDisplayAgent\browser\<taste>`,
+nach 30 Tagen ohne Nutzung gelöscht; läuft dort noch ein Browser, etwa nach einem
+Neustart des Agenten, beendet der Agent ihn vor dem Start): auf
 dem eingestellten Monitor (dieselbe Nummerierung wie bei Bildern), im Vollbild
 als Kiosk, sonst als Fenster in Monitorgröße. Landet das Fenster auf einem
 anderen Monitor, schiebt der Agent es hinüber. Prozess und Fenster merkt er
 sich wie bei Videos: Weiter im Programm und Schließen beenden es, ein neuer
 Start ersetzt das alte Fenster. Ein Vollbild steht oben; den Tastaturfokus
 nimmt es nur, wenn sonst niemand am PC arbeitet. Ohne Edge und Chrome öffnet
-wie bisher die Standard-App.
+wie bisher die Standard-App. Eine `.url`, die nicht auf http(s) zeigt (z. B. auf
+eine Datei oder ein Programm), öffnet der Agent nie.
 
 **Eigene Uhr:** Der Pfad `clock:` (im Profil-Editor: „Eigene Uhr“) zeigt im
 Fenster des Display-Agenten eine Uhr: schwarzer Hintergrund, große weiße
