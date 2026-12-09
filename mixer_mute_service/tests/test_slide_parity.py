@@ -5,7 +5,8 @@ agent the lines and size of a slide; the page gets the first screen's layout
 with the song ("shown", "layout"). Checked here in quickjs with the page's
 own functions from app/static/js/songs.js: the drawing constants match the
 service and the agent, the text box and the cut at its bottom are the same,
-and for every slide of a song with a split verse the page shows the same
+and for every slide of a song with a long verse (one slide, the whole song
+smaller) the page shows the same
 slide (text, title, copyright rows, lines, size, the song's number under the
 title) as the service sends to the display agent; and renderSlide() (with a
 small stand-in for the DOM) puts every line and the number at the same
@@ -62,8 +63,8 @@ function drawn(slide, settings) {
 }
 """
 
-LONG_VERSE = "\n".join([f"Erste Strophe, Zeile {i}." for i in range(1, 10)] + [""]
-                       + [f"Zweite Strophe, Zeile {i}" for i in range(1, 10)])
+LONG_VERSE = "\n".join([f"Erste Strophe, Zeile {i}." for i in range(1, 8)] + [""]
+                       + [f"Zweite Strophe, Zeile {i}" for i in range(1, 8)])
 SONG = {"title": "Allein deine Gnade", "copyright": "Text: Test",
         "books": [{"name": "Feiern & Loben", "number": "12"}, {"name": "Glauben Hoffen Singen", "number": "440"}],
         "slides": [{"key": "Ref", "text": "Refrain"}, {"key": "1", "text": LONG_VERSE},
@@ -135,7 +136,11 @@ class SlideParityTests(unittest.TestCase):
                     view = json.loads(json.dumps(view))
                     settings = json.dumps(service.settings.model_dump())
                     shown = service.slides("a.foil")
-                    self.assertTrue(any(s.get("parts", 1) > 1 for s in shown))    # the long verse is split
+                    # One slide per verse; the long verse makes the whole song smaller.
+                    self.assertEqual(len(shown), len(SONG["slides"]) + (1 if title_slide else 0))
+                    layout = service.layouts["a.foil"]["screens"][0]
+                    self.assertLess(layout["px"], service.settings.font_size)
+                    self.assertFalse(any(slide["overflow"] for slide in layout["slides"]))
                     self.assertEqual(self.call(f"songDisplaySlides({json.dumps(view)}, {settings}).length"), len(shown))
                     for index in range(len(shown)):
                         sent = service.slide_payload("a.foil", index, 0)

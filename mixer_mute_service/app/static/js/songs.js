@@ -29,8 +29,8 @@ async function loadSongs() {
   renderSongLive();
 }
 
-// Slide drawing. The service lays songs out (app/slide_layout.py: one size
-// per song and screen, line breaks, verses split into more slides) and sends
+// Slide drawing. The service lays songs out (app/slide_layout.py: one slide
+// per verse, one size per song and screen, line breaks) and sends
 // the first screen's layout with the song ("shown", "layout"); here the lines
 // are only drawn, scaled from that screen into the box, like _draw_slide() in
 // desktop_agent/show_image_agent.py draws them on the display PC.
@@ -79,7 +79,7 @@ function renderSlide(box, slide, settings) {
   box.replaceChildren();
   box.style.background = settings.background_color;
   box.style.color = settings.text_color;
-  // Too long even at the smallest size and cut (only a slide that cannot be split).
+  // A verse too long for its slide even at the smallest size: cut ("zu lang").
   box.classList.toggle("slide-overflow", !!(slide.draw && slide.draw.overflow && !slide.blank));
   if (!W || !H || slide.blank) return;
   const align = slide.align || settings.text_align || "center";
@@ -133,7 +133,7 @@ function renderSlide(box, slide, settings) {
 }
 
 // The slides as shown: from the service ("shown": with "Titelfolie" a title
-// slide first, verses too long for one slide split), else (a song not laid
+// slide first, then one per verse or refrain), else (a song not laid
 // out yet) the song's own. Slide numbers (live, show, thumbnails, the dock)
 // count these. Same as SongService.slides().
 function songDisplaySlides(song, settings) {
@@ -481,8 +481,8 @@ function renderNewSong() {
   hint.textContent = parsed.error || "Strophen-Nummern und R für den Refrain, frei änderbar.";
   hint.classList.toggle("bad", !!parsed.error);
   if (!parsed.order) { NEW_SONG_PREVIEW.seq++; $("ns-preview").replaceChildren(); return; }
-  // The new song as it will be shown (title slide included, long verses
-  // split), laid out by the service with the saved settings.
+  // The new song as it will be shown (title slide included, one slide per
+  // verse), laid out by the service with the saved settings.
   const song = {
     title: $("ns-title").value.trim(), copyright: $("ns-copyright").value.trim(),
     slides: parsed.order.map(index => ({ text: slides[index], key: keys[index] === "R" ? "Ref" : keys[index] })),

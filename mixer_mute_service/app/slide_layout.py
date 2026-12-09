@@ -8,30 +8,23 @@ an agent too old for that, from an estimate (ESTIMATE).
 
 Rules, per screen:
 
-1. One text size for every slide of the song: the set size (font_size, in px
-   on a 1080 px high screen) if the song fits.
-2. A line of the file wider than the screen is wrapped: as few lines as
-   possible, breaking preferably after a sentence end, then after a comma,
-   semicolon, colon or dash, and only then between other words; lines come
-   out roughly even, and repeat marks (|: :|) stay with their word. Lines of
-   the file are never joined.
-3. If a slide does not fit, the whole song gets smaller, but at most to
-   SHRINK_LIMIT of the set size (never below the readable minimum).
-4. A slide that still does not fit is split into as few slides as needed:
-   at a line break of the file (best at an empty line or after a sentence
-   end), inside a long line only where there is none (sentence end, comma,
-   ..., a space as last resort), the parts roughly balanced. Then the song's
-   one size is worked out again for the new slides.
-5. The readable minimum (SLIDE_MIN_PX) is the last resort, for a slide that
-   cannot be split (the title slide, a word wider than the screen): that
-   slide alone is drawn at most that small, cut at the bottom and marked
-   "overflow".
+1. Each verse or refrain of the file is exactly one slide: never split.
+2. One text size for every slide of the song: the largest, from the set
+   size (font_size, in px on a 1080 px high screen) down, at which every
+   verse fits on its slide.
+3. The lines of the file stay as they are; only a line wider than the
+   screen is wrapped: as few lines as possible, breaking preferably after a
+   sentence end, then after a comma, semicolon, colon or dash, and only then
+   between other words; lines come out roughly even, and repeat marks
+   (|: :|) stay with their word. Lines of the file are never joined.
+4. The readable minimum (SLIDE_MIN_PX) is the floor: a verse that does not
+   fit even then is drawn alone at that size, cut at the bottom and marked
+   "overflow" (the page shows "zu lang"); it does not pull the song down.
+   The title slide does not pull the song down either: a title too long
+   for the song's size gets its own smaller one.
 
-Several screens: the song is split first for the screen that needs the most
-slides, then further wherever another screen still needs it, so all screens
-show the same slides (the verse keys stay in step) and none goes below its
-own shrink limit for a slide that can be split; each screen then gets its
-own one size for them.
+Several screens: every screen shows the same slides (one per verse); each
+gets its own one size for them.
 
 Speed: widths add up per character, wrapping that cannot fit is ruled out
 by a quick greedy count before the search for nicer breaks, and results are
@@ -61,12 +54,8 @@ SLIDE_PAD_X, SLIDE_PAD_Y = 0.06, 0.07
 SLIDE_TITLE_H, SLIDE_COPY_H = 0.12, 0.08
 SLIDE_LINE = 1.25
 # Smallest lyrics size in px on a 1080 px high screen: smaller is unreadable
-# from the back. Only for slides that cannot be split (rule 5).
+# from the back (rule 4).
 SLIDE_MIN_PX = 40
-# A song gets at most 18 % smaller than the set size before a verse is split
-# into two slides (rule 3); 0.82 keeps it clearly readable and "the same
-# size" for the eye.
-SHRINK_LIMIT = 0.82
 # Sizes tried, from the set size down: each 6 % smaller than the one before.
 SIZE_STEP = 0.94
 # Next-slide preview: half the text size, at least PREVIEW_MIN px on 1080
@@ -76,15 +65,12 @@ PREVIEW_SCALE, PREVIEW_MIN, PREVIEW_GAP = 0.5, 20, 0.5
 # the title's size, the text colour a little toward the background, a gap of
 # SUBTITLE_GAP of the title's size above it.
 SUBTITLE_SCALE, SUBTITLE_GAP, SUBTITLE_MIX = 0.5, 0.4, 0.7
-# At most this many slides from one verse (a whole song pasted into one
-# verse would otherwise become dozens of slides).
-MAX_PARTS = 12
 
 REPEAT_OPEN, REPEAT_CLOSE = "|:", ":|"
 # Widths are measured at this size and scaled (fonts scale linearly).
 REF_PX = 100
 
-# Cost of a line break, by what ends the line before it (rule 2).
+# Cost of a line break, by what ends the line before it (rule 3).
 _SENTENCE_END = re.compile(r"[.!?…](?:[\"'»«“”‘’)\]]*)?(?:\s*:\|)?$")
 _CLAUSE_END = re.compile(r"[,;:–—-](?:[\"'»«“”‘’)\]]*)?(?:\s*:\|)?$")
 BREAK_COST = {"sentence": 0.0, "clause": 0.15, "word": 0.5}
@@ -96,10 +82,6 @@ SHORT_WORD, SHORT_WORD_COST = 3, 0.15
 LINE_COST = 0.15
 # Weight of a line's empty end (lines of even length look calmer).
 SLACK_WEIGHT = 0.5
-# Cost of a split between slides (rule 4) by what ends the first part.
-SPLIT_COST = {"stanza": 0.0, "sentence": 0.1, "clause": 0.4, "word": 1.0, "inside": 2.0}
-# Weight of uneven parts against a better split point.
-BALANCE_WEIGHT = 1.0
 
 
 def _ending(text: str) -> str:
@@ -139,7 +121,7 @@ class Metrics:
         self.source = source
         self._cache: Dict[str, float] = {}
         # Layouts worked out with these widths (the same paragraph at the same
-        # size comes up again and again: sizes tried, splits, later layouts).
+        # size comes up again and again: sizes tried, later layouts).
         self.options_memo: Dict[tuple, dict] = {}
         self.lines_memo: Dict[tuple, List[str]] = {}
 
@@ -171,28 +153,13 @@ class Screen:
 
 @dataclass
 class SlideInput:
-    """A slide as the song gives it."""
+    """A slide of the song (a verse or refrain of the file, or the title slide)."""
     text: str
     title: bool = False          # the title row is on this slide
     copyright: bool = False      # the copyright row is on this slide
-    splittable: bool = True      # the title slide is never split
+    title_slide: bool = False    # the title slide: does not pull the song's size down
     key: str = ""
     subtitle: str = ""           # the title slide: the song's number under the title
-
-
-@dataclass
-class ShownSlide:
-    """A slide as shown (after splitting): source is the index of the slide
-    it came from, part/parts its piece (1/1 when not split)."""
-    text: str
-    title: bool
-    copyright: bool
-    source: int
-    part: int = 1
-    parts: int = 1
-    key: str = ""
-    splittable: bool = True
-    subtitle: str = ""
 
 
 @dataclass
@@ -217,7 +184,7 @@ def subtitle_height(px: float, subtitle: bool = True) -> float:
     return (SUBTITLE_GAP + SUBTITLE_SCALE * SLIDE_LINE) * px if subtitle else 0.0
 
 
-# ---- line breaks (rule 2) -----------------------------------------------------
+# ---- line breaks (rule 3) -----------------------------------------------------
 
 def _next_word(words: List[str], start: int) -> int:
     while start < len(words) and words[start] == "":
@@ -438,20 +405,6 @@ def _sizes(max_px: float, floor_px: float) -> List[float]:
     return sizes
 
 
-def _ladder(max_px: float, floor_px: float, min_px: float) -> List[float]:
-    """The sizes tried by a layout that may not split any more: the same
-    steps as _sizes() down to floor_px (always included: the shrink limit
-    itself is a size), then on down to min_px."""
-    sizes = _sizes(max_px, floor_px)
-    px = floor_px * SIZE_STEP
-    while px > min_px + 1e-9:
-        sizes.append(px)
-        px *= SIZE_STEP
-    if min_px < floor_px - 1e-9:
-        sizes.append(min_px)
-    return sizes
-
-
 def _best_size(metrics: Metrics, text: str, sizes: List[float], box_w: float, box_h: float,
                subtitle: bool = False) -> Optional[float]:
     for px in sizes:
@@ -461,195 +414,12 @@ def _best_size(metrics: Metrics, text: str, sizes: List[float], box_w: float, bo
     return None
 
 
-# ---- splitting (rule 4) --------------------------------------------------------
-
-@dataclass
-class _Piece:
-    paragraph: int    # pieces of one line of the file are joined by spaces
-    text: str
-    after: str        # what ends it: stanza, sentence, clause, word, inside
-
-
-def _sentence_pieces(paragraph: str) -> List[str]:
-    """A line of the file cut after sentence ends (the pieces joined by a space give it back)."""
-    parts = re.split(r"(?<=[.!?…])\s+(?=\S)", paragraph)
-    return [p for p in parts if p]
-
-
-def _clause_pieces(sentence: str) -> List[str]:
-    parts = re.split(r"(?<=[,;:–—])\s+(?=\S)", sentence)
-    return [p for p in parts if p]
-
-
-def _pieces(metrics: Metrics, text: str, px: float, box_w: float, box_h: float) -> List[_Piece]:
-    """The text in pieces that each fit alone, with the split points between
-    them: whole lines of the file where they fit, else sentences, clauses,
-    then words."""
-    paragraphs = text.split("\n")
-    pieces: List[_Piece] = []
-
-    def fits_alone(piece_text: str) -> bool:
-        return _fits(slide_lines(metrics, piece_text, px, box_w, box_h), px, box_h)
-
-    for index, paragraph in enumerate(paragraphs):
-        following_empty = index + 1 < len(paragraphs) and not paragraphs[index + 1].strip()
-        end = "stanza" if following_empty or not paragraph.strip() else _ending(paragraph)
-        if fits_alone(paragraph):
-            pieces.append(_Piece(index, paragraph, end))
-            continue
-        # Too long on its own: sentences, then clauses, then words.
-        subs: List[str] = []
-        for sentence in _sentence_pieces(paragraph):
-            if fits_alone(sentence):
-                subs.append(sentence)
-                continue
-            for clause in _clause_pieces(sentence):
-                if fits_alone(clause):
-                    subs.append(clause)
-                else:
-                    subs.extend(u for u in word_units(clause) if u)
-        for k, sub in enumerate(subs):
-            inner = _ending(sub)
-            after = end if k == len(subs) - 1 else inner if inner != "word" else "inside"
-            pieces.append(_Piece(index, sub, after))
-    return pieces
-
-
-def _join(pieces: List[_Piece]) -> str:
-    """Pieces back into slide text: pieces of one line of the file joined by
-    spaces, lines by line breaks, empty lines at the edges dropped."""
-    lines: List[str] = []
-    last = None
-    for piece in pieces:
-        if piece.paragraph == last:
-            lines[-1] = f"{lines[-1]} {piece.text}"
-        else:
-            lines.append(piece.text)
-            last = piece.paragraph
-    while lines and not lines[0].strip():
-        lines.pop(0)
-    while lines and not lines[-1].strip():
-        lines.pop()
-    return "\n".join(lines)
-
-
-def split_slide(metrics: Metrics, slide: SlideInput, px: float, width: float, height: float) -> List[str]:
-    """The texts of the slides a verse is split into so each fits at px (the
-    first part keeps the slide's title/copyright rows): as few as possible,
-    at the best split points, roughly even. One text when it fits as it is."""
-    first_box = slide_box(width, height, slide.title, slide.copyright)
-    plain_box = slide_box(width, height, False, False)
-    if _fits(slide_lines(metrics, slide.text, px, *first_box), px, first_box[1]):
-        return [slide.text]
-    pieces = _pieces(metrics, slide.text, px, *plain_box)
-    # Empty lines at the start or end would only make empty parts.
-    while pieces and not pieces[0].text.strip():
-        pieces.pop(0)
-    while pieces and not pieces[-1].text.strip():
-        pieces.pop()
-    n = len(pieces)
-    if n == 0:
-        return [slide.text]
-
-    part_lines: Dict[tuple, Optional[int]] = {}
-
-    def lines_of(i: int, j: int) -> Optional[int]:
-        """Lines of pieces[i:j] as one slide: None if it does not fit, 0 if
-        it has no text (empty lines only: no slide of its own, but more
-        pieces may still fit with it)."""
-        key = (i, j)
-        if key not in part_lines:
-            text = _join(pieces[i:j])
-            box_w, box_h = first_box if i == 0 else plain_box
-            if not text.strip():
-                part_lines[key] = 0
-            else:
-                lines = slide_lines(metrics, text, px, box_w, box_h)
-                part_lines[key] = len(lines) if _fits(lines, px, box_h) else None
-        return part_lines[key]
-
-    # Fewest parts: greedy (a part never fits better with more in it).
-    count, i = 0, 0
-    while i < n:
-        j = i + 1
-        while j < n and lines_of(i, j + 1) is not None:
-            j += 1
-        count += 1
-        i = j
-    count = min(count, MAX_PARTS)
-    total = sum(len(slide_lines(metrics, p.text, px, *plain_box)) for p in pieces)
-    target = max(1.0, total / count)
-    # Best split into exactly `count` parts: cheap split points, even parts.
-    INF = math.inf
-    best = [[INF] * (count + 1) for _ in range(n + 1)]
-    back = [[0] * (count + 1) for _ in range(n + 1)]
-    best[0][0] = 0.0
-    for j in range(1, n + 1):
-        for k in range(1, count + 1):
-            for i in range(j - 1, -1, -1):
-                if best[i][k - 1] == INF:
-                    continue
-                lines = lines_of(i, j)
-                if lines is None:
-                    if j - i > 1:
-                        break  # longer parts fit even less
-                    continue
-                if lines == 0:
-                    continue   # empty lines only: not a slide (a longer part may be one)
-                cost = best[i][k - 1] + BALANCE_WEIGHT * ((lines - target) / target) ** 2
-                if j < n:
-                    cost += SPLIT_COST[pieces[j - 1].after]
-                if cost < best[j][k]:
-                    best[j][k], back[j][k] = cost, i
-    if best[n][count] == INF:
-        # Some piece does not fit even alone (a gigantic word): greedy parts,
-        # the slide that does not fit is cut (rule 5).
-        parts, i = [], 0
-        while i < n and len(parts) < MAX_PARTS - 1:
-            j = i + 1
-            while j < n and lines_of(i, j + 1) is not None:
-                j += 1
-            parts.append(_join(pieces[i:j]))
-            i = j
-        if i < n:
-            parts.append(_join(pieces[i:]))
-        return [p for p in parts if p.strip()] or [slide.text]
-    bounds, j = [], n
-    for k in range(count, 0, -1):
-        i = back[j][k]
-        bounds.append((i, j))
-        j = i
-    bounds.reverse()
-    return [_join(pieces[i:j]) for i, j in bounds]
-
-
-# ---- the song on one screen and on several (rules 1, 3, 5) ----------------------
+# ---- the song on one screen and on several (rules 1, 2, 4) ----------------------
 
 def _limits(screen: Screen, set_px: float):
+    """(max_px, min_px) on this screen: the set size and the readable minimum."""
     max_px = set_px * screen.height / 1080
-    min_px = min(SLIDE_MIN_PX * screen.height / 1080, max_px)
-    floor_px = max(min_px, max_px * SHRINK_LIMIT)
-    return max_px, min_px, floor_px
-
-
-def split_song(screen: Screen, slides: List[ShownSlide], set_px: float) -> List[ShownSlide]:
-    """The slides as shown on this screen: slides that do not fit even at
-    the shrink limit split (rule 4); the parts keep their source. Part
-    numbers are set by plan_song()."""
-    max_px, _min_px, floor_px = _limits(screen, set_px)
-    sizes = _sizes(max_px, floor_px)
-    shown: List[ShownSlide] = []
-    for slide in slides:
-        box_w, box_h = slide_box(screen.width, screen.height, slide.title, slide.copyright)
-        if not slide.splittable or _best_size(screen.metrics, slide.text, sizes, box_w, box_h) is not None:
-            shown.append(slide)
-            continue
-        source = SlideInput(slide.text, slide.title, slide.copyright, key=slide.key)
-        for k, text in enumerate(split_slide(screen.metrics, source, floor_px, screen.width, screen.height)):
-            first = k == 0
-            shown.append(ShownSlide(text, slide.title and first, slide.copyright and first, slide.source,
-                                    key=slide.key))
-    return shown
+    return max_px, min(SLIDE_MIN_PX * screen.height / 1080, max_px)
 
 
 def preview_layout(metrics: Metrics, lines: List[str], next_text: str, px: float, box_w: float,
@@ -666,24 +436,23 @@ def preview_layout(metrics: Metrics, lines: List[str], next_text: str, px: float
     return {"px": pp, "lines": wrapped[:count]} if count >= 1 else None
 
 
-def lay_out(screen: Screen, shown: List[ShownSlide], set_px: float, previews: List[str]) -> ScreenLayout:
-    """The given slides on this screen, all at one size: the largest from
-    the set size down where every slide fits; down to the readable minimum
-    here, as these slides are not split any more (another screen may have
-    needed fewer splits). A slide that cannot be split (the title slide) and
-    would need more than the shrink limit gets its own smaller size instead
-    of pulling the song down; slides that do not fit even at the minimum are
-    drawn alone at it, cut (rule 5).
+def lay_out(screen: Screen, slides: List[SlideInput], set_px: float, previews: List[str]) -> ScreenLayout:
+    """The song's slides on this screen, all at one size: the largest from
+    the set size down to the readable minimum at which every verse fits on
+    its slide (rule 2). A verse that does not fit even at the minimum is
+    drawn alone at it, cut ("overflow"), and the title slide gets its own
+    smaller size where its title needs one: neither pulls the song down
+    (rule 4).
     previews: per slide the text of the next-slide preview ("" for none)."""
     metrics = screen.metrics
-    max_px, min_px, floor_px = _limits(screen, set_px)
-    sizes = _ladder(max_px, floor_px, min_px)
-    boxes = [slide_box(screen.width, screen.height, s.title, s.copyright) for s in shown]
-    own = [_best_size(metrics, s.text, sizes, *box, subtitle=bool(s.subtitle)) for s, box in zip(shown, boxes)]
-    core = [px for px, s in zip(own, shown) if px is not None and (s.splittable or px >= floor_px - 1e-9)]
+    max_px, min_px = _limits(screen, set_px)
+    sizes = _sizes(max_px, min_px)
+    boxes = [slide_box(screen.width, screen.height, s.title, s.copyright) for s in slides]
+    own = [_best_size(metrics, s.text, sizes, *box, subtitle=bool(s.subtitle)) for s, box in zip(slides, boxes)]
+    core = [px for px, s in zip(own, slides) if px is not None and not s.title_slide]
     song_px = min(core) if core else None
     out = ScreenLayout(screen.width, screen.height, song_px)
-    for slide, box, best, upcoming in zip(shown, boxes, own, previews):
+    for slide, box, best, upcoming in zip(slides, boxes, own, previews):
         if best is None:
             px = min_px
         elif song_px is None or best < song_px:
@@ -698,30 +467,10 @@ def lay_out(screen: Screen, shown: List[ShownSlide], set_px: float, previews: Li
     return out
 
 
-def plan_song(screens: List[Screen], slides: List[SlideInput], set_px: float, show_next: bool = True):
-    """(shown slides, [ScreenLayout per screen]) of a song on all its screens.
-    Split first for the screen that needs the most slides on its own, then
-    the other screens split further whatever still does not fit them at their
-    shrink limit: all screens show the same slides (the verse keys stay in
-    step) and none goes below its shrink limit for a slide that can be split."""
-    base = [ShownSlide(s.text, s.title, s.copyright, i, key=s.key, splittable=s.splittable, subtitle=s.subtitle)
-            for i, s in enumerate(slides)]
-    alone = [split_song(screen, base, set_px) for screen in screens]
-    order = sorted(range(len(screens)), key=lambda i: -len(alone[i]))
-    shown = alone[order[0]] if screens else base
-    for index in order[1:]:
-        shown = split_song(screens[index], shown, set_px)
-    # Part numbers per source slide (1/1 when not split).
-    counts: Dict[int, int] = {}
-    for slide in shown:
-        counts[slide.source] = counts.get(slide.source, 0) + 1
-    seen: Dict[int, int] = {}
-    for slide in shown:
-        seen[slide.source] = seen.get(slide.source, 0) + 1
-        slide.part, slide.parts = seen[slide.source], counts[slide.source]
-    previews = []
-    for index, slide in enumerate(shown):
-        title_slide = not slides[slide.source].splittable
-        upcoming = shown[index + 1].text if show_next and index + 1 < len(shown) and not title_slide else ""
-        previews.append(upcoming)
-    return shown, [lay_out(screen, shown, set_px, previews) for screen in screens]
+def plan_song(screens: List[Screen], slides: List[SlideInput], set_px: float,
+              show_next: bool = True) -> List[ScreenLayout]:
+    """The song laid out on each of its screens: the same slides everywhere
+    (one per verse), each screen with its own one size."""
+    previews = [slides[i + 1].text if show_next and i + 1 < len(slides) and not slide.title_slide else ""
+                for i, slide in enumerate(slides)]
+    return [lay_out(screen, slides, set_px, previews) for screen in screens]

@@ -4,7 +4,7 @@
   has a number (the same one the program shows in front of the title); a song
   without one gets the title alone, no empty line.
 - The layout counts its height: the title still fits, the lyrics slides keep
-  the song's one size and split as before.
+  the song's one size.
 - A display agent from before it refuses the field (400): it gets the title
   slide without the number, still with the layout, and the other slides as
   before.
@@ -137,14 +137,14 @@ class LayoutTests(unittest.TestCase):
     HD = L.Screen(L.Metrics({}, 60.0), 1920, 1080)
 
     def plan(self, title, subtitle, *verses):
-        inputs = [L.SlideInput(title, False, True, splittable=False, key="Titel", subtitle=subtitle),
+        inputs = [L.SlideInput(title, False, True, title_slide=True, key="Titel", subtitle=subtitle),
                   *[L.SlideInput(v, key=str(i + 1)) for i, v in enumerate(verses)]]
         return L.plan_song([self.HD], inputs, 72)
 
     def test_the_title_and_number_fit_together(self):
         long_title = "Ein sehr langer Liedtitel, der über mehrere Zeilen geht und noch weiter und weiter geht " * 3
         for subtitle in ("", "GHS 440"):
-            _shown, (layout,) = self.plan(long_title, subtitle, "Kurz")
+            (layout,) = self.plan(long_title, subtitle, "Kurz")
             title = layout.slides[0]
             _w, box_h = L.slide_box(1920, 1080, False, True)
             height = len(title["lines"]) * title["px"] * L.SLIDE_LINE + L.subtitle_height(title["px"], bool(subtitle))
@@ -152,9 +152,8 @@ class LayoutTests(unittest.TestCase):
             self.assertFalse(title["overflow"])
 
     def test_the_number_does_not_change_the_lyrics(self):
-        plain_shown, (plain,) = self.plan("Lied", "", SHORT, TWO_STANZAS)
-        shown, (numbered_layout,) = self.plan("Lied", "GHS 440", SHORT, TWO_STANZAS)
-        self.assertEqual([s.text for s in shown], [s.text for s in plain_shown])     # the same split
+        (plain,) = self.plan("Lied", "", SHORT, TWO_STANZAS)
+        (numbered_layout,) = self.plan("Lied", "GHS 440", SHORT, TWO_STANZAS)
         self.assertEqual(numbered_layout.px, plain.px)                               # the same one size
         self.assertEqual(numbered_layout.slides[1:], plain.slides[1:])
 
