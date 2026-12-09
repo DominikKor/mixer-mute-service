@@ -96,10 +96,36 @@ class ChannelViewUiTests(unittest.TestCase):
                 replaceChildren() { throw new Error("redrawn during a rename"); } } : null;""")
         self.js.eval("renderChannelViewTabs()")                                    # no error: left alone
 
-    def test_the_menu_lists_every_view_with_the_selected_one_checked(self):
+    def test_the_menu_has_the_actions_first_then_every_view(self):
         self.js.eval("selectChannelView('v1')")
-        items = self.call("channelViewMenuItems().slice(0, 3).map(i => [i.label, i.checked])")
-        self.assertEqual(items, [["Alle", False], ["Band", True], ["Leer", False]])
+        items = self.call("channelViewMenuItems().map(i => i === '-' ? '-' : [i.label, i.checked === undefined ? null : i.checked])")
+        actions = items[:items.index("-")]
+        self.assertEqual([a[0] for a in actions][:2], ["Neue Ansicht…", "Bearbeiten…"])
+        self.assertIn(["Löschen…", None], actions)                        # always in reach
+        self.assertEqual(items[items.index("-") + 1:], [["Alle", False], ["Band", True], ["Leer", False]])
+
+    def test_the_dialog_saves_with_the_revision_it_opened_with(self):
+        self.js.eval("CHANNEL_VIEW_REVISION = 7; beginChannelViewEdit(CHANNEL_VIEW_LIST[1]);")
+        self.js.eval("CHANNEL_VIEW_REVISION = 9")                         # a poll, another device's edit
+        body = self.call("channelViewSaveBody(CHANNEL_VIEW_EDIT, 'Band', [2, 3])")
+        self.assertEqual(body, {"channels": [2, 3], "revision": 7})       # -> 409, not an overwrite
+        self.js.eval("reloadChannelViews()")                              # what a 409 leads to ...
+        self.assertEqual(self.call("CHANNEL_VIEW_EDIT.revision"), 7)      # ... a second save conflicts again
+        self.assertEqual(self.call("channelViewSaveBody(CHANNEL_VIEW_EDIT, 'Lobpreis', [])"),
+                         {"channels": [], "revision": 7, "name": "Lobpreis"})
+        self.assertEqual(self.call("channelViewSaveBody({ view: null, revision: 9 }, 'Neu', [1])"),
+                         {"name": "Neu", "channels": [1]})
+
+    def test_a_rename_saves_with_the_revision_it_began_with(self):
+        self.js.eval("""let RENAME = null;
+            function startInlineRename(slot, current, options) { RENAME = options; }
+            const CSS = { escape: s => s };
+            document.querySelector = () => ({});
+            CHANNEL_VIEW_REVISION = 4; renameChannelView(CHANNEL_VIEW_LIST[1]);
+            CHANNEL_VIEW_REVISION = 5;
+            RENAME.save("Lobpreis");""")
+        self.assertEqual(self.call("CALLS[0]"), ["PUT", "/channel-views/v1", {"name": "Lobpreis", "revision": 4}])
+        self.assertEqual(self.call("typeof RENAME.done"), "function")     # the tabs are drawn again after
 
     def test_changes_carry_the_revision_they_started_from(self):
         self.js.eval("CHANNEL_VIEW_REVISION = 7; moveChannelView(CHANNEL_VIEW_LIST[1], 1)")

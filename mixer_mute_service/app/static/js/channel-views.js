@@ -102,7 +102,8 @@ function renderChannelViewTabs() {
 
 // ---- the "⋮" menu --------------------------------------------------------------
 
-// All views first (the tab row may not show them all), then the actions.
+// The actions first (always in reach, also when the menu has to scroll),
+// then every view (the tab row may not show them all).
 function channelViewMenuItems() {
   const view = currentChannelView();
   const own = view && view.id !== CHANNEL_VIEW_ALL;
@@ -110,18 +111,17 @@ function channelViewMenuItems() {
   const at = own ? saved.findIndex(v => v.id === view.id) : -1;
   const ownTitle = own ? "" : "„Alle“ ist fest";
   return [
-    ...CHANNEL_VIEW_LIST.map(v => ({
-      label: v.name, icon: v.id === view?.id ? ICON_CHECK : ICON_NONE, checked: v.id === view?.id,
-      run: () => selectChannelView(v.id),
-    })),
-    "-",
     { label: "Neue Ansicht…", icon: ICON_EDIT_LIST, run: () => openChannelViewDialog(null) },
     { label: "Bearbeiten…", icon: ICON_SLIDERS, disabled: !own, title: ownTitle, run: () => openChannelViewDialog(view) },
     { label: "Umbenennen", icon: ICON_PENCIL, disabled: !own, title: ownTitle, run: () => renameChannelView(view) },
     { label: "Nach vorne", icon: ICON_LEFT, disabled: !own || at <= 0, run: () => moveChannelView(view, -1) },
     { label: "Nach hinten", icon: ICON_RIGHT, disabled: !own || at >= saved.length - 1, run: () => moveChannelView(view, 1) },
-    "-",
     { label: "Löschen…", icon: ICON_TRASH, danger: true, disabled: !own, title: ownTitle, run: trigger => deleteChannelView(view, trigger) },
+    "-",
+    ...CHANNEL_VIEW_LIST.map(v => ({
+      label: v.name, icon: v.id === view?.id ? ICON_CHECK : ICON_NONE, checked: v.id === view?.id,
+      run: () => selectChannelView(v.id),
+    })),
   ];
 }
 
@@ -146,16 +146,22 @@ async function reloadChannelViews() {
   await loadChannelViews();
 }
 
+// The revision is the one the name was seen with when renaming began: a poll
+// meanwhile (the tabs are not redrawn then) must not let it overwrite
+// another device's change. Afterwards (saved or not) the tabs are drawn
+// again, with whatever a poll brought meanwhile.
 function renameChannelView(view) {
   const slot = document.querySelector(`#channel-view-tabs .channel-view-slot[data-view-id="${CSS.escape(view.id)}"]`);
   if (!slot) return;
+  const revision = CHANNEL_VIEW_REVISION;
   startInlineRename(slot, view.name, {
     save: async name => {
-      const body = { name, revision: CHANNEL_VIEW_REVISION };
+      const body = { name, revision };
       if (await channelViewRequest("PUT", `/channel-views/${encodeURIComponent(view.id)}`, body, "Umbenennen")) {
         await loadChannelViews();
       }
     },
+    done: () => renderChannelViewTabs(),
   });
 }
 
@@ -171,7 +177,8 @@ async function moveChannelView(view, step) {
 async function deleteChannelView(view, trigger) {
   const ok = await confirmDelete(trigger, `Ansicht „${view.name}“ löschen? Am Pult ändert sich nichts.`);
   if (!ok) return;
-  const path = `/channel-views/${encodeURIComponent(view.id)}?revision=${CHANNEL_VIEW_REVISION ?? ""}`;
+  const path = `/channel-views/${encodeURIComponent(view.id)}`
+    + (CHANNEL_VIEW_REVISION === null ? "" : `?revision=${CHANNEL_VIEW_REVISION}`);
   if (await channelViewRequest("DELETE", path, undefined, "Löschen")) {
     if (CHANNEL_VIEW_ID === view.id) selectChannelView(CHANNEL_VIEW_ALL);
     await loadChannelViews();
@@ -182,7 +189,25 @@ async function deleteChannelView(view, trigger) {
 // Every channel the page knows (inputs and buses, with the mixer's names); the
 // view's channels first in their order, then the others by number.
 
-let CHANNEL_VIEW_EDIT = null;  // the view being edited, null for a new one
+// The dialog's edit: {view (null for a new one), revision}: the revision the
+// view was seen with when the dialog opened. Saving sends that one, also
+// after a conflict, so a second save conflicts again until "Neu laden".
+let CHANNEL_VIEW_EDIT = { view: null, revision: null };
+
+function beginChannelViewEdit(view) {
+  CHANNEL_VIEW_EDIT = { view, revision: CHANNEL_VIEW_REVISION };
+  return CHANNEL_VIEW_EDIT;
+}
+
+// What the dialog's Save sends: a new view its name and channels; an edit
+// its channels, the name only when it changed, and the revision it began
+// with. Pure.
+function channelViewSaveBody(edit, name, channels) {
+  if (!edit.view) return { name, channels };
+  const body = { channels, revision: edit.revision };
+  if (name !== edit.view.name) body.name = name;
+  return body;
+}
 
 function channelViewChoices(stateChannels, view) {
   const all = Object.keys(stateChannels || {}).map(Number).sort((a, b) => a - b);
@@ -191,7 +216,8 @@ function channelViewChoices(stateChannels, view) {
 }
 
 function openChannelViewDialog(view) {
-  CHANNEL_VIEW_EDIT = view;
+  beginChannelViewEdit(view);
+  $("cv-reload").hidden = true;
   $("cv-title").textContent = view ? `Ansicht „${view.name}“` : "Neue Ansicht";
   $("cv-name").value = view ? view.name : "";
   $("cv-error").hidden = true;
@@ -246,16 +272,14 @@ async function saveChannelViewDialog(event) {
     .filter(row => row.querySelector("input").checked).map(row => Number(row.dataset.channel));
   const fail = text => { $("cv-error").textContent = text; $("cv-error").hidden = false; };
   if (!name) return fail("Bitte einen Namen eingeben.");
-  const view = CHANNEL_VIEW_EDIT;
-  // An edit sends the name only when it changed, and the revision it started from.
-  const body = view ? { channels, revision: CHANNEL_VIEW_REVISION } : { name, channels };
-  if (view && name !== view.name) body.name = name;
+  const view = CHANNEL_VIEW_EDIT.view;
+  const body = channelViewSaveBody(CHANNEL_VIEW_EDIT, name, channels);
   const r = view
     ? await api("PUT", `/channel-views/${encodeURIComponent(view.id)}`, body)
     : await api("POST", "/channel-views", body);
   if (r.status === 409 && /another device/.test(r.data.reason || "")) {
-    await reloadChannelViews();
-    return fail("Diese Ansicht wurde inzwischen auf einem anderen Gerät geändert. Bitte schließen und neu öffnen.");
+    $("cv-reload").hidden = false;
+    return fail("Diese Ansicht wurde inzwischen auf einem anderen Gerät geändert. „Neu laden“ zeigt den neuen Stand (deine Auswahl hier geht dabei verloren).");
   }
   if (!r.ok || r.data.ok === false) return fail("Nicht gespeichert: " + (r.data.reason || `HTTP ${r.status}`));
   $("channel-view-dialog").close();
@@ -271,6 +295,15 @@ function initChannelViews() {
   $("channel-view-menu-btn").addEventListener("click", event => toggleActionMenu(event.currentTarget, channelViewMenuItems));
   $("cv-form").addEventListener("submit", saveChannelViewDialog);
   $("cv-cancel").addEventListener("click", () => $("channel-view-dialog").close());
+  // After a conflict: the views as they are now, the dialog opened again on them.
+  $("cv-reload").addEventListener("click", async () => {
+    const id = CHANNEL_VIEW_EDIT.view && CHANNEL_VIEW_EDIT.view.id;
+    await reloadChannelViews();
+    const fresh = CHANNEL_VIEW_LIST.find(v => v.id === id);
+    if (fresh) { openChannelViewDialog(fresh); return; }
+    $("channel-view-dialog").close();
+    toast("Die Ansicht wurde auf einem anderen Gerät gelöscht.", false);
+  });
   // ▲ ▼ move a channel one place; held down they keep moving it (after
   // 0.4 s, every 90 ms) until let go. The list scrolls along, the page not.
   const list = $("cv-list");

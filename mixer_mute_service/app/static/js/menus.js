@@ -67,6 +67,7 @@ function menuTrigger() {
 
 function placeMenu(menu, trigger) {
   menu.hidden = false;
+  menu.scrollTop = 0;  // a long menu (it scrolls) opens at its top, not where it was left
   const r = trigger.getBoundingClientRect();
   const w = menu.offsetWidth, h = menu.offsetHeight;
   const left = Math.min(Math.max(8, r.right - w), innerWidth - w - 8);
