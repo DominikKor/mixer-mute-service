@@ -228,7 +228,7 @@ function dismissToast(el) {
 }
 
 function toast(msg, ok = true) {
-  placeToasts();  // js/dialogs.js: inside an open modal dialog too (browsers without popover)
+  if (typeof placeToasts === "function") placeToasts();  // js/dialogs.js: inside an open modal dialog too (browsers without popover)
   const wrap = $("toasts");
   const kind = ok ? "ok" : "err";
   const same = [...wrap.children].find(el => el.dataset.msg === msg && el.classList.contains(kind));
