@@ -33,7 +33,8 @@ from .profile_kind import is_bible
 from .native_controls import NativeControlError
 from .profile_stops import program_row
 from .responses import Result, controller_result
-from .row_files import KEY_PREFIX, is_via, parse_via, path_kind, start_id, step_error, step_profile, via_error
+from .row_files import (KEY_PREFIX, is_link, is_via, parse_via, path_kind, path_name, start_id, step_error, step_profile,
+                        via_error)
 
 log = logging.getLogger("mixer.actions")
 
@@ -397,7 +398,7 @@ async def run_via(request: Request, value: str) -> Result:
             return {"ok": False, "reason": reason, "update_agent": True, "profile": profile_id}, 409
     cfg = request.app.state.cfg.desktop_display
     start = start_id(profile_id, path)
-    name = PureWindowsPath(path).name
+    name = path_name(path)
     output = SimpleNamespace(target_ip=profile.target_ip, kind=kind)  # what _tracked_start notes
     document = False
     warning = None
@@ -413,7 +414,7 @@ async def run_via(request: Request, value: str) -> Result:
                    "fullscreen": profile.fullscreen, "monitor": profile.monitor, "position": profile.position}
         # A document the agent shows page by page (app/documents.py):
         # answered once its first page shows.
-        document = kind == "file" and documents.is_document(path)
+        document = kind == "file" and not is_link(path) and documents.is_document(path)
         # The key's monitors for whatever the row's file can show on several
         # (app/monitors.py); a program or a file in its Windows app: the first.
         if multi_monitor.content(kind, path) is not None:

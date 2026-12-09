@@ -24,7 +24,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from tests.helpers import require_tk
+from tests.helpers import make_tk_root, require_tk
 
 from app import slide_layout as L
 from app import songs
@@ -230,11 +230,7 @@ class SlideParityTests(unittest.TestCase):
 
     def test_page_and_agent_draw_the_same_place_size_and_colour(self):
         cfg = SimpleNamespace(desktop_display=SimpleNamespace(enabled=True, token_env="DESKTOP_AGENT_TOKEN"))
-        try:
-            root = tkinter.Tk()
-        except tkinter.TclError as exc:
-            self.skipTest(f"no display: {exc}")
-        self.addCleanup(root.destroy)
+        root = make_tk_root(self)
         with tempfile.TemporaryDirectory() as d:
             service = SongService(Path(d))
             song = {**SONG, "copyright": LONG_COPYRIGHT}

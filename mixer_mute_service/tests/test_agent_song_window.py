@@ -18,7 +18,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 
-from tests.helpers import require_tk
+from tests.helpers import make_tk_root, require_tk
 
 # None without tkinter (tests skip); with REQUIRE_TK=1 (CI) that is an error.
 tkinter = require_tk()
@@ -43,11 +43,8 @@ def song_window(monitor, fullscreen):
 @unittest.skipIf(tkinter is None, "this Python has no tkinter; the desktop agent needs it")
 class SongWindowTests(unittest.TestCase):
     def setUp(self):
-        try:
-            self.root, self.label, self.canvas = agent.create_root()
-        except tkinter.TclError as exc:
-            self.skipTest(f"no display: {exc}")
-        self.addCleanup(self.root.destroy)
+        self.root, self.label, self.canvas = make_tk_root(self, "root", "label", "canvas", "calls", "placed",
+                                                          make=agent.create_root)
         agent._window_style.clear()
         agent._close_mirrors()
         patcher = patch.object(agent, "_song_place", None)
@@ -201,11 +198,7 @@ class SongWindowTests(unittest.TestCase):
 @unittest.skipIf(tkinter is None, "this Python has no tkinter; the desktop agent needs it")
 class ImageWindowTests(unittest.TestCase):
     def setUp(self):
-        try:
-            self.root, self.label, _canvas = agent.create_root()
-        except tkinter.TclError as exc:
-            self.skipTest(f"no display: {exc}")
-        self.addCleanup(self.root.destroy)
+        self.root, self.label, _canvas = make_tk_root(self, "root", "label", make=agent.create_root)
         agent._window_style.clear()
         self.addCleanup(agent._close_mirrors)
         folder = Path(tempfile.mkdtemp())

@@ -11,7 +11,9 @@ remaining time and keys (pause, restart, -10/+10 s, pages, stop).
   one that is off "down"; POST /media/{id}/{action} goes to the right PC,
   stop goes the ways the keys already go;
 - page (js/media-dock.js): load order, the time it shows, taps on a line
-  that just appeared do nothing.
+  that just appeared do nothing; only music, videos and documents get a
+  line (an image, the clock, a web page, a file in another app or an old
+  agent's step would only have a stop, which the step chip has already).
 """
 
 import json
@@ -595,26 +597,53 @@ class PageScriptTests(unittest.TestCase):
         self.assertEqual(ctx.eval("mediaClock(3725)"), "1:02:05")
         self.assertEqual(ctx.eval("mediaTimeText({kind: 'document', page: 3, pages: 12})"), "Seite 3/12")
         self.assertEqual(ctx.eval("mediaTimeText({kind: 'video', state: 'ended'})"), "Ende")
-        self.assertEqual(ctx.eval("mediaTimeText({kind: 'window', state: 'unknown', old: true})"),
-                         "Display Service zu alt")
         self.assertEqual(ctx.eval("mediaKeyOf('spotlight--0123456789')"), "spotlight")
         self.assertEqual(ctx.eval("mediaKeyOf('doc-192-168-1-2')"), "doc-192-168-1-2")
 
-    def test_running_steps_get_their_lines_and_old_agents_a_stop(self):
+    def test_running_steps_get_lines_only_with_more_than_a_stop(self):
         ctx = self.context()
         ctx.eval("""
         PROGRAM_STATUS = {current_id: 'r1', running: [
           {step: 'spotlight', start: 'spotlight', kind: 'file', pc: '1.1.1.1'},
+          {step: 'musik', start: 'musik', kind: 'audio', pc: '1.1.1.1'},
+          {step: 'predigt', start: 'predigt', kind: 'file', pc: '1.1.1.1'},
+          {step: 'uhr', start: 'uhr', kind: 'image', pc: '1.1.1.1'},
+          {step: 'web', start: 'web', kind: 'file', pc: '1.1.1.1'},
           {step: 'ansage', start: 'ansage', kind: 'file', pc: '2.2.2.2'},
           {step: 'qr', start: 'qr', kind: 'image', pc: '3.3.3.3'}]};
         MEDIA.items = [{id: 'spotlight', pc: '1.1.1.1', kind: 'video', state: 'playing', at: 0},
                        {id: 'spotlight', pc: '9.9.9.9', kind: 'video', state: 'playing', at: 0},
-                       {id: 'musik', pc: '1.1.1.1', kind: 'audio', state: 'playing', at: 0}];
+                       {id: 'musik', pc: '1.1.1.1', kind: 'audio', state: 'playing', at: 0},
+                       {id: 'predigt', pc: '1.1.1.1', kind: 'document', page: 2, pages: 9, at: 0},
+                       {id: 'uhr', pc: '1.1.1.1', kind: 'image', state: 'shown', at: 0},
+                       {id: 'web', pc: '1.1.1.1', kind: 'window', state: 'unknown', at: 0}];
         MEDIA.pcs = {'1.1.1.1': 'ok', '2.2.2.2': 'old', '3.3.3.3': 'down'};
         """)
-        lines = json.loads(ctx.eval("JSON.stringify(mediaRowLines().map(l => [l.item.id, l.item.pc, !!l.item.old]))"))
-        self.assertEqual(lines, [["spotlight", "1.1.1.1", False], ["ansage", "2.2.2.2", True]],
-                         "its own PC's line only; an old agent's step gets a stop; a PC that is off none")
+        lines = json.loads(ctx.eval("JSON.stringify(mediaRowLines().map(l => [l.item.id, l.item.kind]))"))
+        self.assertEqual(lines, [["spotlight", "video"], ["musik", "audio"], ["predigt", "document"]],
+                         "its own PC's lines only; the clock, a web page and an old agent's step: no dock "
+                         "(their stop is on the step chip)")
+        ctx.eval("PROGRAM_STATUS.running = PROGRAM_STATUS.running.filter(r => ['uhr', 'web', 'ansage'].includes(r.step));")
+        self.assertEqual(ctx.eval("mediaRowLines().length"), 0, "a row showing only the clock gets no dock")
+
+    def test_desktop_keys_get_lines_only_with_more_than_a_stop(self):
+        ctx = self.context()
+        ctx.eval("""
+        DESKTOP_PROFILES = [{id: 'qr', target_ip: '1.1.1.1', kind: 'image'},
+                            {id: 'film', target_ip: '1.1.1.1', kind: 'file'}];
+        MEDIA.items = [{id: 'qr', pc: '1.1.1.1', kind: 'image', state: 'shown', at: 0},
+                       {id: 'film--0123456789', pc: '1.1.1.1', kind: 'video', state: 'playing', at: 0}];
+        """)
+        self.assertEqual(json.loads(ctx.eval("JSON.stringify(mediaDesktopLines().map(l => l.item.id))")),
+                         ["film--0123456789"])
+        self.assertEqual(json.loads(ctx.eval("JSON.stringify(mediaDesktopItems().map(i => i.id))")),
+                         ["qr", "film--0123456789"], "every key that shows something keeps its tile bar")
+
+    def test_no_line_for_an_old_agent_any_more(self):
+        js = (STATIC / "js" / "media-dock.js").read_text(encoding="utf-8")
+        self.assertNotIn("old: true", js)
+        self.assertNotIn("md-old", js)
+        self.assertNotIn("md-old", (STATIC / "css" / "media-dock.css").read_text(encoding="utf-8"))
 
     def test_taps_on_a_line_that_just_appeared_do_nothing(self):
         ctx = self.context()

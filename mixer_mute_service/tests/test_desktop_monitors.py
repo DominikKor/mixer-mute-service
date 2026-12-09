@@ -15,7 +15,7 @@ from unittest.mock import patch
 
 from pydantic import ValidationError
 
-from tests.helpers import app_client, require_tk
+from tests.helpers import app_client, make_tk_root, require_tk
 
 from app.config import DesktopProfileConfig
 from app.desktop_profiles import ProfileEditError, validate_profile
@@ -115,11 +115,7 @@ class AgentMonitorTests(unittest.TestCase):
                     server.server_close()
 
     def test_same_image_on_several_monitors_and_close_keeps_agent(self):
-        try:
-            root, label, _canvas = agent.create_root()
-        except tkinter.TclError as exc:
-            self.skipTest(f"no display: {exc}")
-        self.addCleanup(root.destroy)
+        root, label, _canvas = make_tk_root(self, make=agent.create_root)
         profile = {"id": "qr", "kind": "image", "monitor": 1, "monitors": [1, 2, 4]}
         placed = []
         with patch.object(agent, "monitor_bounds", side_effect=lambda m: (0, 0, 100, 100)), \

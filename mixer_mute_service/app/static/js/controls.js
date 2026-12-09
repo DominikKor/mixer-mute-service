@@ -175,7 +175,7 @@ function renderPowerOffConfig(data) {
   const status = $("power-off-status");
   status.classList.remove("bad");
   const count = selected.size + (config.beamer === true ? 1 : 0);
-  status.textContent = (config.available_targets.length ? "" : "Keine Agent-PCs in den Desktop-Profilen. ")
+  status.textContent = (config.available_targets.length ? "" : "Keine Agent-PCs in den Action Buttons. ")
     + (count ? `${count} ${count === 1 ? "Gerät" : "Geräte"} rot markiert · Agent-PCs fahren 10 s nach dem Befehl herunter`
       : "Geräte antippen, die „Ausschalten“ mit ausschalten soll");
   $("power-off-selected").disabled = POWER_OFF_CONFIG_BUSY || POWER_OFF_BUSY || !count;
