@@ -10,7 +10,9 @@
 // "Weiter", under them the first line of the next slide. It drives the same
 // song as the Liedanzeige section, through the same calls (songAction in
 // songs.js), and is redrawn from the same state (SONG_LIVE), so both always
-// show the same. The presenter keys (Page Down/Up, arrows, B) work as before.
+// show the same. Its "Weiter" is the cue bar's Weiter (programWeiterGo in
+// program.js, POST /program/next): slides, black, then the next row. The
+// presenter keys (Page Down/Up, arrows, B) work as before.
 //
 // States: the row's song is on screen (or black within it) -> the keys;
 // another song or none on screen -> the preview and a line with "Zeigen"
@@ -22,8 +24,9 @@
 // (--sd-h on the row, both animated), so the row's own grid stays untouched.
 //
 // Hooks: renderProgramItems() (program.js) and renderSongLive() (songs.js)
-// call renderSongDock(); it only reads PROGRAM_ITEMS, PROGRAM_STATUS,
-// SONG_LIVE, SONG_SETTINGS and SONG_BUSY.
+// call renderSongDock(), and startProgram() while Weiter is pressed; it only
+// reads PROGRAM_ITEMS, PROGRAM_STATUS, PROGRAM_BUSY, SONG_LIVE, SONG_SETTINGS
+// and SONG_BUSY.
 
 const SONG_DOCK = { cell: null, chipsSig: "", observer: null, played: null, armedAt: 0, live: null };
 const SONG_DOCK_MS = 260;   // slide out / in (keep in sync with css/song-dock.css)
@@ -119,7 +122,7 @@ function buildSongDock() {
     // "Aus" (closes the lyrics everywhere) away from "Weiter": "Schwarz" sits between them.
     + `<button type="button" class="sd-hide danger" data-song-dock="hide" title="Liedfenster schließen (auf allen Bildschirmen)">Aus</button>`
     + `<button type="button" class="sd-blank" data-song-dock="blank" title="Bildschirm schwarz / wieder an (Taste B oder .)" aria-pressed="false">Schwarz</button>`
-    + `<button type="button" class="sd-next program-play" data-song-dock="next" title="Nächste Folie (Bild ab, →, Leertaste); nach der letzten: schwarz"><span class="sd-next-text">Weiter</span>${ICON_DOCK_NEXT}</button>`
+    + `<button type="button" class="sd-next program-play" data-song-dock="next" title="Weiter wie oben: nächste Folie (Bild ab), nach der letzten schwarz, dann der nächste Programmpunkt"><span class="sd-next-text">Weiter</span>${ICON_DOCK_NEXT}</button>`
     + `</div>`
     + `<div class="sd-next-line"><span class="sd-next-label">Nächste Folie</span><span class="sd-line"></span></div>`
     + `<div class="sd-shield-note" role="status">Hier lag PLAY – die markierte Taste geht erst nach einem Tipp woanders</div>`
@@ -394,7 +397,8 @@ function renderSongDock() {
   if (SONG_DOCK.live !== null && SONG_DOCK.live !== !!live) armSongDock(cell);
   SONG_DOCK.live = !!live;
   cell.classList.toggle("live", !!live);
-  cell.classList.toggle("busy", SONG_BUSY);   // keys wait for the last press (no grey flash)
+  // Keys wait for the last press (no grey flash); Weiter also for the cue bar's.
+  cell.classList.toggle("busy", SONG_BUSY || PROGRAM_BUSY.has("next"));
   if (!live) {
     const known = SONG_INDEX.get(target.item.song);
     const title = known ? songLabel(known) : target.item.song.replace(/\.(foil|pptx)$/i, "");
@@ -422,8 +426,12 @@ function renderSongDock() {
     if (on) current = chip;
   });
   songDockScrollChip(strip, current);
-  // Under the keys: what "Weiter" brings next.
-  cell.querySelector(".sd-line").textContent = ended ? "Ende – der Bildschirm bleibt schwarz"
+  // Under the keys: what "Weiter" brings next. After black it is the
+  // program's next row: this Weiter is the cue bar's (programWeiterGo).
+  const nextItem = PROGRAM_ITEMS.find(item => item.id === PROGRAM_STATUS.next_id);
+  cell.querySelector(".sd-next-label").textContent = ended && nextItem ? "Nächster Punkt" : "Nächste Folie";
+  cell.querySelector(".sd-line").textContent = ended
+    ? (nextItem ? `${nextItem.time ? nextItem.time + " · " : ""}${programRowTitle(nextItem)}` : "Ende – der Bildschirm bleibt schwarz")
     : blank ? `wieder Folie ${index + 1}: ${songDockFirstLine(slides[index])}`
     : index >= last ? "schwarz (Ende des Lieds)" : songDockFirstLine(slides[index + 1]);
   renderSongDockPreview(cell);
@@ -438,10 +446,11 @@ function renderSongDock() {
   blankKey.classList.toggle("on", blank);
   blankKey.setAttribute("aria-pressed", String(blank));
   const next = cell.querySelector(".sd-next");
-  next.querySelector(".sd-next-text").textContent = ended ? "Ende" : "Weiter";
-  next.setAttribute("aria-label", ended ? "Lied zu Ende" : "Nächste Folie");
+  const finished = ended && !nextItem;
+  next.querySelector(".sd-next-text").textContent = finished ? "Ende" : "Weiter";
+  next.setAttribute("aria-label", finished ? "Lied zu Ende" : ended ? "Nächster Programmpunkt" : index >= last && !blank ? "Bildschirm schwarz" : "Nächste Folie");
   cell.querySelector(".sd-prev").disabled = SONG_BUSY || (!blank && index === 0);
-  next.disabled = SONG_BUSY || ended;
+  next.disabled = SONG_BUSY || PROGRAM_BUSY.has("next") || finished;
   blankKey.disabled = SONG_BUSY;
   cell.querySelector(".sd-hide").disabled = SONG_BUSY;
   strip.querySelectorAll(".sd-chip").forEach(chip => { chip.disabled = SONG_BUSY; });
@@ -475,7 +484,7 @@ $("program-items").addEventListener("click", event => {
   if (action === "show") songAction("/songs/show", { song_id: target.item.song, slide: 0 });
   else if (SONG_LIVE.song_id !== target.item.song) return;   // another song took the screen meanwhile
   else if (action === "prev") songPrev();
-  else if (action === "next") songNext();
+  else if (action === "next") programWeiterGo();   // the same as the cue bar's Weiter
   else if (action === "blank") songBlankToggle();
   else if (action === "hide") songAction("/songs/hide");
   else if (action === "slide") songAction("/songs/show", { song_id: target.item.song, slide: Number(button.dataset.slide), ...songLiveRev(target.item.song) });

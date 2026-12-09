@@ -1311,7 +1311,14 @@ button.program-play:hover:not(:disabled) { color: #fff; }
 .program-cue-title { font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .program-cue-count { margin-left: auto; font-size: 16px; font-weight: 700; white-space: nowrap; }
 .program-cue-count.late { color: #ff8576; text-shadow: 0 0 6px rgba(231,76,60,.45); }
-button.program-go { min-width: 132px; min-height: 52px; font-size: 15px; }
+button.program-go {
+  min-width: 132px; min-height: 52px; font-size: 15px;
+  display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+}
+/* In the running row's song: what the next press does, small under "Weiter" (program.js programWeiterText) */
+.program-go-text, .program-go-sub { line-height: 1.1; }   /* both lines fit the 52 px key: the cue bar never grows */
+.program-go-sub { font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; opacity: .85; white-space: nowrap; }
+.program-go-sub[hidden] { display: none; }
 /* Stopp: what the program started ends (app/api/program.py /program/stop) */
 button.program-stop { min-width: 88px; min-height: 52px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
 /* The beamer is frozen (a "Beamer auftauen" step or the key ends it): amber, so it is not forgotten */

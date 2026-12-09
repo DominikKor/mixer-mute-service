@@ -1348,7 +1348,22 @@ function updateProgramCue() {
   const next = PROGRAM_ITEMS.find(item => item.id === PROGRAM_STATUS.next_id);
   const go = $("program-go-btn");
   const count = $("program-cue-count");
-  go.disabled = !next || PROGRAM_BUSY.size > 0;
+  // In the running row's song Weiter steps the song first (programWeiter).
+  const weiter = programWeiter();
+  const said = programWeiterText(weiter, SONG_LIVE.song ? songDisplaySlides(SONG_LIVE.song, SONG_SETTINGS || {}) : [], next);
+  go.dataset.step = weiter.step;
+  $("program-go-sub").textContent = said.sub;
+  $("program-go-sub").hidden = !said.sub;
+  go.setAttribute("aria-label", said.sub ? `Weiter: ${said.title}` : "Weiter");
+  go.disabled = weiter.step === "end" || PROGRAM_BUSY.size > 0;
+  if (weiter.step === "slide" || weiter.step === "blank") {
+    $("program-cue-label").textContent = said.label;
+    $("program-cue-title").textContent = said.text;
+    count.textContent = "";
+    count.classList.remove("late");
+    go.title = said.title;
+    return;
+  }
   if (!next) {
     $("program-cue-label").textContent = PROGRAM_ITEMS.length ? "Programm" : "Als Nächstes";
     $("program-cue-title").textContent = PROGRAM_ITEMS.length ? "Ende – alle Punkte gestartet" : "Noch keine Programmpunkte";
@@ -1589,19 +1604,101 @@ async function startProgram(key, path, button) {
   PROGRAM_BUSY.add(key);
   button.disabled = true;
   updateProgramCue();
+  if (key === "next") {
+    renderSongDock();   // its Weiter is the same key
+    SONG_LIVE_STEPS++;   // a song poll sent before this press is old
+  }
+  let songStep = false;
   try {
-    // "Weiter" names the row it means: if another device (or a double tap)
-    // already started it, the service refuses instead of skipping a row.
-    const body = key === "next" && PROGRAM_STATUS.next_id ? { expected_next_id: PROGRAM_STATUS.next_id } : undefined;
-    programPlayToast(await api("POST", path, body, { timeout: 30000 }));
-    await loadProgramItems();
-    await refreshSongLive();
+    // "Weiter" names what it means (the row, or the song's slide): if another
+    // device (or a double tap) already did it, the service refuses instead
+    // of skipping a row or a slide.
+    const body = key === "next"
+      ? { expected_step: programWeiter().key, ...(PROGRAM_STATUS.next_id ? { expected_next_id: PROGRAM_STATUS.next_id } : {}) }
+      : undefined;
+    const result = await api("POST", path, body, { timeout: 30000 });
+    songStep = key === "next" && programWeiterSongAnswer(result);
+    if (!songStep) {
+      programPlayToast(result);
+      await loadProgramItems();
+      await refreshSongLive();
+    }
   } finally {
     PROGRAM_BUSY.delete(key);
     button.disabled = false;
     updateProgramCue();
-    await refresh();
+    if (key === "next") renderSongDock();
+    if (!songStep) await refresh();
   }
+}
+
+// ---- Weiter in the running row's song -------------------------------------------
+// While the running row's song is on screen, Weiter (this key, the song
+// dock's, Bild ab, Companion) shows its next slide, after the last one black,
+// and only the press after black starts the next row; PLAY on a row still
+// jumps. The service decides (app/songs.py song_weiter, POST /program/next);
+// the page shows what the next press does. Same rules as song_weiter_state
+// and _weiter_view (app/api/program.py), also the "key" sent back as
+// "expected_step".
+function programWeiterState(rowSong, live, slideCount, nextId) {
+  if (rowSong && live && live.song_id === rowSong && slideCount > 0) {
+    const last = slideCount - 1, slide = live.slide, blank = !!live.blank;
+    if (!(blank && slide >= last)) {
+      const key = `song:${rowSong}:${slide}:${blank ? 1 : 0}`;
+      if (slide >= last) return { step: "blank", key, slide_count: slideCount };
+      return { step: "slide", key, slide: slide + (blank ? 0 : 1), slide_count: slideCount };
+    }
+  }
+  return nextId ? { step: "row", key: `row:${nextId}`, next_id: nextId } : { step: "end", key: "end" };
+}
+
+function programWeiter() {
+  const current = PROGRAM_STATUS.current_id && PROGRAM_ITEMS.find(item => item.id === PROGRAM_STATUS.current_id);
+  const rowSong = current ? current.song : null;
+  const live = SONG_LIVE.song && SONG_LIVE.song_id === rowSong ? SONG_LIVE : null;
+  const count = live ? songDisplaySlides(live.song, SONG_SETTINGS || {}).length : 0;
+  return programWeiterState(rowSong, live, count, PROGRAM_STATUS.next_id);
+}
+
+// What the cue bar and the song dock say the next Weiter does:
+// {label, text, sub} ("sub": the small line on the key, only in a song).
+function programWeiterText(weiter, slides, nextItem) {
+  const row = nextItem ? `${nextItem.time ? nextItem.time + " · " : ""}${programRowTitle(nextItem)}` : "";
+  if (weiter.step === "slide") {
+    const line = typeof songDockFirstLine === "function" ? songDockFirstLine(slides[weiter.slide]) : "";
+    return { label: "Nächste Folie", text: `${weiter.slide + 1}/${weiter.slide_count}${line ? " · " + line : ""}`,
+      sub: `Folie ${weiter.slide + 1}/${weiter.slide_count}`, title: "Nächste Folie zeigen" };
+  }
+  if (weiter.step === "blank") {
+    return { label: "Schwarz", text: `Ende des Lieds${row ? " – danach: " + row : ""}`, sub: "Schwarz",
+      title: "Bildschirm schwarz (Ende des Lieds); das Liedfenster bleibt" };
+  }
+  if (weiter.step === "row") return { label: "Als Nächstes", text: row, sub: "", title: `„${nextItem ? nextItem.title : ""}“ starten` };
+  return { label: "Programm", text: "Ende – alle Punkte gestartet", sub: "", title: "Kein weiterer Programmpunkt" };
+}
+
+function programWeiterGo() {
+  return startProgram("next", "/program/next", $("program-go-btn"));
+}
+
+// A song step's answer (POST /program/next in the song): the song's live
+// state, as songAction takes it; true if it was one (no row started).
+function programWeiterSongAnswer(result) {
+  const data = result.data || {};
+  if (result.ok && data.weiter_step) {
+    SONG_LIVE = data;
+    SONG_LIVE_STEPS++;
+    noteSongScreensFailed(data);
+    renderSongLive();
+    return true;
+  }
+  if (!result.ok && data.screens && data.song_id !== undefined) {
+    // No screen took the slide: said like the song keys say it.
+    toast(`Lied: ${songScreensFailedText(data.screens) || data.reason || "HTTP " + result.status}`, false);
+    refreshSongLive();
+    return true;
+  }
+  return false;
 }
 
 function playProgramItem(itemId, button) {
@@ -1623,7 +1720,7 @@ $("program-stop-btn").addEventListener("click", async () => {
     updateProgramCue();
   }
 });
-$("program-go-btn").addEventListener("click", event => startProgram("next", "/program/next", event.currentTarget));
+$("program-go-btn").addEventListener("click", programWeiterGo);
 $("program-export-btn").addEventListener("click", () => {
   const link = document.createElement("a");
   link.href = "/program/export";

@@ -25,7 +25,9 @@ POST /songs/show {song_id, slide[, rev]}  show a slide (unblanks); rev: the layo
                                   before the title slide was switched, lands on the same
                                   verse; an unknown one: 409)
 POST /songs/next | /songs/prev    step through the current song; after the
-                                  last slide "next" blanks the screen
+                                  last slide "next" blanks the screen (the program's
+                                  Weiter steps the running row's song the same way:
+                                  song_weiter, app/api/program.py)
 POST /songs/blank                 background only (song stays selected)
 POST /songs/hide                  close the song window
 POST /songs/create                a new song: written as .foil into the library
@@ -1120,21 +1122,79 @@ async def _prepare_live(request: Request) -> None:
     await relayout_live(request)
 
 
+def _plan_next(request: Request, service: SongService):
+    """One step on in the live song: the next slide (the same one again if
+    it was blanked), black after the last one, nothing once it is black
+    after the end. /songs/next and the program's Weiter (song_weiter) both
+    step through this."""
+    live = service.live
+    if live["song_id"] not in service.songs:
+        return JSONResponse({"ok": False, "reason": "no song selected"}, 409)
+    last = len(service.slides(live["song_id"])) - 1
+    if live["blank"] and live["slide"] >= last:
+        return {"ok": True, **_live_view(service)}  # already dark after the end
+    if live["slide"] >= last:
+        return _plan_blank(service)
+    return _plan_show(request, service, live["song_id"], live["slide"] + (0 if live["blank"] else 1))
+
+
 @router.post("/songs/next")
 async def song_next(request: Request):
     await _prepare_live(request)
+    return await _step(request, lambda service: _plan_next(request, service))
+
+
+# ---- Weiter in a program row's song ------------------------------------------
+# While the running row's song is on screen, the program's Weiter (the cue
+# bar's key, the song dock's key, Companion, POST /program/next) steps
+# through the song first: every slide, then black, and only the press after
+# black starts the next row (app/api/program.py). PLAY on a row still jumps.
+
+def song_weiter_state(service: SongService, song_id: Optional[str]) -> Optional[dict]:
+    """What Weiter does now in the running row's song (``song_id``):
+    {"step": "slide", "slide": the one it shows} or {"step": "blank"}, with
+    "key" (the state it steps from: a page sends it back as
+    "expected_step", so a second device's or a double press is refused
+    instead of stepping twice). None when that song is not on screen
+    (another song, none, the window closed) or already black after its
+    last slide: Weiter then starts the next row."""
+    live = service.live
+    if not song_id or live["song_id"] != song_id or song_id not in service.songs:
+        return None
+    last = len(service.slides(song_id)) - 1
+    slide, blank = live["slide"], bool(live["blank"])
+    if blank and slide >= last:
+        return None
+    key = f"song:{song_id}:{slide}:{1 if blank else 0}"
+    if slide >= last:
+        return {"step": "blank", "key": key, "slide_count": last + 1}
+    return {"step": "slide", "key": key, "slide": slide + (0 if blank else 1), "slide_count": last + 1}
+
+
+async def song_weiter(request: Request, song_id: Optional[str], expected: Optional[str] = None):
+    """Weiter in the running row's song: one step (_plan_next), decided and
+    queued under the song lock. None when the song is not on screen or done
+    (the caller starts the next row); 409 "program moved on" when
+    ``expected`` names a state the song has already left."""
+    service: SongService = request.app.state.songs
+    if not song_id or service.live["song_id"] != song_id:
+        return None
+    await _prepare_live(request)
+    taken: dict = {}
 
     def plan(service: SongService):
-        live = service.live
-        if live["song_id"] not in service.songs:
-            return JSONResponse({"ok": False, "reason": "no song selected"}, 409)
-        last = len(service.slides(live["song_id"])) - 1
-        if live["blank"] and live["slide"] >= last:
-            return {"ok": True, **_live_view(service)}  # already dark after the end
-        if live["slide"] >= last:
-            return _plan_blank(service)
-        return _plan_show(request, service, live["song_id"], live["slide"] + (0 if live["blank"] else 1))
-    return await _step(request, plan)
+        state = song_weiter_state(service, song_id)
+        if state is None:
+            return None
+        if expected is not None and expected != state["key"]:
+            return JSONResponse({"ok": False, "reason": "program moved on", "weiter": state}, 409)
+        taken.update(state)
+        return _plan_next(request, service)
+
+    answer = await _step(request, plan)
+    if isinstance(answer, dict) and taken:
+        return {**answer, "weiter_step": taken["step"]}
+    return answer
 
 
 @router.post("/songs/prev")

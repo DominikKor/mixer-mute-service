@@ -14,6 +14,10 @@ let SONG_LIBRARY = { loaded_at: null, errors: [] };
 let SONG_LIVE = { song_id: null, slide: 0, blank: false, song: null };
 let SONG_LIVE_FULL = true;   // next poll fetches the song itself (library reloaded)
 let SONG_BUSY = false;
+// Counts the live states a press brought (songAction, Weiter): a poll sent
+// before one is dropped, or it would put the old slide back for a moment
+// (and Weiter's "expected_step" with it).
+let SONG_LIVE_STEPS = 0;
 
 async function loadSongs() {
   const [list, settings] = await Promise.all([api("GET", "/songs"), api("GET", "/songs/settings")]);
@@ -233,6 +237,7 @@ function songBooks(song) {
 
 function renderSongLive() {
   renderSongDock();   // js/song-dock.js: the same keys at the running program row
+  updateProgramCue();   // program.js: in the running row's song, Weiter says "Nächste Folie" / "Schwarz"
   renderSongScreens();   // js/song-screens.js: where the lyrics go, which screen failed
   const wrap = $("song-live");
   const song = SONG_LIVE.song;
@@ -285,8 +290,9 @@ async function refreshSongLive() {
   // The song itself (all slides) only comes along when it changed.
   const have = SONG_LIVE.song && !SONG_LIVE_FULL
     ? `?have=${encodeURIComponent(SONG_LIVE.song_id)}&rev=${SONG_LIVE.song.layout_rev || 0}` : "";
+  const steps = SONG_LIVE_STEPS;
   const result = await api("GET", "/songs/live" + have);
-  if (result.ok && result.data && !SONG_BUSY) {
+  if (result.ok && result.data && !SONG_BUSY && steps === SONG_LIVE_STEPS) {
     const data = result.data;
     if (data.song_unchanged && data.song_id === SONG_LIVE.song_id) data.song = SONG_LIVE.song;
     if (data.song_unchanged && !data.song) return;   // changed meanwhile: next poll fetches it
@@ -307,6 +313,7 @@ async function songAction(path, body) {
       toast(`Lied: ${screens || result.data.reason || "HTTP " + result.status}`, false);
     } else {
       SONG_LIVE = result.data;
+      SONG_LIVE_STEPS++;
       noteSongScreensFailed(result.data);   // shown on the others, not on these
     }
   } finally {
@@ -342,9 +349,9 @@ new ResizeObserver(() => { if (SONG_LIVE.song && SONG_SETTINGS) renderSongLive()
 
 // ---- Presenter keys (whenever the page is open) ----------------------------
 // Clickers send Page Down / Page Up, many also "b" or "." for a black screen.
-//   Page Down: next slide of the song on screen; once the song is done (dark
-//        after its last slide) or none is shown, the next program row, like
-//        the big Weiter key
+//   Page Down: the big Weiter key (in the running row's song: next slide,
+//        black, then the next row); a song shown by hand (not the running
+//        row's) steps first, as before
 //   →, space: next slide only -- never a program row (a stray key on a
 //        keyboard must not switch mute groups live)
 //   back (Page Up, ←): previous slide (the program never goes back)
@@ -353,10 +360,11 @@ new ResizeObserver(() => { if (SONG_LIVE.song && SONG_SETTINGS) renderSongLive()
 
 function presenterNext() {
   const song = SONG_LIVE.song;
-  if (song && !(SONG_LIVE.blank && SONG_LIVE.slide >= songDisplaySlides(song, SONG_SETTINGS || {}).length - 1)) return songNext();
+  const rowStep = ["slide", "blank"].includes(programWeiter().step);
+  if (!rowStep && song && !(SONG_LIVE.blank && SONG_LIVE.slide >= songDisplaySlides(song, SONG_SETTINGS || {}).length - 1)) return songNext();
   const go = $("program-go-btn");
   if (go.disabled) return toast(PROGRAM_BUSY.size ? "Programmpunkt startet noch" : "Kein weiterer Programmpunkt", false);
-  startProgram("next", "/program/next", go);
+  programWeiterGo();
 }
 
 let BEAMER_KEY_BUSY = false;
