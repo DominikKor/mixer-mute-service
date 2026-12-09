@@ -39,7 +39,7 @@ from fastapi import APIRouter, Request
 from . import display_agent
 from .agent_download import SCRIPT_NAME, _agent_files, _version, agent_dir
 from .songs import note_agent
-from .mission_spotlight import profile_path
+from .mission_spotlight import profile_path, state_folder
 from .responses import fail
 
 router = APIRouter()
@@ -63,10 +63,10 @@ def audio_sources(request: Request, target: str) -> list:
     sources: list = []
     profiles = request.app.state.cfg.desktop_display.profiles
     for profile in profiles.values():
-        if profile.kind != "audio" or profile.target_ip != target or not profile.path:
+        if profile.kind != "audio" or profile.target_ip != target:
             continue
-        path = profile_path(profile)
-        if path in sources:
+        path = profile_path(profile, folder=state_folder(request.app.state))
+        if not path or path in sources:
             continue
         if len(sources) >= MAX_AUDIO_SOURCES or len(json.dumps(sources + [path])) > MAX_AUDIO_SOURCES_BYTES:
             break

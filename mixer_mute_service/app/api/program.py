@@ -40,8 +40,9 @@ from ..models import ProgramItemRequest, ShortcutRequest
 from ..program_file import Names, annotate, resolve
 from .. import native_controls
 from ..native_controls import NativeControlError
-from .bible import send_screens, show_on_screen
+from .bible import send_screens, show_key
 from ..fade_mutes import hold_for_row
+from ..profile_kind import is_bible
 from ..profile_stops import program_starts, running_steps, stop_previous, stop_started
 from ..program_items import ProgramItemError, unlink_shortcut
 from ..responses import fail, respond, unwrap
@@ -326,7 +327,7 @@ async def program_obs_scenes():
 async def show_program_bible(item_id: str, request: Request, body: dict = Body(...)):
     """One of a row's references (its key under the Bibel field) live: the
     page of the Bible overlay (OBS shows it with "Bibel Cam N") and the same
-    page on the screens of the row's picture Desktop keys."""
+    page on the screens of the row's Bibeltext Desktop keys."""
     reference = body.get("reference") if isinstance(body, dict) else None
     if not isinstance(reference, str) or not reference.strip():
         return fail("reference is required", 400)
@@ -349,14 +350,15 @@ async def show_program_bible(item_id: str, request: Request, body: dict = Body(.
 
 
 def _bible_step_profile(request: Request, step) -> Optional[str]:
-    """The Desktop key a row step shows its Bible passage through: a plain key
-    that shows a picture (not a sound, not a key with another file)."""
+    """The Desktop key a row step shows its Bible passage through: a
+    Bibeltext key (type "bible", app/profile_kind.py). Picture keys show
+    their own picture, also in a row with a passage."""
     profile = request.app.state.cfg.desktop_display.profiles.get(step) if isinstance(step, str) else None
-    return step if profile is not None and profile.kind != "audio" else None
+    return step if profile is not None and is_bible(profile.path) else None
 
 
 def _bible_screens(request: Request, item: dict) -> list:
-    """The row's Desktop keys that show its passage instead of their own picture."""
+    """The row's Bibeltext keys: they show its passage."""
     return list(dict.fromkeys(step for step in item.get("desktop") or [] if _bible_step_profile(request, step)))
 
 
@@ -700,7 +702,7 @@ async def _run_content(request, item, problems, guarded, done, linked_actions, r
 
     async def bible_live():
         """The row's passage live, once per start: the overlay's first page,
-        and the page for the row's picture Desktop keys."""
+        and the page for the row's Bibeltext keys."""
         if "task" not in bible:
             if service is None:
                 raise BibleError("Bibelanzeige nicht verfügbar")
@@ -720,7 +722,7 @@ async def _run_content(request, item, problems, guarded, done, linked_actions, r
         done("bible", True)
 
     # A row with a passage puts it live at its start (the operator then shows
-    # it with "Bibel Cam N" or the step "@bible"); its picture keys show it.
+    # it with "Bibel Cam N" or the step "@bible"); its Bibeltext keys show it.
     # A row without one leaves the passage, but no longer on the last row's screens.
     bible_task = asyncio.ensure_future(guarded("bible", load_bible)) if item.get("bible") else None
     if bible_task is None and service is not None and service.source_row not in (None, item.get("id")):
@@ -734,14 +736,15 @@ async def _run_content(request, item, problems, guarded, done, linked_actions, r
                 except BibleError as exc:
                     return {"ok": False, "reason": str(exc)}, 400
             return await _bible_on_air(request)
-        if item.get("bible") and _bible_step_profile(request, step):
-            # A row with a Bible passage shows it through its picture Desktop
-            # keys (instead of the key's own file); sound keys still play.
-            try:
-                await bible_live()
-            except BibleError as exc:
-                return {"ok": False, "reason": str(exc)}, 400
-            return await show_on_screen(request, state.cfg.desktop_display.profiles[step], service.current())
+        if _bible_step_profile(request, step):
+            # A Bibeltext key shows the row's passage (or, in a row without
+            # one, the passage that is live); every other key its own file.
+            if item.get("bible"):
+                try:
+                    await bible_live()
+                except BibleError as exc:
+                    return {"ok": False, "reason": str(exc)}, 400
+            return await show_key(request, step)
         if is_via(step):
             return await run_via(request, step)
         if is_file_action(step):

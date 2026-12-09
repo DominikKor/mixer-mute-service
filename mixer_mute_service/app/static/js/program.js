@@ -1432,7 +1432,7 @@ function syncProgramBibleChips(box) {
     chip.dataset.bibleReference = reference;
     chip.textContent = reference;
     chip.disabled = !saved;
-    chip.title = saved ? `${reference} live schalten (Bibel-Einblendung und Bild-Tasten dieser Zeile)` : "Erst speichern, dann anzeigen";
+    chip.title = saved ? `${reference} live schalten (Bibel-Einblendung und Bibeltext-Tasten dieser Zeile)` : "Erst speichern, dann anzeigen";
     return chip;
   }));
 }
