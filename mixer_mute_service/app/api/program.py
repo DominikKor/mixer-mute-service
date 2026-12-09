@@ -47,7 +47,7 @@ from ..profile_stops import program_starts, running_steps, stop_previous, stop_s
 from ..program_items import ProgramItemError, retired_group_faders, unlink_shortcut
 from ..responses import fail, respond, unwrap
 from ..lights import apply_scene
-from ..songs import show_slide
+from ..songs import SONG_DOWN_REASON, show_slide, song_screens_down, song_weiter, song_weiter_state
 
 router = APIRouter()
 log = logging.getLogger("mixer.program")
@@ -399,7 +399,9 @@ async def program_status(request: Request):
             # What program rows started and may still show or play ("Stopp").
             "started": len(shown.shown()) if shown is not None else 0,
             # The running row's steps among them (a stop key on their chips).
-            "running": running_steps(request.app.state, current)}
+            "running": running_steps(request.app.state, current),
+            # What Weiter does next: a slide or black in the running row's song, or the next row.
+            "weiter": _weiter_view(request, status, current)}
 
 
 @router.post("/program/stop")
@@ -439,17 +441,52 @@ async def reset_program(request: Request):
 
 @router.post("/program/next")
 async def play_next_program_item(request: Request, body: Optional[dict] = Body(None)):
-    """Start the next row. With {"expected_next_id": id} only if that row is
-    still the next one: a double tap, or a second device, then does not skip
-    a row."""
+    """Weiter. While the running row's song is on screen: its next slide,
+    after the last one black (the window stays); the press after that
+    starts the next row. With {"expected_next_id": id} a row is started
+    only if it is still the next one; with {"expected_step": key} (GET
+    /program/status "weiter") only if Weiter is still in that state: a
+    double tap, or a second device, then neither skips a row nor a slide."""
     expected = (body or {}).get("expected_next_id")
+    expected_step = (body or {}).get("expected_step")
+    if expected_step is not None and (not isinstance(expected_step, str) or len(expected_step) > 500):
+        return fail("expected_step must be the \"key\" of GET /program/status \"weiter\"", 400)
     async with _program_lock:
-        status = await request.app.state.program_items.status()
+        store = request.app.state.program_items
+        status = await store.status()
+        current = await store.get(status["current_id"]) if status["current_id"] else None
+        # The running row's song first: every slide, then black (app/songs.py song_weiter).
+        answer = await song_weiter(request, (current or {}).get("song"), expected_step)
+        if answer is not None:
+            return answer
         if status["next_id"] is None:
             return fail("program finished", 409)
         if expected is not None and expected != status["next_id"]:
             return fail("program moved on", 409, next_id=status["next_id"])
+        if expected_step is not None and expected_step != _row_key(status["next_id"]):
+            return fail("program moved on", 409, next_id=status["next_id"])
         return await _play(status["next_id"], request)
+
+
+def _row_key(next_id: Optional[str]) -> str:
+    return f"row:{next_id}" if next_id else "end"
+
+
+def _weiter_view(request: Request, status: dict, current: Optional[dict]) -> dict:
+    """What the next Weiter does: {"step": "slide"|"blank"|"row"|"end", "key"}
+    ("slide": the slide it shows; "row": next_id). The page and a remote send
+    "key" back as "expected_step" with POST /program/next."""
+    state = song_weiter_state(request.app.state.songs, (current or {}).get("song"))
+    if state is not None:
+        return state
+    songs = request.app.state.songs
+    song = (current or {}).get("song")
+    # The row's song is on screen but no song window answers: Weiter goes on (and says why).
+    down = ({"song_down": SONG_DOWN_REASON}
+            if song and songs.live["song_id"] == song and song_screens_down(songs) else {})
+    if status["next_id"] is None:
+        return {"step": "end", "key": "end", **down}
+    return {"step": "row", "key": _row_key(status["next_id"]), "next_id": status["next_id"], **down}
 
 
 @router.post("/program/items/{item_id}/play")

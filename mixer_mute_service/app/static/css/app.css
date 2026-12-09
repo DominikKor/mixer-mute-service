@@ -1405,11 +1405,21 @@ button.program-play:hover:not(:disabled) { color: #fff; }
 }
 .program-clock { font-size: 22px; font-weight: 700; letter-spacing: .04em; white-space: nowrap; }
 .program-cue-next { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.program-cue-label { font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--lcd-dim); text-shadow: none; }
+.program-cue-label { font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--lcd-dim); text-shadow: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The running row's song window does not answer: Weiter goes on to the next row (program.js) */
+.program-cue-label.warn { color: #ffbf4d; }
 .program-cue-title { font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .program-cue-count { margin-left: auto; font-size: 16px; font-weight: 700; white-space: nowrap; }
 .program-cue-count.late { color: #ff8576; text-shadow: 0 0 6px rgba(231,76,60,.45); }
-button.program-go { min-width: 132px; min-height: 52px; font-size: 15px; }
+button.program-go {
+  min-width: 132px; min-height: 52px; font-size: 15px;
+  display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+}
+/* In the running row's song: what the next press does, small under "Weiter" (program.js programWeiterText) */
+.program-go-text, .program-go-sub { line-height: 1.1; }   /* both lines fit the 52 px key: the cue bar never grows */
+.program-go-sub { font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; opacity: .85; white-space: nowrap; }
+.program-go-sub[hidden] { display: none; }
+button.program-go[data-step="row"] .program-go-sub { font-size: 10px; letter-spacing: .02em; }   /* "Nächster Punkt" in the 132 px key */
 /* Stopp: what the program started ends (app/api/program.py /program/stop) */
 button.program-stop { min-width: 88px; min-height: 52px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
 /* The beamer is frozen (a "Beamer auftauen" step or the key ends it): amber, so it is not forgotten */

@@ -436,7 +436,7 @@ The connection closes when the service stops.
 | PUT/DELETE | `/shortcuts/{id}` | edit / delete (program rows keep what they loaded from it) |
 | POST | `/shortcuts/{id}/duplicate`, `/shortcuts/{id}/play` | copy ("… (Kopie)") / run now |
 | GET  | `/program/obs-scenes` | OBS's scenes for a row's OBS scene (503 if OBS is not reachable) |
-| GET  | `/program/status` | `current_id` (started last today), `next_id` (hidden rows skipped), `live_seconds` (how long the current row runs; `null` without a start today) |
+| GET  | `/program/status` | `current_id` (started last today), `next_id` (hidden rows skipped), `live_seconds` (how long the current row runs; `null` without a start today), `weiter` (what the next Weiter does: `step` `slide`/`blank`/`row`/`end` and `key`) |
 | GET  | `/bible/status` | translation, settings, overlay source in use, hint, live state |
 | PUT  | `/bible/settings` | `{translation, overlay: mixer\|bibleshow, layout: lower\|full, numbers}` |
 | GET  | `/bible/lookup?ref=...` | preview: the pages of a reference (nothing goes live) |
@@ -450,7 +450,7 @@ The connection closes when the service stops.
 | GET  | `/bible/obs-setup` | what "OBS einrichten" would do (nothing changes) |
 | POST | `/bible/obs-setup` | create / repair the browser source "Bibel (Mixer)" in Cam 1 and Cam 2 |
 | POST | `/program/items/{item_id}/bible/show` | `{"reference": "Johannes 3,16"}`: live, and on the row's Bibeltext keys |
-| POST | `/program/next` | start the next row (409 `program finished` at the end) |
+| POST | `/program/next` | Weiter: in the running row's song (on screen) its next slide, after the last one black; otherwise start the next row (409 `program finished` at the end). If no song window answers, the next row (`weiter.song_down`). `{"expected_step": key}` (from `/program/status` `weiter`) or `{"expected_next_id": id}`: 409 `program moved on` if that already happened |
 | POST | `/program/reset` | forget all start times and delays |
 | GET  | `/groups` | list all groups and their channels |
 | POST | `/groups` | create group `{name, channels}` |
@@ -1434,13 +1434,23 @@ Wird ein Programmpunkt hier mit PLAY gestartet, bleibt PLAY unter dem Finger
 deren Programm ganz hineinpasst), bleiben die Tasten der Leiste, die jetzt dort
 liegen, wo PLAY war, gelb markiert gesperrt, bis woanders getippt wird; ein
 zweites Tippen „auf PLAY“ löst nie Schwarz oder Weiter aus.
+**Weiter im Lied**: Solange das Lied des laufenden Programmpunkts auf dem
+Bildschirm ist, tun das große **Weiter** oben im Programm, das Weiter der Leiste,
+Bild ab und `POST /program/next` (Companion, Fernbedienung) dasselbe: erst jede
+Folie, nach der letzten schwarz (das Liedfenster bleibt), erst der Druck danach
+startet den nächsten Programmpunkt. Die Taste und die Zeile „Als Nächstes“ sagen,
+was der nächste Druck tut („Nächste Folie“ mit Folie und erster Zeile,
+„Schwarz“, sonst der nächste Programmpunkt). Wer das Lied nicht ganz zeigen
+will, drückt PLAY an einem anderen Punkt. Der Dienst entscheidet das (eine
+Stelle: `song_weiter` in `app/songs.py`); zwei Drücke gleichzeitig von zwei
+Geräten schalten nur einen Schritt weiter (`expected_step`).
 
 Tastatur und Presenter (immer, solange die Seite offen ist; nicht beim Tippen in
 einem Feld oder bei offenem Dialog):
 
 | Taste | Wirkung |
 |---|---|
-| Bild ab | nächste Folie des Lieds; ist das Lied durch (schwarz nach der letzten Folie) oder läuft keins: nächster Programmpunkt |
+| Bild ab | wie das große Weiter (im Lied des laufenden Programmpunkts: nächste Folie, dann schwarz, dann der nächste Punkt); ein von Hand gezeigtes Lied wird zuerst durchgeschaltet |
 | →, Leertaste | nur nächste Liedfolie, nie ein Programmpunkt (eine versehentlich gedrückte Taste schaltet so keine Mutegruppe) |
 | Bild auf, ← | vorige Folie (im Programm geht es nie zurück) |
 | B oder . | Bildschirm schwarz / wieder an (ohne Lied: Anzeige-PC schwarz / aus) |
