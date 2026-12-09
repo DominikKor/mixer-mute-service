@@ -396,7 +396,9 @@ body.stage-on .col { display: none; }
 /* Programm fills its column: head and cue bar stay, the rows scroll. */
 .col-program > .panel { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; margin-top: 10px; }
 .col-program #program-body { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; padding-bottom: 0; }
-.col-program .program-table-wrap { flex: 1 1 auto; min-height: 0; max-height: none; }
+/* No negative side margin here: the column would then be 2 px wider than
+   its box and the iPad could wobble sideways. */
+.col-program .program-table-wrap { flex: 1 1 auto; min-height: 0; max-height: none; margin: 0; }
 .col-program .program-empty { flex: 0 0 auto; }
 /* The right column scrolls under its jump bar; the last section may scroll
    up to the bar's edge. A classic scroll bar sits in its own gutter. */
@@ -875,7 +877,9 @@ button.person-key {
   font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase;
 }
 /* The dots sit close to Solo (36 px drawn, the tap area stays 44 px wide) */
-.person-head button.menu-btn { position: relative; align-self: center; width: 36px; margin: 0 -4px 0 -2px; }
+/* The wider tap area (::after) ends at the card's border; a negative right
+   margin pushed it past the right column's edge (2 px sideways scroll). */
+.person-head button.menu-btn { position: relative; align-self: center; width: 36px; margin: 0 0 0 -2px; }
 .person-head button.menu-btn::after { content: ""; position: absolute; inset: 0 -4px; }
 button.icon-btn { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; }
 button.collapse-btn {

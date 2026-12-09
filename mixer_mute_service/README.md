@@ -46,7 +46,9 @@ connection raises) and keeps its data in `local-test/` (ignored by git;
 delete it to start fresh). `--dead-shelly light-front` plays a room light circuit that
 is off the network (each call hangs for the 1 s connect timeout, then fails), `--shelly-delay 0.3` slows
 the other fake Shellys' answers, `--flaky-shelly light-left --flaky-rate 0.3`
-makes one miss a share of the calls (a Shelly on poor Wi-Fi).
+makes one miss a share of the calls (a Shelly on poor Wi-Fi), `--fake-cameras` adds two
+cameras when the data folder has none (10.255.0.x, not in the mixer LAN; no picture, PTZ
+keys and presets work against the fake VISCA).
 
 ## Web UI
 

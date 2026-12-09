@@ -29,6 +29,14 @@ the connect timeout, then fails) and a delay for the others' answers.
 
 plays a PC whose display agent is off: every call to it hangs until its
 timeout (song lyrics on several screens: the others must not wait).
+
+    python -m tools.run_local_test --fake-cameras
+
+adds two cameras (Cam1, Cam2) when the data folder has none, so the Kameras
+section shows its cards, PTZ keys and presets. Their addresses are in
+10.255.0.0/24, not in the mixer LAN; the network guard blocks them anyway,
+the relay is not started and the VISCA calls are fakes. The pictures stay
+empty.
 """
 
 from __future__ import annotations
@@ -49,6 +57,26 @@ sys.path.insert(0, str(ROOT))
 import tests  # noqa: E402,F401  (installs the network guard)
 
 log = logging.getLogger("fake_devices")
+
+# Private (the camera form wants a private IPv4), outside the mixer LAN.
+FAKE_CAMERAS = [
+    {"id": "cam-local-test-1", "name": "Cam1", "rtsp_url": "rtsp://10.255.0.1:554/stream", "username": "", "password": ""},
+    {"id": "cam-local-test-2", "name": "Cam2", "rtsp_url": "rtsp://10.255.0.2:554/stream", "username": "", "password": ""},
+]
+
+
+def seed_fake_cameras(data: Path) -> bool:
+    """Write FAKE_CAMERAS into the data folder unless it has cameras."""
+    import json
+
+    path = data / "camera_streams.json"
+    try:
+        if json.loads(path.read_text(encoding="utf-8")).get("cameras"):
+            return False
+    except (OSError, ValueError, AttributeError):
+        pass
+    path.write_text(json.dumps({"cameras": FAKE_CAMERAS}, indent=2), encoding="utf-8")
+    return True
 
 CONFIG_TEMPLATE = """\
 # Local test setup (tools/run_local_test.py): fake mixer and fake devices.
@@ -439,6 +467,8 @@ def main() -> None:
     parser.add_argument("--bible-fixture", action="store_true",
                         help="install the test Bible translation (tests/bible_fixture.py: a few real Luther 1912 "
                              "verses, placeholders elsewhere) so the Bibel section uses its own overlay")
+    parser.add_argument("--fake-cameras", action="store_true",
+                        help="add two cameras (no picture, fake PTZ) when the data folder has none")
     parser.add_argument("--shelly-delay", type=float, default=0.0, metavar="SECONDS",
                         help="time every other fake Shelly takes to answer")
     args = parser.parse_args()
@@ -457,6 +487,8 @@ def main() -> None:
         # A second one, so the translation select in the Bibel section shows
         library.save({**translation("test2"), "name": "Testbibel 2", "abbreviation": "TEST2"})
     os.environ.setdefault("DESKTOP_AGENT_TOKEN", "local-test")
+    if args.fake_cameras and seed_fake_cameras(args.data):
+        log.info("fake cameras added to %s", args.data / "camera_streams.json")
 
     fakes = install_fakes()
     import app.native_controls as native
