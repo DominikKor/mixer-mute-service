@@ -528,6 +528,11 @@ textarea.pf-input { resize: vertical; min-height: 64px; }
 .pf-hint { font-size: 12px; color: var(--muted); }
 /* The kind of a profile comes from its path: a read-only label under the path */
 .pf-kind-row { display: flex; flex-direction: column; gap: 6px; margin-top: -4px; }
+/* The detected kind and, at the end of the line, "Eigene Uhr" (path "clock:"). */
+.pf-kind-line { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 44px; }
+.pf-kind-line .pf-kind-detected { min-width: 0; }
+/* An action (puts "clock:" into the path); what the profile is shows the "Erkannt: Uhr" label. */
+button.pf-clock-btn { flex: 0 0 auto; min-height: 44px; margin-left: auto; padding: 0 14px; }
 .pf-kind-detected {
   align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 999px;
   font-size: 12px; font-weight: 700; color: #cfe2ff; background: rgba(79,156,255,.12); border: 1px solid rgba(79,156,255,.35);

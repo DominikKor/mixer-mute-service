@@ -29,6 +29,7 @@ from pydantic import ValidationError
 
 from .config import MAX_DESKTOP_MONITORS, Config, DesktopProfileConfig
 from .documents import is_document
+from .profile_kind import CLOCK_PATH, is_clock, is_web_url
 from .youtube import is_youtube_url
 
 PROFILE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
@@ -71,6 +72,22 @@ def validate_profile(profile: DesktopProfileConfig) -> None:
         raise ProfileEditError("several monitors are only possible for images and documents")
     if profile.obs_output and not profile.obs_lower_third_source.strip():
         raise ProfileEditError("OBS output needs the name of the OBS text source")
+    if is_clock(profile.path) or is_web_url(profile.path):
+        # The agent's own clock, or a web page in the agent's browser window.
+        what = "the clock" if is_clock(profile.path) else "a web link"
+        if profile.path != profile.path.strip() or (is_clock(profile.path) and profile.path != CLOCK_PATH):
+            raise ProfileEditError(f"the clock is written {CLOCK_PATH}")
+        if profile.kind != ("image" if is_clock(profile.path) else "file"):
+            raise ProfileEditError(f"{what} cannot be a {profile.kind} profile")
+        if profile.mission_spotlight:
+            raise ProfileEditError(f"Mission Spotlight needs a folder, not {what}")
+        if profile.args:
+            raise ProfileEditError("arguments are only used for programs")
+        if profile.fade:
+            raise ProfileEditError("fading is only used for audio profiles")
+        if is_clock(profile.path) and profile.monitors:
+            raise ProfileEditError("the clock shows on one monitor")
+        return
     if is_youtube_url(profile.path):
         # The agent plays a YouTube link's sound (mpv + yt-dlp); nothing else
         # can use a link.
