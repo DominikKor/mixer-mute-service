@@ -62,6 +62,7 @@ SEEK_LIMIT_SECONDS = 3600.0
 FRESH_SECONDS = 0.6
 IDLE_SECONDS = 5.0
 OLD_SECONDS = 60.0
+OLD_DOCUMENT_SECONDS = 2.0  # an old agent's document page (GET /documents/current), asked this often
 DOWN_SECONDS = 30.0
 OLD_AGENT_REASON = "Display Service zu alt"
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,120}$")
@@ -76,6 +77,7 @@ class MediaPcs:
         self._answers: dict[str, dict] = {}
         self._noted: set[str] = set()
         self._locks: dict[str, asyncio.Lock] = {}
+        self._tasks: set = set()
 
     def note(self, ip: str) -> None:
         """Something was started there: ask it at the next poll."""
@@ -98,14 +100,28 @@ class MediaPcs:
         if answer is None:
             return None
         age = time.monotonic() - answer["at"]
-        limit = {"ok": FRESH_SECONDS if answer["media"] else IDLE_SECONDS, "old": OLD_SECONDS}.get(
+        limit = {"ok": FRESH_SECONDS if answer["media"] else IDLE_SECONDS,
+                 "old": OLD_DOCUMENT_SECONDS if answer.get("document") else OLD_SECONDS}.get(
             answer["state"], DOWN_SECONDS)
         return answer if age < limit else None
 
-    def store(self, ip: str, state: str, media: list) -> dict:
-        answer = {"at": time.monotonic(), "state": state, "media": media}
+    def store(self, ip: str, state: str, media: list, **extra) -> dict:
+        answer = {"at": time.monotonic(), "state": state, "media": media, **extra}
         self._answers[ip] = answer
         return answer
+
+    def refresh(self, ip: str, ask) -> None:
+        """Ask that PC again in the background (no page waits for it); not
+        while a question to it is still out."""
+        if self.lock(ip).locked():
+            return
+
+        async def run():
+            async with self.lock(ip):
+                await ask()
+        task = asyncio.create_task(run())
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
 
     def lock(self, ip: str) -> asyncio.Lock:
         return self._locks.setdefault(ip, asyncio.Lock())
@@ -187,9 +203,34 @@ def clean_entry(entry, ip: str) -> Optional[dict]:
     return clean
 
 
+async def _old_document(state, ip: str) -> list:
+    """An agent from before /media that shows a document (desktop agents
+    with page keys, app/documents.py): its line with page keys, paged
+    through /documents/{prev|next} as before. [] when it shows none."""
+    shown = getattr(state, "document_shown", None)
+    if not shown or shown[0] != ip:
+        return []
+    try:
+        answer = await display_agent.call(state.cfg.desktop_display, ip, "/document", {"action": "status"},
+                                          timeout=LIST_TIMEOUT_SECONDS, quiet=True)
+    except AgentError:
+        return []
+    entry = clean_entry({"id": answer.get("id") or shown[1], "kind": "document", "state": "shown",
+                         "title": answer.get("title"), "page": answer.get("page"), "pages": answer.get("pages")}, ip)
+    if entry is None or "pages" not in entry:
+        return []
+    entry["legacy"] = True  # stop and pages only (no /media there)
+    return [entry]
+
+
 async def _ask(state, ip: str) -> dict:
     cfg = state.cfg.desktop_display
-    before = (tracker(state).answer(ip) or {}).get("state")
+    last = tracker(state).answer(ip) or {}
+    before = last.get("state")
+    if before == "old" and time.monotonic() - last.get("checked", 0.0) < OLD_SECONDS:
+        # Still old (asked less than OLD_SECONDS ago): only its document's page.
+        media = await _old_document(state, ip)
+        return tracker(state).store(ip, "old", media, checked=last["checked"], document=bool(media))
     try:
         answer = await display_agent.call(cfg, ip, "/media", {"action": "list"}, timeout=LIST_TIMEOUT_SECONDS,
                                           quiet=True)
@@ -198,7 +239,8 @@ async def _ask(state, ip: str) -> dict:
         if exc.agent_status == 404:
             if before != "old":
                 log.info("Media: the agent on %s is older than /media (update the desktop agent)", ip)
-            return tracker(state).store(ip, "old", [])
+            media = await _old_document(state, ip)
+            return tracker(state).store(ip, "old", media, checked=time.monotonic(), document=bool(media))
         if exc.status == 503:
             return tracker(state).store(ip, "off", [])
         if before != "down":
@@ -216,6 +258,12 @@ async def _answer_of(state, ip: str) -> dict:
     fresh = pcs.fresh(ip)
     if fresh is not None:
         return fresh
+    last = pcs.answer(ip)
+    if last is not None and last["state"] == "down":
+        # It did not answer last time: no page waits for it again; asked in
+        # the background, its answer comes with the next poll.
+        pcs.refresh(ip, lambda: _ask(state, ip))
+        return last
     async with pcs.lock(ip):
         # Another page may have asked meanwhile.
         return pcs.fresh(ip) or await _ask(state, ip)

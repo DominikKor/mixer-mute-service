@@ -333,7 +333,8 @@ class Agents:
     """Fake display agents: what each PC plays, an old one, one that is off."""
 
     def __init__(self):
-        self.calls, self.dead, self.old = [], set(), {OLD_PC}
+        self.calls, self.dead, self.old, self.slow = [], set(), {OLD_PC}, 0.0
+        self.document = None  # what /document status answers (an old agent showing a document)
         self.media = {PC: [{"id": "spotlight", "kind": "video", "title": "Mission Spotlight", "state": "playing",
                             "controls": True, "position": 10.0, "duration": 95.0, "remaining": 85.0,
                             "media_title": "spot.mp4", "evil": "<script>"},
@@ -347,7 +348,12 @@ class Agents:
         path = "/" + url.split("/", 3)[3]
         self.calls.append((host, path, payload, timeout))
         if host in self.dead:
+            time.sleep(self.slow)
             raise urllib.error.URLError("timed out")
+        if path == "/document":
+            if self.document is None:
+                raise urllib.error.HTTPError(url, 409, "nothing shown", {}, None)
+            return {"ok": True, **self.document}
         if path == "/media":
             if host in self.old:
                 raise urllib.error.HTTPError(url, 404, "Not Found", {}, None)
@@ -406,6 +412,50 @@ class ServiceMediaTests(unittest.TestCase):
             answer = client.get("/media").json()
             self.assertEqual(answer["pcs"][BEAMER], "down")
             self.assertTrue(all(host == BEAMER or timeout <= 1.5 for host, _p, _b, timeout in agents.calls))
+
+    def test_a_dead_pc_never_holds_a_page_up(self):
+        agents = Agents()
+        agents.dead, agents.slow = {BEAMER}, 0.4
+        with app_client(CONFIG, env=ENV) as (client, _folder), patch("app.display_agent._post", agents.post), \
+                patch("app.media.DOWN_SECONDS", 0.0):
+            self.assertEqual(client.get("/media").json()["pcs"][BEAMER], "down")
+            asked = agents.asked().count(BEAMER)
+            started = time.monotonic()
+            answer = client.get("/media").json()
+            self.assertLess(time.monotonic() - started, 0.3, "the last answer at once, no 0.4 s wait")
+            self.assertEqual(answer["pcs"][BEAMER], "down")
+            deadline = time.monotonic() + 2
+            while agents.asked().count(BEAMER) == asked and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertEqual(agents.asked().count(BEAMER), asked + 1, "asked again in the background")
+            agents.dead = set()
+            time.sleep(0.5)  # the background question ends
+            client.get("/media")
+            deadline = time.monotonic() + 2
+            while client.get("/media").json()["pcs"][BEAMER] != "ok" and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertEqual(client.get("/media").json()["pcs"][BEAMER], "ok", "back once it answers")
+
+    def test_an_old_agent_still_pages_its_document(self):
+        agents = Agents()
+        agents.document = {"id": "uebersetzung", "title": "Predigt.pptx", "page": 3, "pages": 12}
+        with app_client(CONFIG, env=ENV) as (client, _folder), patch("app.display_agent._post", agents.post), \
+                patch("app.media.OLD_DOCUMENT_SECONDS", 0.0):
+            client.app.state.document_shown = (OLD_PC, "uebersetzung")
+            answer = client.get("/media").json()
+            self.assertEqual(answer["pcs"][OLD_PC], "old")
+            doc = next(entry for entry in answer["media"] if entry["pc"] == OLD_PC)
+            self.assertEqual((doc["id"], doc["kind"], doc["page"], doc["pages"], doc["legacy"]),
+                             ("uebersetzung", "document", 3, 12, True))
+            agents.document["page"] = 4
+            answer = client.get("/media").json()
+            self.assertEqual(next(e for e in answer["media"] if e["pc"] == OLD_PC)["page"], 4, "the page follows")
+            self.assertEqual(agents.asked().count(OLD_PC), 1, "/media not asked again: still old")
+            # The page keys go the old way (app/documents.py), which this agent knows.
+            client.post("/documents/next", json={"pc": OLD_PC})
+            self.assertEqual(agents.calls[-1][:3], (OLD_PC, "/document", {"action": "next"}))
+            agents.document = None
+            self.assertFalse([e for e in client.get("/media").json()["media"] if e["pc"] == OLD_PC])
 
     def test_keys_go_to_the_right_pc(self):
         agents = Agents()
@@ -480,6 +530,22 @@ class PageTests(unittest.TestCase):
         self.assertIn('id="desktop-media"', html)
         self.assertIn("startMediaDock();", (STATIC / "js" / "main.js").read_text(encoding="utf-8"))
         self.assertIn("renderMediaDock();", (STATIC / "js" / "program.js").read_text(encoding="utf-8"))
+
+    def test_seek_keys_stay_at_medium_widths(self):
+        css = (STATIC / "css" / "media-dock.css").read_text(encoding="utf-8")
+        hides = [m.start() for m in re.finditer(r"\.md-seek \{ display: none; \}", css)]
+        self.assertEqual(len(hides), 1)
+        rule = css[:hides[0]].rsplit("@container", 1)[1]
+        self.assertIn("max-width: 300px", rule, "only where five keys do not fit")
+        medium = css.split("@container (max-width: 760px) {", 1)[1].split("}\n@container", 1)[0]
+        self.assertIn('"keys keys"', medium, "two lines at medium widths")
+
+    def test_scroll_keeping_follows_the_dock_s_scroller(self):
+        js = (STATIC / "js" / "media-dock.js").read_text(encoding="utf-8")
+        keep = js.split("function mediaDockKeep(", 1)[1].split("\n}\n", 1)[0]
+        self.assertNotIn("STAGE.on", keep)
+        self.assertIn("mediaScroller(anchor)", keep)
+        self.assertIn("songDockScroller(anchor)", js.split("function mediaScroller(", 1)[1].split("\n}\n", 1)[0])
 
     def test_keys_are_large_enough(self):
         css = (STATIC / "css" / "media-dock.css").read_text(encoding="utf-8")

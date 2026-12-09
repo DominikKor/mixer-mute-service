@@ -111,6 +111,25 @@ class AudioPlaybackTests(unittest.TestCase):
             self.assertIsNone(options["startupinfo"])
         self.assertIs(agent._playback.process, process)
 
+    def test_mpv_net_gets_no_control_channel_for_the_dock(self):
+        """MPV.NET's channel does not answer: no IPC server for the dock (its
+        line shows "unknown" with the stop only); with a fade it keeps one."""
+        for fade, expected in ((None, False), ({"db": 0.0, "seconds": 3}, True)):
+            with self.subTest(fade=fade):
+                process = FakeProcess()
+                with tempfile.TemporaryDirectory() as directory:
+                    audio_path = Path(directory) / "track.mp3"
+                    audio_path.touch()
+                    with patch.object(agent, "_find_mpv", return_value=r"C:\Program Files\mpv.net\mpvnet.exe"), \
+                            patch.object(agent, "_cached_tool", return_value=None), \
+                            patch.object(agent, "_connect_ipc"), \
+                            patch.object(agent.subprocess, "Popen", return_value=process) as popen:
+                        agent._play_audio("track", str(audio_path), fade=fade)
+                command = popen.call_args.args[0]
+                self.assertEqual(any(arg.startswith("--input-ipc-server=") for arg in command), expected)
+                self.assertIsNone(agent._playback.address, "never asked by the media dock")
+                agent._stop_audio()
+
     def test_player_that_ends_at_once_is_reported(self):
         ended = FakeProcess()
         ended.returncode = 1

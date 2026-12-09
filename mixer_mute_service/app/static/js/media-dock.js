@@ -225,28 +225,54 @@ function fillMediaDock(body, lines) {
   return changed;
 }
 
-// A dock changing above the view (anchor: what holds it) keeps what is on
-// screen: the page scrolls by exactly as much as the content at the top of
-// the view moved, in the same frame, with the browser's own scroll anchoring
-// off (song-dock.js; Safari has none). Measured on that content, not on the
-// dock: the sections' grid may keep a panel's height when its dock shrinks.
+// A dock changing above the view keeps what is on screen: its scroller
+// scrolls by exactly as much as the content at the top of the view moved, in
+// the same frame, with the browser's own scroll anchoring off (song-dock.js;
+// Safari has none). Measured on that content, not on the dock, after the
+// sections' grid has been repacked. The
+// scroller: the program's own scroll box for the row dock (songDockScroller
+// once it is there), the stage column, else the page; "above the view" is
+// above that scroller's visible top (the page's: under the fixed header).
+function mediaScroller(anchor) {
+  if (typeof songDockScroller === "function") return songDockScroller(anchor);
+  return anchor.closest(".program-table-wrap") || anchor.closest("#stage-main")
+    || document.scrollingElement || document.documentElement;
+}
+
+function mediaViewTop(scroller) {
+  if (scroller !== document.scrollingElement && scroller !== document.documentElement) {
+    return scroller.getBoundingClientRect().top;
+  }
+  const header = document.querySelector("header");
+  return header ? Math.max(0, header.getBoundingClientRect().bottom) : 0;
+}
+
 function mediaDockKeep(anchor, change) {
-  if (STAGE.on || !anchor.isConnected || !songDockAboveView(anchor.getBoundingClientRect().bottom)) {
+  if (!anchor.isConnected) {
     change();
     return;
   }
-  const header = document.querySelector("header");
-  const y = Math.min(innerHeight - 1, (header ? header.getBoundingClientRect().bottom : 0) + 24);
-  const ref = document.elementsFromPoint(Math.round(innerWidth / 2), y)
-    .find(el => el.closest(".page") && !anchor.contains(el));
+  const scroller = mediaScroller(anchor);
+  const page = scroller === document.scrollingElement || scroller === document.documentElement;
+  const top = mediaViewTop(scroller);
+  if (anchor.getBoundingClientRect().bottom > top) {
+    change();  // in or below the view: nothing above it moves
+    return;
+  }
+  const box = page ? { left: 0, right: innerWidth } : scroller.getBoundingClientRect();
+  const y = Math.min(innerHeight - 1, top + 24);
+  const ref = document.elementsFromPoint(Math.round((box.left + box.right) / 2), y)
+    .find(el => (page ? el.closest(".page") : scroller.contains(el)) && el !== scroller && !anchor.contains(el));
   if (!ref) {
     change();
     return;
   }
-  const scroller = document.scrollingElement || document.documentElement;
   songDockNoAnchoring(scroller, () => {
     const before = ref.getBoundingClientRect().top;
     change();
+    // The section grid repacks on its own a frame later (its ResizeObserver),
+    // which would move the view after this measure: repack now.
+    if (typeof packSections === "function") packSections();
     const moved = ref.getBoundingClientRect().top - before;
     if (Math.abs(moved) >= 1) songDockScrollBy(scroller, moved);
   });

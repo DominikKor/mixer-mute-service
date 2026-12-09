@@ -998,6 +998,10 @@ von Hand oder vom Programm gestartet; die Kachel bekommt einen dünnen
 Fortschrittsbalken). Die Seite fragt `GET /media` etwa jede Sekunde, solange
 etwas läuft, sonst alle paar Sekunden, und zählt die Zeit dazwischen selbst
 weiter. Eine Zeile, die gerade erscheint, nimmt 0,6 s lang keine Taps an.
+Ist die Leiste schmal (Bereich ½ oder ⅓ breit), stehen die Tasten in einer
+zweiten Zeile; −10 s / +10 s fallen erst unter 300 px weg. Ändert sich die
+Leiste oberhalb der sichtbaren Fläche, bleibt das Bild stehen (der Scroller
+der Leiste – Programm-Box, Stage oder Seite – rollt mit).
 
 - `GET /media` → `{"media": [{"id", "pc", "kind": audio|video|image|document|window,
   "state": playing|paused|ended|shown|unknown, "controls", "title", "media_title",
@@ -1006,6 +1010,8 @@ weiter. Eine Zeile, die gerade erscheint, nimmt 0,6 s lang keine Taps an.
   Programme, die Ziel-PCs, die Liedanzeige), höchstens einmal gleichzeitig;
   eine Antwort gilt für alle Seiten 0,6 s, ein PC ohne Medien wird nach 5 s
   wieder gefragt, ein alter Agent nach 60 s, einer, der nicht antwortet, nach 30 s.
+  Einen PC, der nicht antwortet, wartet `GET /media` nicht ab: er steht gleich
+  als `down` da und wird im Hintergrund neu gefragt.
   Ein Start über den Dienst fragt seinen PC sofort neu.
 - `POST /media/{id}/{status|pause|resume|toggle|restart|seek|stop}`
   (`{"pc"}` optional, `{"seconds": ±1..3600}` für `seek`). Stopp geht die
@@ -1013,14 +1019,18 @@ weiter. Eine Zeile, die gerade erscheint, nimmt 0,6 s lang keine Taps an.
   am Chip, sonst Musik mit dem Fade ihrer Taste und alles andere über
   `POST /close`, jeweils nur der zuletzt bekannte Start.
 - Agent: `POST /media {"action": "list"}` bzw. `{"id", "action", "seconds"?}`.
-  Jedes mpv, das der Agent startet (Musik und Videos), hat einen
-  Steuerkanal (`--input-ipc-server`); Restzeit und Zustand kommen aus mpvs
+  Jedes echte mpv, das der Agent startet (Musik und Videos), hat einen
+  Steuerkanal (`--input-ipc-server`); MPV.NET bekommt keinen (nur für einen
+  Fade), seine Zeile zeigt „Status unbekannt“ mit Stopp. Ein mpv, das nicht
+  antwortet, steht nur einmal im Log, und wieder, wenn es antwortet. Restzeit und Zustand kommen aus mpvs
   `time-pos`, `duration`, `pause`, `eof-reached`, über eine eigene Verbindung
   in einem eigenen Thread, höchstens 0,8 s: ein hängendes mpv gibt „Status
   unbekannt“ und hält weder die HTTP- noch die Tk-Seite auf.
 - Ein Agent von vor der Medienleiste antwortet 404: die Zeile eines
-  Programmschritts dort zeigt „Display Service zu alt“ und nur Stopp. Nach
-  dem UPDATE-Knopf gibt es die vollen Tasten.
+  Programmschritts dort zeigt „Display Service zu alt“ und nur Stopp. Ein
+  Dokument dort blättert weiter über die alten Wege (`/documents/next|prev`,
+  Seite aus `POST /document {"action": "status"}`, alle 2 s). Nach dem
+  UPDATE-Knopf gibt es die vollen Tasten.
 
 **Durchsuchen…** gibt es nur, wenn die Weboberfläche auf dem Streaming-PC selbst
 geöffnet ist (`http://127.0.0.1:8765`). Es öffnet dort den normalen

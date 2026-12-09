@@ -2411,9 +2411,13 @@ def _play_audio(profile_id: str, path: str, fade: dict | None = None, stamp: str
         # Sound only, one video (no playlist), fetched by the yt-dlp found here.
         command += ["--ytdl=yes", "--ytdl-format=bestaudio/best", "--ytdl-raw-options=no-playlist=",
                     f"--script-opts=ytdl_hook-ytdl_path={ytdlp}"]
-    # The control channel: the fade-out on stop, and the media dock (POST /media).
-    address = _ipc_address()
-    command += [f"--input-ipc-server={address}"]
+    # The control channel: the fade-out on stop, and the media dock (POST
+    # /media) -- the dock only with a real mpv.exe: MPV.NET's channel does not
+    # answer (its line shows "unknown" with the stop only).
+    real_mpv = _real_mpv(mpv)
+    address = _ipc_address() if real_mpv or fade else None
+    if address:
+        command += [f"--input-ipc-server={address}"]
     if fade:
         command += [
             f"--volume={db_to_mpv_volume(fade['db']):.3f}",
@@ -2430,7 +2434,7 @@ def _play_audio(profile_id: str, path: str, fade: dict | None = None, stamp: str
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             startupinfo=startup_info,
         )
-        playback = _Playback(profile_id, process, None, fade, stream, address)
+        playback = _Playback(profile_id, process, None, fade, stream, address if real_mpv else None)
         # Nothing waits for mpv: catch a player that ends straight away (no
         # audio device, unreadable file) here.
         time.sleep(START_CHECK_SECONDS)
@@ -2500,6 +2504,7 @@ _MPV_COMMANDS = {
 }
 _media_lock = threading.Lock()
 _media_busy: set[str] = set()  # IPC addresses with a query still waiting for its mpv
+_media_silent: set[str] = set()  # IPC addresses whose mpv did not answer (logged once)
 
 
 def _valid_media_request(body) -> bool:
@@ -2549,8 +2554,18 @@ def _mpv_queries(jobs: list, timeout: float = MEDIA_IPC_SECONDS, ipc_factory=Non
                         raise
                     values[name] = None  # not there yet (still loading), or not for this file
             results[index] = values
+            with _media_lock:
+                again = address in _media_silent
+                _media_silent.discard(address)
+            if again:
+                logger.info("Media: mpv %s answers again", address)
         except (OSError, ValueError) as exc:
-            logger.info("Media: mpv %s did not answer: %s", address, exc)
+            # Once when it stops answering, not at every poll (about every 0.6 s).
+            with _media_lock:
+                first = address not in _media_silent
+                _media_silent.add(address)
+            if first:
+                logger.info("Media: mpv %s does not answer: %s (logged again once it answers)", address, exc)
         finally:
             ipc.close()
             with _media_lock:

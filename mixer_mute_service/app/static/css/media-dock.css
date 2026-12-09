@@ -90,23 +90,24 @@
   background: #1d2228; pointer-events: none;
 }
 
-/* Medium width (a half-width program, iPad portrait): the seek keys go. */
+/* Medium and narrow width (a half or a third of the program, a stage
+   column): two lines, the name and time on top, all keys under them, the
+   whole width -- -10 / +10 s stay. */
 @container (max-width: 760px) {
-  .md-line.md-player .md-seek { display: none; }
-}
-/* Narrow (a third, a stage column): two lines, the name and time on top,
-   the keys under them, the whole width. */
-@container (max-width: 520px) {
   .md-line { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "info time" "keys keys"; row-gap: 8px; }
   .md-keys { justify-content: flex-end; }
-  .md-line.md-player .md-seek { display: flex; }
   .md-line.md-player .md-keys > .md-key:not(.md-stop) { flex: 1 1 0; }
   .md-line.md-doc .md-keys > .md-page { flex: 1 1 0; }
   .md-time { min-width: 0; }
+}
+@container (max-width: 520px) {
   .md-sub { display: none; }
 }
-@container (max-width: 340px) {
+/* Five 52 px keys need about 300 px: below that the seek keys go. */
+@container (max-width: 300px) {
   .md-line.md-player .md-seek { display: none; }
+}
+@container (max-width: 340px) {
   .md-page .md-key-text { display: none; }
   .media-dock button.md-page, .desktop-media button.md-page { min-width: 52px; }
 }
