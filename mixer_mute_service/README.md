@@ -100,8 +100,9 @@ container queries).
   are not restarted when other sections switch; in Chrome/Edge they keep
   playing even when the Kameras section itself moves, in Safari they
   reconnect once when it moves onto or off the stage.
-- **Desktop**: one tile per profile from `desktop_display.profiles` (see
-  below), plus tiles to add or edit profiles.
+- **Action Buttons** (internally "desktop profiles"): one tile per profile from
+  `desktop_display.profiles` (see below), plus tiles to add or edit them
+  ("Neuer Action Button"); below them the folding **Programmpunkt-Vorlagen**.
 - **Channels**: one strip per channel with the observed fader value, mute
   state and a `safe`/`unsafe` badge, mute key and a **vertical fader** with a
   dB scale. Only the fader cap can be dragged (finger or mouse; Shift = fine,
@@ -143,7 +144,7 @@ container queries).
   one earlier, **+** adds another at the end), and the beamer (hide before
   the row shows anything, unhide after its files, desktop profiles and
   song; "Beamer bleibt" leaves it alone). A row always runs its own fields.
-  **Shortcut laden** (row's "⋮"; a new row has the key next to ✓) copies a
+  **Programmpunkt-Vorlage laden** (row's "⋮"; a new row has the key next to ✓) copies a
   shortcut's fields into them: a copy, they stay visible and can be
   changed, and later edits of the shortcut change no row. Time, title,
   person and song stay the row's; with a song the shortcut's Liedtext file
@@ -254,11 +255,11 @@ container queries).
   next one "Nächster", earlier ones are dimmed. **Duplizieren** puts the copy
   right below its original, **Ablauf zurücksetzen** (the section head's "⋮",
   with JSON export and import) forgets all start times.
-  **Als Shortcut speichern** (row's "⋮") copies what the row does into a
-  new shortcut (`shortcuts.json`). Shortcuts are keys in the Desktop
-  section: a tap runs them without touching the program's order or start
+  **Als Programmpunkt-Vorlage speichern** (row's "⋮") copies what the row does into a
+  new shortcut (`shortcuts.json`; on the page "Programmpunkt-Vorlage"). They are keys in the
+  Action Buttons section (block Programmpunkt-Vorlagen, folded at first): a tap runs them without touching the program's order or start
   times; their "⋮" edits all their assignments (same fields as a row),
-  duplicates or deletes them; "+ Shortcut hinzufügen" makes a new one.
+  duplicates or deletes them; "+ Programmpunkt-Vorlage hinzufügen" makes a new one.
   The eye key top right of a row hides it: the row turns grey and stays in
   the list, but **Weiter** skips it (its own Play still works); tap it again
   to show the row. Times can be typed as `930`, `9:30` or `9.30`.
@@ -279,8 +280,8 @@ ones sit in the head's "⋮".
 
 **One pattern for adding:** a list that can grow ends in the next object's
 place, a dashed, see-through placeholder as large as that object with
-"+ … hinzufügen": Desktop-Taste, Shortcut, Programmpunkt, Mute Gruppe (head:
-only "Aus Pult-Status…"), Preset (no head key any more), a Desktop step in a
+"+ … hinzufügen": Action Button, Programmpunkt-Vorlage, Programmpunkt, Mute Gruppe (head:
+only "Aus Pult-Status…"), Preset (no head key any more), an Action Buttons step in a
 row, and with Steuerung *Bearbeiten* Taste and Kategorie (no head keys any
 more). All share one class (`ghost-add`) and one dispatcher (`data-ghost-add`,
 `js/menus.js`); they hide while arranging and while that object is created.
@@ -700,7 +701,7 @@ Programmpunkte rufen die Presets weiter per ID auf.
 
 ## Dateien und Programme auf Netzwerk-PCs oeffnen
 
-Die Webseite zeigt je Profil aus `desktop_display.profiles` einen Button.
+Die Webseite zeigt je Profil aus `desktop_display.profiles` einen Action Button.
 Jedes Profil hat seine eigene `target_ip`; Bild und Programmeinstellungen
 werden auf dem jeweiligen Ziel-PC ausgefuehrt. Der Windows-Agent muss dort als
 angemeldeter Benutzer laufen, weil der Mixer-Webdienst als Windows-Dienst keine
@@ -1022,16 +1023,19 @@ unter `C:\\ProgramData\\MixerMuteService\\config.yaml` muss
 
 ## Desktop-Schritte eines Programmpunkts
 
-Was ein Programmpunkt zeigt und abspielt, steht in seiner Zeile *Desktop* als
+Was ein Programmpunkt zeigt und abspielt, steht in seiner Zeile *Action Buttons* als
 Folge von Schritten, die in dieser Reihenfolge laufen (`app/row_files.py`,
 `app/api/program.py`). Mit **+** (gestrichelt) kommt ein Schritt hinzu, mit **‹**
 rückt er vor, **✕** entfernt ihn:
 
-- **eine Desktop-Taste** – wie sie unter Desktop eingerichtet ist. Mit **Pfad…**
-  zeigt sie stattdessen eine andere Datei: PC, Monitor(e), Vollbild, Position
-  und Ein-/Ausblenden kommen von der Taste, die Datei vom Schritt; die Art
-  (Bild, Musik, Programm, Datei) kommt aus dem Pfad. ✕ daneben nimmt wieder die
-  Datei der Taste. Gespeichert als `via:<profil-id>|<pfad>`.
+- **ein Action Button** – wie er unter Action Buttons eingerichtet ist. Mit **Pfad…**
+  zeigt er stattdessen eine andere Datei oder einen Link: PC, Monitor(e), Vollbild,
+  Position und Ein-/Ausblenden kommen von der Taste, die Datei vom Schritt; die Art
+  (Bild, Musik, Programm, Datei) kommt aus dem Pfad, wie bei einem Action Button
+  (`app/profile_kind.py`): ein YouTube-Link spielt seinen Ton (mpv + yt-dlp), ein
+  http(s)-Link öffnet als Webseite im eigenen Browserfenster (nur http(s), keine
+  Steuerzeichen). Der Schritt zeigt die Datei, bei einem Link den Host bzw. „YouTube“.
+  ✕ daneben nimmt wieder die Datei der Taste. Gespeichert als `via:<profil-id>|<pfad>`.
 - **Beamer einfrieren** / **Beamer auftauen** (`@freeze` / `@unfreeze`) – Freeze
   ist am Beamer ein Umschalter; der Dienst merkt sich den Zustand und sendet nur,
   wenn er anders ist. Nach dem Start des Dienstes gilt er als *live* (nicht
@@ -1091,7 +1095,7 @@ Lied-Lücke bekommt den Liedtext-Schritt) und Shortcuts und steht im Log. In
 der Programmdatei steht eine selbst benannte Steuerung-Taste (Benutzer-Taste,
 gespeichertes Kamera-Preset) als `key:<Name>` (wie Licht und Tasten sonst
 auch; ist der Name nicht eindeutig oder sieht er wie eine ID aus, bleibt die
-ID und der Export warnt), Desktop-Tasten und `via:<profil-id>|<pfad>` bleiben
+ID und der Export warnt), Action Buttons und `via:<profil-id>|<pfad>` bleiben
 wie sie sind; `desktop_names` nennt jeden Schritt nur zum Lesen. Der Import
 sucht eine unbekannte Taste über ihren Namen (benannte Tasten zuerst), dann
 über den Namen daneben.

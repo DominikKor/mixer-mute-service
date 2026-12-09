@@ -456,7 +456,7 @@ button.jump-key.active::after {
 .desktop-launch-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .desktop-launch-status { font: 600 11px/1 var(--mono); color: var(--lcd-dim); }
 /* Program rows saved as keys ("⋮" of a row in Programm) */
-/* Programmpunkt-Vorlagen: a folding block of its own below the Action-Tasten,
+/* Programmpunkt-Vorlagen: a folding block of its own below the Action Buttons,
    set off by room and a thin line; its head (as a Licht block's) is the
    whole row and 52 px high. */
 .desktop-shortcuts { margin-top: 20px; padding-top: 6px; border-top: 1px solid #262b33; }

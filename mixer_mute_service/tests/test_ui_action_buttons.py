@@ -3,7 +3,8 @@ Programmpunkt-Vorlagen block (the program shortcuts), which folds.
 
 The block starts folded on every device and stays open per device once
 opened (ui prefs: shortcutsOpen). Visible texts say "Action Buttons",
-"Action-Taste" and "Programmpunkt-Vorlage"; ids, classes and API names keep
+"Action Button" and "Programmpunkt-Vorlage" (no "Profil", no "Desktop"
+but the Desktop-Agent program); ids, classes and API names keep
 "desktop" and "shortcut". The fold runs in quickjs on a small fake DOM.
 Skips the quickjs part without quickjs; with REQUIRE_TK=1 (CI) a missing
 quickjs is an error.
@@ -40,14 +41,23 @@ class ActionButtonsTextTest(unittest.TestCase):
 
     def test_section_is_called_action_buttons(self):
         self.assertIn('aria-controls="desktop-body">Action Buttons</button>', self.html)
+        self.assertIn('<h3 id="profile-title">Neuer Action Button</h3>', self.html)
+        self.assertIn("<th>Action Buttons</th>", self.html)
+        self.assertIn('"Action Buttons · Schritte in dieser Reihenfolge"', self.program)
         self.assertIn('data-section="desktop"', self.html)   # the id stays
 
     def test_no_visible_desktop_key_or_shortcut_left(self):
+        others = ("files.js", "desktop.js", "cameras.js", "controls.js", "group-faders.js")
         for name, source in (("index.html", self.html), ("program.js", self.program),
-                             ("files.js", (STATIC / "js" / "files.js").read_text(encoding="utf-8"))):
+                             *((other, (STATIC / "js" / other).read_text(encoding="utf-8")) for other in others)):
             text = visible_text(source)
             self.assertNotIn("Desktop-Taste", text, name)
             self.assertNotIn("unter Desktop", text, name)
+            strings = re.findall(r'"[^"\n]*"|`[^`]*`|>[^<>{}\n]+<', text)
+            # "Desktop-Agent" is the agent program on the PCs, not an Action Button.
+            shown = [re.sub(r"\$\{[^}]*\}", "", s) for s in strings if not s.startswith("`/desktop/")]  # not the code in ${…}
+            left = [s for s in shown if re.search(r"Profil|Desktop(?!-Agent)", s)]
+            self.assertEqual(left, [], name)
             strings = re.findall(r'"[^"\n]*"|`[^`]*`|>[^<>{}\n]+<', text)
             self.assertEqual([s for s in strings if "Shortcut" in s and "ICON_" not in s], [], name)
 
