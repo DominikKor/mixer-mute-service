@@ -28,7 +28,7 @@ from unittest.mock import Mock, patch
 from app import slide_layout as L
 from app import songs
 from app.songs import SongService, SongSettings, SongTarget
-from tests.helpers import require_tk
+from tests.helpers import make_tk_root, require_tk
 
 tkinter = require_tk()
 if tkinter is not None:
@@ -234,11 +234,7 @@ class AgentTests(unittest.TestCase):
             self.assertFalse(agent._valid_song_request(self.slide(mirrors=bad)), bad)
 
     def test_one_window_per_further_monitor_opened_kept_and_closed(self):
-        try:
-            root, _label, canvas = agent.create_root()
-        except tkinter.TclError as exc:
-            self.skipTest(f"no display: {exc}")
-        self.addCleanup(root.destroy)
+        root, _label, canvas = make_tk_root(self, make=agent.create_root)
         agent._close_mirrors()
         self.addCleanup(agent._close_mirrors)
         windll = Mock()
