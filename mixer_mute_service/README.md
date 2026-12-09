@@ -1174,8 +1174,11 @@ Was ein Display-Agent gerade abspielt oder zeigt, steht in einer Leiste mit
 einer Zeile je Medium: Musik und Videos mit Restzeit („-2:34“), dünnem
 Fortschrittsbalken und den Tasten ⏮ (von vorn), ⏯ (Pause/weiter; am Ende
 eines Videos: noch einmal), −10 s / +10 s und ■ (Stopp); ein Dokument mit
-„‹ Seite“, „Seite 3/12“, „Seite ›“ und Stopp; ein Bild und eine Datei in
-einem anderen Programm (z. B. ein Video in MPV.NET) nur mit Stopp. Die Leiste
+„‹ Seite“, „Seite 3/12“, „Seite ›“ und Stopp. Was nur einen Stopp hätte
+(ein Bild, die Uhrzeit, eine Webseite, eine Datei in einem anderen Programm
+wie ein Video in MPV.NET, ein Schritt auf einem PC mit altem Agent), bekommt
+keine Zeile: sein Stopp steht schon am Schritt-Chip der Zeile bzw. an der
+Desktop-Taste, deren Kachel trotzdem den dünnen Balken zeigt. Die Leiste
 steht am laufenden Programmpunkt (die Schritte, die er gestartet hat; unter
 der Lied-Leiste) und unter den Desktop-Tasten (was eine Taste gerade zeigt,
 von Hand oder vom Programm gestartet; die Kachel bekommt einen dünnen
@@ -1205,13 +1208,13 @@ der Leiste – Programm-Box, Stage oder Seite – rollt mit).
 - Agent: `POST /media {"action": "list"}` bzw. `{"id", "action", "seconds"?}`.
   Jedes echte mpv, das der Agent startet (Musik und Videos), hat einen
   Steuerkanal (`--input-ipc-server`); MPV.NET bekommt keinen (nur für einen
-  Fade), seine Zeile zeigt „Status unbekannt“ mit Stopp. Ein mpv, das nicht
+  Fade), er bekommt keine Zeile (nur Stopp am Chip). Ein mpv, das nicht
   antwortet, steht nur einmal im Log, und wieder, wenn es antwortet. Restzeit und Zustand kommen aus mpvs
   `time-pos`, `duration`, `pause`, `eof-reached`, über eine eigene Verbindung
   in einem eigenen Thread, höchstens 0,8 s: ein hängendes mpv gibt „Status
   unbekannt“ und hält weder die HTTP- noch die Tk-Seite auf.
-- Ein Agent von vor der Medienleiste antwortet 404: die Zeile eines
-  Programmschritts dort zeigt „Display Service zu alt“ und nur Stopp. Ein
+- Ein Agent von vor der Medienleiste antwortet 404: ein Programmschritt
+  dort bekommt keine Zeile, nur den Stopp an seinem Chip. Ein
   Dokument dort blättert weiter über die alten Wege (`/documents/next|prev`,
   Seite aus `POST /document {"action": "status"}`, alle 2 s). Nach dem
   UPDATE-Knopf gibt es die vollen Tasten.
