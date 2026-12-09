@@ -539,10 +539,17 @@ function optimistic(channels, muted) {
 const TOGGLE_BUSY = new Set();
 async function toggleChannel(ch) {
   if (TOGGLE_BUSY.has(ch)) return;
+  // The service would refuse it: say why instead of sending (js/mixer-lock.js).
+  const locked = channelLockReason(LAST_STATE, ch, STATE_STALE);
+  if (locked) {
+    const c = LAST_STATE.channels && LAST_STATE.channels[ch];
+    toast(`${getChannelDisplayName(ch, c && c.name)} (CH ${ch}) gesperrt: ${locked}`, false);
+    return;
+  }
   TOGGLE_BUSY.add(ch);
   try {
     optimistic([ch], "toggle");
-    await act("POST", `/channels/${ch}/toggle`, undefined, `ch${ch} toggle`);
+    await act("POST", `/channels/${ch}/toggle`, undefined, `Kanal ${ch} Mute`);
   } finally {
     TOGGLE_BUSY.delete(ch);
     renderChannels(LAST_STATE);

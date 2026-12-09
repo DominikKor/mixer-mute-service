@@ -188,13 +188,10 @@ async function act(method, path, body, label, options) {
     // Done, but not quite as set up (e.g. on one monitor of several: an older display agent).
     if (r.data.warning) toast(`${label}: ${r.data.warning}`, false);
   } else {
-    const reason = r.data.reason || `HTTP ${r.status}`;
-    const extra = r.data.age_seconds !== undefined ? ` (age ${r.data.age_seconds}s)` : "";
-    let detail = "";
-    if (Array.isArray(r.data.details)) {
-      detail = " — " + r.data.details.map(d => `ch${d.channel}: ${d.reason}`).join(", ");
-    }
-    toast(`${label}: ${reason}${extra}${detail}`, false);
+    // The service's reasons in German (js/mixer-lock.js); others as they are.
+    const reason = r.data.reason ? mixerReasonText(r.data.reason) : `HTTP ${r.status}`;
+    const details = mixerReasonDetails(r.data.details);
+    toast(`${label}: ${reason}${details ? " — " + details : ""}`, false);
   }
   await refresh();
   return ok;

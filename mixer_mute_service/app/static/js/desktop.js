@@ -536,7 +536,7 @@ function buildChannelCard(ch) {
       <div class="card-title-wrap"></div>
     </div>
     <div class="fader-strip">${faderStripHtml(ch)}</div>
-    <button class="mute-key unk" data-action="channel-toggle" data-channel="${ch}" disabled>MUTE</button>
+    <button class="mute-key unk locked" data-action="channel-toggle" data-channel="${ch}" aria-disabled="true">MUTE</button>
     <label class="always-on-control" title="Bei Gruppen-Mute und Solo nicht stummschalten">
       <input type="checkbox" data-always-on-channel="${ch}">
       <span class="track"></span><span class="label">Immer an</span>
@@ -566,20 +566,23 @@ function updateChannelCard(ch, c) {
   }
 
   card.querySelector(".solo-tag").hidden = c.solo !== true;
+  // Locked: a toggle or fader move would not be sent (js/mixer-lock.js).
+  const locked = faderBlockReason(ch);
+  card.classList.toggle("locked", !!locked);
   const led = card.querySelector(".led");
-  led.className = "led " + (c.safe ? "safe" : "unsafe");
-  led.title = (c.safe ? "sicher" : "unsicher: " + (faderBlockReason(c) || "Kanal unsicher"))
-    + ` · Fader gelesen ${fmtAge(c.fader_age_seconds)}`;
+  led.className = "led " + (locked ? "unsafe" : "safe");
+  led.title = (locked ? `gesperrt: ${locked}` : "sicher") + ` · Fader gelesen ${fmtAge(c.fader_age_seconds)}`;
 
-  // Toggling needs an observed mute state; without one the key stays locked.
+  // A locked key sends nothing: a tap says why instead (toggleChannel).
+  // Without an observed mute state it also shows no colour.
   const key = card.querySelector(".mute-key");
   const busy = TOGGLE_BUSY.has(String(ch));
-  key.className = "mute-key " + (!known ? "unk" : c.muted ? "on" : "off") + (busy ? " busy" : "");
-  key.disabled = !known || STATE_STALE;
+  key.className = "mute-key " + (!known ? "unk" : c.muted ? "on" : "off") + (busy ? " busy" : "") + (locked ? " locked" : "");
+  key.disabled = false;
+  key.setAttribute("aria-disabled", String(!!locked));
   key.textContent = known ? "MUTE" : "MUTE ?";
   key.setAttribute("aria-pressed", known ? String(c.muted) : "mixed");
-  key.title = STATE_STALE ? "Dienst nicht erreichbar – gesperrt"
-    : !known ? "Mute-Status unbekannt – gesperrt"
+  key.title = locked ? `Gesperrt: ${locked}`
     : c.muted ? "Gemutet – klicken zum Unmuten" : "Live – klicken zum Muten";
   const alwaysOn = card.querySelector("[data-always-on-channel]");
   if (c.main_output) {
@@ -628,6 +631,7 @@ function renderChannels(state) {
     }
   }
   for (const ch of keys) updateChannelCard(ch, chans[ch]);
+  renderMixerLock();
 }
 
 // The key type: a file or link, or a special key without a path. A new

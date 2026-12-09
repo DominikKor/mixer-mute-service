@@ -11,6 +11,16 @@
 const FADER_SEND_MS = 100;
 const FADER_HOLD_MS = 1500;  // after a local move, ignore polled positions this long
 const FADER_CAP_PX = 28;     // must match .fader-cap height
+// Fine adjustment: with the finger (or mouse) this far beside the strip's
+// middle, or Shift held, the cap follows at a fifth of the speed. Only the
+// way a drag is turned into a position changes; the same guarded fader
+// command as always carries it.
+const FADER_FINE_PX = 56;
+const FADER_FINE = 0.2;
+
+function faderFine(rect, clientX, shiftKey) {
+  return shiftKey || Math.abs(clientX - (rect.left + rect.width / 2)) > FADER_FINE_PX;
+}
 const FADERS = {};           // channel -> fader controller state
 
 function faderScaleHtml() {
@@ -31,14 +41,9 @@ function faderStripHtml(ch) {
     <div class="fader-db unk">—</div>`;
 }
 
-function faderBlockReason(c) {
-  if (STATE_STALE) return "Dienst nicht erreichbar";
-  if (!LAST_STATE.mixer_connected) return "keine Mixer-Verbindung";
-  if (!LAST_STATE.enabled) return "Panic aktiv";
-  if (!c || c.fader_value === null || c.fader_value === undefined) return "Faderwert unbekannt";
-  if (c.muted === null || c.muted === undefined) return "Mute-Status unbekannt";
-  if (!c.safe) return "Kanal unsicher";
-  return null;
+// Why this strip's fader (and mute key) is locked, or null (js/mixer-lock.js).
+function faderBlockReason(ch) {
+  return channelLockReason(LAST_STATE, ch, STATE_STALE);
 }
 
 function setFaderVisual(f, value) {
@@ -47,6 +52,8 @@ function setFaderVisual(f, value) {
   f.cap.style.top = `calc(${FADER_CAP_PX / 2}px + ${frac.toFixed(4)} * (100% - ${FADER_CAP_PX}px))`;
   f.db.textContent = formatDb(value);
   f.db.classList.toggle("unk", value === null);
+  // No observed position: no cap at all, rather than one that looks pulled down.
+  f.el.classList.toggle("unknown", value === null);
   if (value === null) {
     f.el.removeAttribute("aria-valuenow");
   } else {
@@ -84,7 +91,7 @@ async function pumpFader(f) {
     f.pending = null;
     f.failed = true;
     f.holdUntil = 0;
-    toast(`Kanal ${f.ch} Fader: ${r.data.reason || "HTTP " + r.status}`, false);
+    toast(`Kanal ${f.ch} Fader: ${r.data.reason ? mixerReasonText(r.data.reason) : "HTTP " + r.status}`, false);
     return;
   }
   pumpFader(f);
@@ -93,7 +100,7 @@ async function pumpFader(f) {
 function endFaderDrag(f) {
   if (!f.dragging) return;
   f.dragging = false;
-  f.el.classList.remove("dragging");
+  f.el.classList.remove("dragging", "fine");
   f.holdUntil = Date.now() + FADER_HOLD_MS;
 }
 
@@ -109,7 +116,7 @@ function attachFader(ch, el, dbEl) {
   f.cap.addEventListener("pointerdown", (e) => {
     e.preventDefault();
     if (el.classList.contains("disabled")) {
-      toast(`Kanal ${ch} Fader gesperrt: ${faderBlockReason(f.state) || "unsicher"}`, false);
+      toast(`Kanal ${ch} Fader gesperrt: ${faderBlockReason(ch) || "unsicher"}`, false);
       return;
     }
     f.cap.setPointerCapture(e.pointerId);
@@ -122,11 +129,13 @@ function attachFader(ch, el, dbEl) {
   f.cap.addEventListener("pointermove", (e) => {
     if (!f.dragging) return;
     // On-screen travel: the stage view may show the strip scaled.
-    const travel = (el.clientHeight - FADER_CAP_PX) * (el.getBoundingClientRect().height / el.clientHeight || 1);
+    const rect = el.getBoundingClientRect();
+    const travel = (el.clientHeight - FADER_CAP_PX) * (rect.height / el.clientHeight || 1);
     const dy = e.clientY - f.lastY;
     f.lastY = e.clientY;
-    const fine = e.shiftKey ? 0.25 : 1;  // Shift = fine adjustment
-    moveFaderTo(f, f.value - (dy / travel) * FADER_MAX * fine);
+    const fine = faderFine(rect, e.clientX, e.shiftKey);
+    el.classList.toggle("fine", fine);
+    moveFaderTo(f, f.value - (dy / travel) * FADER_MAX * (fine ? FADER_FINE : 1));
   });
   for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
     f.cap.addEventListener(type, () => {
@@ -135,6 +144,13 @@ function attachFader(ch, el, dbEl) {
       if (was) channelCardsAfterDrag();  // a view switched meanwhile (desktop.js)
     });
   }
+  // No observed position (no cap drawn): a tap on the "?" says why.
+  el.addEventListener("pointerdown", (e) => {
+    if (!el.classList.contains("unknown")) return;
+    const r = el.getBoundingClientRect();
+    if (Math.abs(e.clientX - (r.left + 41)) > 22) return;  // .fader-slot sits at 41 px
+    toast(`Kanal ${ch} Fader gesperrt: ${faderBlockReason(ch) || "Faderwert unbekannt"}`, false);
+  });
   el.addEventListener("keydown", (e) => {
     const steps = { ArrowUp: 10, ArrowDown: -10, PageUp: 50, PageDown: -50 };
     if (!(e.key in steps)) return;
@@ -149,11 +165,11 @@ function syncFader(ch, c) {
   const f = FADERS[ch];
   if (!f) return;
   f.state = c;
-  const reason = faderBlockReason(c);
+  const reason = faderBlockReason(ch);
   const enabled = reason === null;
   f.el.classList.toggle("disabled", !enabled);
   f.el.setAttribute("aria-disabled", String(!enabled));
-  f.el.title = enabled ? "Ziehen am Griff (Shift = fein), Pfeiltasten" : `Gesperrt: ${reason}`;
+  f.el.title = enabled ? "Ziehen am Griff; seitlich neben dem Fader (oder mit Shift) fein. Pfeiltasten" : `Gesperrt: ${reason}`;
   if (!enabled) endFaderDrag(f);
   const busy = f.dragging || f.inflight || f.timer || f.pending !== null || Date.now() < f.holdUntil;
   if (!busy) {

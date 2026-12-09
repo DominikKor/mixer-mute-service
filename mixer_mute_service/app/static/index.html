@@ -6,6 +6,7 @@
 <title>Mixer Mute Service</title>
 <meta name="mixer-build" content="__BUILD_ID__" />
 <link rel="stylesheet" href="css/app.css?v=__BUILD_ID__" />
+<link rel="stylesheet" href="css/devices.css?v=__BUILD_ID__" />
 <link rel="stylesheet" href="css/song-dock.css?v=__BUILD_ID__" />
 <link rel="stylesheet" href="css/media-dock.css?v=__BUILD_ID__" />
 <link rel="stylesheet" href="css/bible.css?v=__BUILD_ID__" />
@@ -149,6 +150,8 @@
     </div>
   </div>
   <div id="channels-body" class="panel-body">
+    <!-- Why the strips are locked (js/mixer-lock.js); hidden while everything is sent -->
+    <div id="channels-lock" class="mixer-lock" role="status" aria-live="polite" hidden></div>
     <div id="channels" class="strips"></div>
   </div>
 </section>
@@ -308,6 +311,7 @@
     </div>
   </div>
   <div id="groups-body" class="panel-body">
+    <div id="groups-lock" class="mixer-lock" role="status" aria-live="polite" hidden></div>
     <div id="person-create-row" class="create-card person-create-row">
       <div class="create-card-title">Neue Mute Gruppe</div>
       <div class="create-card-row">
@@ -884,6 +888,7 @@
 
 <script src="js/core.js?v=__BUILD_ID__"></script>
 <script src="js/menus.js?v=__BUILD_ID__"></script>
+<script src="js/mixer-lock.js?v=__BUILD_ID__"></script>
 <script src="js/channels.js?v=__BUILD_ID__"></script>
 <script src="js/groups.js?v=__BUILD_ID__"></script>
 <script src="js/dialogs.js?v=__BUILD_ID__"></script>

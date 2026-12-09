@@ -459,7 +459,7 @@ function duplicatePerson(id) {
 // value the service has actually observed.
 function setPersonChannelFader(personId, ch) {
   const c = LAST_STATE.channels && LAST_STATE.channels[ch];
-  const reason = channelUnsafeReason(LAST_STATE, ch) || (c && !isValidFaderHex(c.fader_hex) ? "Faderwert unbekannt" : null);
+  const reason = channelLockReason(LAST_STATE, ch, STATE_STALE) || (c && !isValidFaderHex(c.fader_hex) ? "Faderwert unbekannt" : null);
   if (reason) { toast(`Kanal ${ch}: nicht gespeichert – ${reason}`, false); return; }
   const list = loadPersons();
   const p = list.find(p => p.id === personId);
@@ -480,18 +480,6 @@ function setPersonChannelFader(personId, ch) {
 // command mid-way (the state changed between check and send), the rest is not
 // sent; channels already sent stay as they are -- no automatic recovery writes.
 
-function channelUnsafeReason(state, ch) {
-  if (state === LAST_STATE && STATE_STALE) return "Dienst nicht erreichbar";
-  if (!state.mixer_connected) return "keine Mixer-Verbindung";
-  if (!state.enabled) return "Panic aktiv";
-  const c = state.channels && state.channels[ch];
-  if (!c) return "Kanal unbekannt";
-  if (c.fader_value === null || c.fader_value === undefined) return "Faderwert unbekannt";
-  if (c.muted === null || c.muted === undefined) return "Mute-Status unbekannt";
-  if (!c.safe) return "Kanal unsicher";
-  return null;
-}
-
 // buildSteps(state) returns the commands as [{ ch, path, body }], in send order.
 async function runGroupAction(label, buildSteps) {
   const st = await api("GET", "/state");
@@ -499,10 +487,10 @@ async function runGroupAction(label, buildSteps) {
   const steps = buildSteps(st.data);
   if (!steps.length) { toast(`${label}: nichts zu tun`, true); await refresh(); return; }
   const blocked = steps
-    .map(s => ({ ch: s.ch, reason: channelUnsafeReason(st.data, s.ch) }))
+    .map(s => ({ ch: s.ch, reason: channelLockReason(st.data, s.ch) }))
     .filter(b => b.reason);
   if (blocked.length) {
-    toast(`${label} blockiert, nichts gesendet — ${blocked.map(b => `ch${b.ch}: ${b.reason}`).join(", ")}`, false);
+    toast(`${label} gesperrt, nichts gesendet — ${blocked.map(b => `Kanal ${b.ch}: ${b.reason}`).join(", ")}`, false);
     await refresh();
     return;
   }
@@ -510,7 +498,7 @@ async function runGroupAction(label, buildSteps) {
   for (const s of steps) {
     const r = await api("POST", s.path, s.body);
     if (!(r.ok && r.data.ok !== false)) {
-      toast(`${label} abgebrochen bei Kanal ${s.ch}: ${r.data.reason || "HTTP " + r.status} (${sent} von ${steps.length} gesendet)`, false);
+      toast(`${label} abgebrochen bei Kanal ${s.ch}: ${r.data.reason ? mixerReasonText(r.data.reason) : "HTTP " + r.status} (${sent} von ${steps.length} gesendet)`, false);
       await refresh();
       return;
     }
@@ -587,7 +575,7 @@ async function usePersonChannelFader(personId, ch) {
       ? `${label}: steht bereits auf dem gespeicherten Wert ${formatDb(saved)}`
       : `${label}: auf gespeicherten Wert ${formatDb(saved)} gesetzt`, true);
   } else {
-    toast(`${label}: ${r.data.reason || "HTTP " + r.status}`, false);
+    toast(`${label}: ${r.data.reason ? mixerReasonText(r.data.reason) : "HTTP " + r.status}`, false);
   }
   await refresh();
 }
@@ -606,9 +594,9 @@ async function setPersonChannelFaderValue(personId, ch, value) {
 
   const r = await api("POST", `/channels/${ch}/fader`, { value });
   if (r.ok && r.data.ok !== false) {
-    toast(`${p.name}: ch ${ch} Fader ${formatDb(value)} gesetzt`, true);
+    toast(`${p.name}: Kanal ${ch} Fader ${formatDb(value)} gesetzt`, true);
   } else {
-    toast(`${p.name}: ch ${ch} ${r.data.reason || "HTTP " + r.status}`, false);
+    toast(`${p.name}: Kanal ${ch} ${r.data.reason ? mixerReasonText(r.data.reason) : "HTTP " + r.status}`, false);
   }
   await refresh();
 }
@@ -663,10 +651,11 @@ function buildPersonsHtml() {
   for (const person of list) {
     const collapsed = isGroupCollapsed(person.id);
     const assignedChs = Object.keys(person.channels || {}).map(Number).sort((a, b) => a - b);
-    // The LED lights when every channel of the group is observed muted.
-    // "Immer an" channels are left out, as the service does for group toggle.
-    const ledChs = assignedChs.filter(ch => !(chans[ch] && (chans[ch].always_on || chans[ch].main_output)));
-    const allMuted = ledChs.length > 0 && ledChs.every(ch => chans[ch] && chans[ch].muted === true);
+    // Mute lights when every channel of the group is observed muted, Solo
+    // when only the group is open ("Immer an" channels and the main output
+    // left out, as the service does for group toggle). js/mixer-lock.js
+    const keys = groupKeyState(LAST_STATE, assignedChs, STATE_STALE);
+    const allMuted = keys.all;
     const availableChs = allChNums.filter(ch => !assignedChs.includes(ch));
 
     const pid = escapeAttr(person.id);
@@ -733,9 +722,24 @@ function buildPersonsHtml() {
     // the card), Mute, Solo and "⋮" (edit, rename, Use All, channel
     // settings, duplicate, delete).
     const names = assignedChs.map(ch => getChannelDisplayName(ch, chans[ch] && chans[ch].name));
-    const meta = assignedChs.length
-      ? `${assignedChs.length} ${assignedChs.length === 1 ? "Kanal" : "Kanäle"} · ${names.join(", ")}`
-      : "Keine Kanäle";
+    // The state first: the line is cut at the card's width.
+    const count = assignedChs.length === 1 ? "1 Kanal" : `${assignedChs.length} Kanäle`;
+    const muteState = !keys.total ? count
+      : keys.all ? (keys.total === 1 ? "gemutet" : `alle ${keys.total} gemutet`)
+      : keys.muted ? `${keys.muted} von ${keys.total} gemutet`
+      : (keys.total === 1 ? "offen" : `${count} offen`);
+    const meta = assignedChs.length ? `${muteState} · ${names.join(", ")}` : "Keine Kanäle";
+    // A channel the service would refuse locks the group (all or nothing):
+    // said on the card; the keys still answer with the reason when tapped.
+    const lockList = list => list.map(({ ch, reason }) =>
+      `CH ${ch} ${escapeHtml(getChannelDisplayName(ch, chans[ch] && chans[ch].name))} (${escapeHtml(reason)})`).join(", ");
+    const muteLocked = !!keys.lock || keys.muteLocked.length > 0;
+    const soloLocked = !!keys.lock || keys.soloLocked.length > 0;
+    const lockedLine = keys.muteLocked.length
+      ? `<div class="person-lock" role="status">Gesperrt: ${lockList(keys.muteLocked)}</div>`
+      : keys.soloLocked.length
+        ? `<div class="person-lock" role="status">Solo gesperrt: ${lockList(keys.soloLocked)}</div>`
+        : "";
     html += `<div class="person-card${open ? " open" : ""}${editing ? " editing" : ""}" data-card="${pid}">
       <div class="person-head">
         <div class="person-name-wrap">
@@ -745,10 +749,13 @@ function buildPersonsHtml() {
             <span class="led${allMuted ? " mute" : ""}" title="${allMuted ? "alle Kanäle gemutet" : "nicht alle Kanäle gemutet"}"></span>
           </button>
         </div>
-        <button data-action="person-mute" data-pid="${pid}" class="key-mute person-key">Mute</button>
-        <button data-action="person-solo" data-pid="${pid}" class="key-solo person-key">Solo</button>
+        <button data-action="person-mute" data-pid="${pid}" class="person-key group-mute${keys.all ? " lit" : ""}${muteLocked ? " locked" : ""}" aria-pressed="${keys.all}"
+          title="${keys.all ? "Alle Kanäle der Gruppe sind gemutet" : "Alle Kanäle der Gruppe muten"}">Mute</button>
+        <button data-action="person-solo" data-pid="${pid}" class="person-key group-solo${keys.soloed ? " lit" : ""}${soloLocked ? " locked" : ""}" aria-pressed="${keys.soloed}"
+          title="${keys.soloed ? "Nur diese Gruppe ist offen" : "Diese Gruppe öffnen, alle anderen Kanäle muten (außer Immer an)"}">Solo</button>
         ${menuButtonHtml(`${person.name}: bearbeiten, umbenennen, Use All, Kanal-Einstellungen, duplizieren, löschen`, `person:${person.id}`, `data-person-menu="${pid}"`)}
       </div>
+      ${lockedLine}
       <div class="person-body${open ? "" : " collapsed"}">
       ${assignedChs.length ? `<div class="person-channels">${rows}</div>`
         : `<div class="muted-text person-empty">Keine Kanäle zugewiesen.${editing ? "" : " Über ⋮ › Kanäle bearbeiten hinzufügen."}</div>`}
