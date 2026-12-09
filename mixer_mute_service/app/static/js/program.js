@@ -198,7 +198,7 @@ function toggleSingleChoice(toggle) {
 function programLegacyLabel(value) {
   if (value.startsWith("desktop:")) {
     const profile = PROGRAM_DESKTOP_PROFILES.find(p => `desktop:${p.id}` === value);
-    return `Desktop · ${profile ? profile.title : value.slice(8)}`;
+    return `Action Buttons · ${profile ? profile.title : value.slice(8)}`;
   }
   // An old duplicate key ID (catalog v10) shows as the key it now runs.
   const id = PROGRAM_BUTTON_ALIASES[value] || value;
@@ -294,7 +294,7 @@ function programStepLabel(step, song) {
       : { text: "Liedtext · Lied wählen…", kind: "pseudo song-empty" };
   }
   if (STEP_PSEUDO[step]) return { text: STEP_PSEUDO[step], kind: "pseudo" };
-  if (isFileAction(step)) return { text: `${fileBaseName(parseFileAction(step).path)} · Action-Taste wählen`, kind: "warn" };
+  if (isFileAction(step)) return { text: `${fileBaseName(parseFileAction(step).path)} · Action Button wählen`, kind: "warn" };
   if (step.startsWith("key:")) return { text: `Taste · ${programLegacyLabel(step.slice(4))}`, kind: "" };
   const profile = stepProfile(step);
   return profile ? { text: profile.title, kind: "" } : { text: `Gelöscht (${stepProfileId(step)})`, kind: "missing" };
@@ -334,7 +334,7 @@ function buildProgramDesktop(item, shortcut = false) {
   pathEditor.className = "file-action step-path-editor";
   pathEditor.hidden = true;
   pathEditor.innerHTML = `<input type="text" class="file-path" autocomplete="off" spellcheck="false" maxlength="400"
-      placeholder="Pfad, z. B. I:\\Uebersetzung\\Predigt.pdf" aria-label="Datei für diese Action-Taste">
+      placeholder="Pfad oder Link, z. B. I:\\Uebersetzung\\Predigt.pdf oder https://…" aria-label="Datei oder Link für diesen Action Button">
     <div class="file-action-row"><button type="button" class="file-browse">Durchsuchen…</button>
       <button type="button" class="step-path-done" data-step-path-done="1">Fertig</button></div>
     <div class="file-kind"></div>`;
@@ -405,7 +405,7 @@ function syncProgramDesktop(box) {
         path.dataset.stepPath = String(index);
         const own = isViaAction(step) ? parseViaAction(step).path : "";
         path.textContent = own ? fileBaseName(own) : "(Pfad der Taste)";
-        path.title = own ? `Datei: ${own} – ändern` : "Andere Datei über diese Taste zeigen (Pfad…)";
+        path.title = own ? `${rowLinkName(own) ? "Link" : "Datei"}: ${own} – ändern` : "Andere Datei oder einen Link über diese Taste zeigen (Pfad…)";
         chip.appendChild(path);
         if (own) {
           const clear = document.createElement("button");
@@ -422,8 +422,8 @@ function syncProgramDesktop(box) {
         const select = document.createElement("select");
         select.className = "step-profile";
         select.dataset.stepProfile = String(index);
-        select.setAttribute("aria-label", "Action-Taste für diese Datei");
-        setSelectOptions(select, fileProfileOptions(), "Action-Taste wählen", "");
+        select.setAttribute("aria-label", "Action Button für diese Datei");
+        setSelectOptions(select, fileProfileOptions(), "Action Button wählen", "");
         chip.appendChild(select);
       }
       const remove = document.createElement("button");
@@ -455,10 +455,10 @@ function syncProgramDesktop(box) {
       return key;
     }));
   }
-  add.innerHTML = `${ICON_PLUS}<span>${steps.length ? "Schritt hinzufügen" : "Action-Taste, Freeze oder Liedtext hinzufügen"}</span>`;
-  add.title = "Action-Taste, Beamer einfrieren / auftauen oder Liedtext hinzufügen";
+  add.innerHTML = `${ICON_PLUS}<span>${steps.length ? "Schritt hinzufügen" : "Action Button, Freeze oder Liedtext hinzufügen"}</span>`;
+  add.title = "Action Button, Beamer einfrieren / auftauen oder Liedtext hinzufügen";
   add.setAttribute("aria-label", add.title);
-  box.querySelector(".program-desktop-note").textContent = !profiles.length ? "Keine Action-Tasten – unter Action Buttons anlegen" : "";
+  box.querySelector(".program-desktop-note").textContent = !profiles.length ? "Noch keine Action Buttons – unter Action Buttons anlegen" : "";
   add.setAttribute("aria-expanded", String(!pick.hidden));
 }
 
@@ -526,7 +526,8 @@ function commitStepPath(editor) {
   const index = Number(editor.dataset.stepIndex);
   const profile = stepProfileId(steps[index] || "");
   if (!profile) return;
-  const path = editor.querySelector(".file-path").value.trim();
+  // A YouTube link as the service stores it (app/youtube.py).
+  const path = normalizeYoutubeUrl(editor.querySelector(".file-path").value.trim());
   const hint = fileKindText(path);
   const kind = editor.querySelector(".file-kind");
   kind.textContent = hint || "Leer: die Datei der Taste";
@@ -734,8 +735,8 @@ function buildProgramRow(item, draft = false, kind = draft ? "draft" : "program"
     bibleBox.appendChild(bibleChips);
     edit("Bibelverse", bibleBox, "bible");
   }
-  edit("Beamer · vor den Desktop-Schritten", programSelect("beamer", "Beamer", item.beamer, PROGRAM_BEAMER_OPTIONS, NO_PROGRAM_BEAMER), "beamer");
-  edit("Desktop · Schritte in dieser Reihenfolge", buildProgramDesktop(item, shortcut), "desktop");
+  edit("Beamer · vor den Action-Button-Schritten", programSelect("beamer", "Beamer", item.beamer, PROGRAM_BEAMER_OPTIONS, NO_PROGRAM_BEAMER), "beamer");
+  edit("Action Buttons · Schritte in dieser Reihenfolge", buildProgramDesktop(item, shortcut), "desktop");
   edit("Kamera-Presets · nur auf der Kamera, die nicht live ist", buildProgramCamera(item), "camera");
   if (shortcut) {
     row.querySelectorAll("select[data-program-field]").forEach(syncSingleChoice);
@@ -1561,7 +1562,7 @@ async function deleteProgramItem(itemId, button) {
 // named briefly, in one line.
 const PROGRAM_AREA_LABELS = {
   mixer: "Mischpult", light: "Licht", beamer: "Beamer", playback: "Playback", translation: "Übersetzung",
-  lyrics: "Liedtext", desktop: "Desktop", song: "Lied", cameras: "Kameras", freeze: "Beamer freeze",
+  lyrics: "Liedtext", desktop: "Action Buttons", song: "Lied", cameras: "Kameras", freeze: "Beamer freeze",
   faders: "Fader",
 };
 const PROGRAM_AREA_REASONS = [
@@ -1573,7 +1574,7 @@ const PROGRAM_AREA_REASONS = [
   [/^unknown button$/i, "Taste gelöscht"],
   [/^unknown light scene$/i, "Lichtszene gelöscht"],
   [/^unknown song$/i, "Lied nicht gefunden"],
-  [/^unknown desktop profile/i, "Profil gelöscht"],
+  [/^unknown desktop profile/i, "Action Button gelöscht"],
   [/song library not loaded/i, "Liedbibliothek nicht geladen"],
   [/freeze state is unknown/i, "Freeze-Zustand unbekannt (in Steuerung unter „Freeze-Zustand festlegen“ setzen)"],
   [/switches mutes/i, "Taste schaltet Mutes (die Mutegruppe des Punkts tut das)"],

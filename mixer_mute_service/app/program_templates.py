@@ -33,6 +33,7 @@ POST   /songs/match {lines: [...]}            [{line, song_id, title, preferred_
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import unicodedata
@@ -50,7 +51,7 @@ from .responses import fail
 from .program_items import (
     _ACTION_FIELDS, ProgramItemError, ProgramItemStore, keep_references, log_unlink_migration, unlink_shortcut,
 )
-from .program_pdf import PdfImportError, _key, assign_persons, is_spotlight_title, validated_persons
+from .program_pdf import ABLAUF, POINT_IDS, PdfImportError, _key, assign_persons, is_spotlight_title, valid_person_source, validated_persons
 from .row_files import MAX_STEPS, STEP_SONG
 from .target_pcs import retarget_file_action, retarget_steps
 
@@ -139,7 +140,11 @@ class ProgramTemplateStore:
                     if status:
                         unlinked.append(status)
                 self._templates.append({"id": str(entry["id"]), "name": _clean_name(entry["name"]), "rows": rows,
-                                        **({"slot_names": "place"} if entry.get("slot_names") == "place" else {})})
+                                        **({"slot_names": "place"} if entry.get("slot_names") == "place" else {}),
+                                        "person_mapping": {key: value for key, value in entry.get("person_mapping", {}).items()
+                                                           if isinstance(key, str) and isinstance(value, str)
+                                                           and (not value or valid_person_source(value))}
+                                        if isinstance(entry.get("person_mapping", {}), dict) else {}})
             except (KeyError, TypeError, TemplateError, ProgramItemError) as exc:
                 log.warning("Skipping invalid program template in %s: %s", path, exc)
         self.migration = None
@@ -239,6 +244,27 @@ class ProgramTemplateStore:
             template["name"] = name
             self._persist()
             return self._view(template)
+
+    async def set_person_mapping(self, template_id: str, row_key: str, point: Optional[str]) -> dict:
+        async with self._lock:
+            template = next((t for t in self._templates if t["id"] == template_id), None)
+            if template is None:
+                raise KeyError(template_id)
+            mapping = template.setdefault("person_mapping", {})
+            if point is None:
+                mapping.pop(row_key, None)
+            else:
+                mapping[row_key] = point
+            self._persist()
+            return self._view(template)
+
+    async def clear_person_mapping(self, template_id: str) -> None:
+        async with self._lock:
+            template = next((t for t in self._templates if t["id"] == template_id), None)
+            if template is None:
+                raise KeyError(template_id)
+            template.pop("person_mapping", None)
+            self._persist()
 
     async def delete(self, template_id: str) -> bool:
         async with self._lock:
@@ -385,8 +411,26 @@ def song_rows(template_rows: List[dict], items: List[dict]) -> List[int]:
     return found
 
 
+def person_row_keys(rows: List[dict]) -> List[str]:
+    counts = {}
+    keys = []
+    for row in rows:
+        identity = (row["time"], row["title"])
+        occurrence = counts.get(identity, 0)
+        counts[identity] = occurrence + 1
+        keys.append(json.dumps([*identity, occurrence], ensure_ascii=False, separators=(",", ":")))
+    return keys
+
+
+def person_mapping_indices(rows: List[dict], mapping: Optional[dict]) -> dict:
+    mapping = mapping or {}
+    return {index: mapping[key] for index, key in enumerate(person_row_keys(rows))
+            if key in mapping and not rows[index].get("song_slot") and not is_spotlight_title(rows[index]["title"])}
+
+
 def apply_order(items: List[dict], template_rows: List[dict], songs: List[dict], persons: List[dict],
-                profiles: Optional[dict] = None, library: Optional[dict] = None, old_names: bool = False) -> tuple:
+                profiles: Optional[dict] = None, library: Optional[dict] = None, old_names: bool = False,
+                person_mapping: Optional[dict] = None) -> tuple:
     """(rows, unassigned, mission, slots): the program rows after the order was applied.
 
     items: the program rows in program order; a row of the result with an "id"
@@ -410,7 +454,7 @@ def apply_order(items: List[dict], template_rows: List[dict], songs: List[dict],
     mission = next((p["person"] for p in persons if p["id"] == "missionsbericht"), "")
     if _is_spotlight_person(mission):  # not a name for the row, see switch_spotlight
         persons = [{**p, "person": ""} if p["id"] == "missionsbericht" else p for p in persons]
-    rows, unassigned = assign_persons(rows, persons)
+    rows, unassigned = assign_persons(rows, persons, person_mapping_indices(rows, person_mapping))
     named = {p["id"]: p["person"] for p in persons}
     for row in rows:
         if row.get("_point") and not _spotlight_row(row, profiles or {}):
@@ -643,6 +687,70 @@ async def delete_template(template_id: str, request: Request):
     return {"ok": True}
 
 
+def mapping_rows(template: dict, current: List[dict]) -> List[dict]:
+    if not current:
+        return template["rows"]
+    slots = set(song_rows(template["rows"], current))
+    return [{**row, "song_slot": index in slots} for index, row in enumerate(current)]
+
+
+@router.get("/program/templates/{template_id}/person-mapping")
+async def get_person_mapping(template_id: str, request: Request):
+    template = await request.app.state.program_templates.get(template_id)
+    if template is None:
+        return fail("unknown template", 404)
+    rows = mapping_rows(template, await request.app.state.program_items.list())
+    keys = person_row_keys(rows)
+    mapping = template.get("person_mapping", {})
+    eligible = [{"key": key, "time": row["time"], "title": row["title"], "point": mapping.get(key)}
+                for key, row in zip(keys, rows) if not row.get("song_slot") and not is_spotlight_title(row["title"])]
+    available = {entry["key"] for entry in eligible}
+    points = [{"id": point[0], "title": f"Ablauf: {point[1]}"} for point in ABLAUF if point[0] in POINT_IDS]
+    last = await request.app.state.program_pdf.last() if request.app.state.program_pdf is not None else None
+    sources = last.get("sources", []) if isinstance(last, dict) else []
+    if isinstance(sources, list):
+        points.extend({"id": source["id"], "title": f"PrivatePlanner: {source['title']}"}
+                      for source in sources if isinstance(source, dict) and valid_person_source(source.get("id"))
+                      and source["id"].startswith("planner:") and isinstance(source.get("title"), str))
+    known = {point["id"] for point in points}
+    points.extend({"id": point, "title": f"Nicht verfügbar: {point}"} for point in set(mapping.values())
+                  if point and point not in known)
+    return {"rows": eligible, "points": points,
+            "unavailable": sum(key not in available for key in mapping)}
+
+
+@router.put("/program/templates/{template_id}/person-mapping")
+async def put_person_mapping(template_id: str, request: Request, body: dict = Body(...)):
+    template = await request.app.state.program_templates.get(template_id)
+    if template is None:
+        return fail("unknown template", 404)
+    row_key = body.get("row")
+    point = body.get("point")
+    if not isinstance(row_key, str) or not (point is None or point == "" or valid_person_source(point)):
+        return fail("invalid person mapping")
+    rows = mapping_rows(template, await request.app.state.program_items.list())
+    available = {key for key, row in zip(person_row_keys(rows), rows)
+                 if not row.get("song_slot") and not is_spotlight_title(row["title"])}
+    if row_key not in available:
+        return fail("program row is no longer available", 409)
+    if point is not None and row_key not in template.get("person_mapping", {}) and len(template.get("person_mapping", {})) >= MAX_ROWS * 3:
+        return fail("too many person mappings")
+    try:
+        await request.app.state.program_templates.set_person_mapping(template_id, row_key, point)
+    except KeyError:
+        return fail("unknown template", 404)
+    return {"ok": True}
+
+
+@router.delete("/program/templates/{template_id}/person-mapping")
+async def delete_person_mapping(template_id: str, request: Request):
+    try:
+        await request.app.state.program_templates.clear_person_mapping(template_id)
+    except KeyError:
+        return fail("unknown template", 404)
+    return {"ok": True}
+
+
 @router.post("/program/templates/{template_id}/apply")
 async def apply_template(template_id: str, request: Request, body: dict = Body(...)):
     template = await request.app.state.program_templates.get(template_id)
@@ -672,13 +780,22 @@ async def apply_template(template_id: str, request: Request, body: dict = Body(.
     old_names = template.get("slot_names") != "place"  # saved before slots were named by place
     store = request.app.state.program_items
     current = await store.list()
+    configured = person_mapping_indices(mapping_rows(template, current), template.get("person_mapping"))
+    if len(configured) != len(template.get("person_mapping", {})):
+        return fail("Gespeicherte Personenzuordnungen passen nicht zum aktuellen Programm. Bitte Zuordnungen zurücksetzen oder Programm prüfen.", 409)
+    present = {person["id"] for person in persons}
+    missing = {point for point in configured.values() if point.startswith("planner:") and point not in present}
+    if persons and missing:
+        return fail("Ein zugeordneter PrivatePlanner-Dienst fehlt im importierten Ablauf: " + ", ".join(sorted(missing)))
     if current:  # the program is kept as it is: only person and song change (apply_order)
-        rows, unassigned, spotlight, slot_count = apply_order(current, template["rows"], cleaned, persons, profiles, library, old_names)
+        rows, unassigned, spotlight, slot_count = apply_order(current, template["rows"], cleaned, persons, profiles, library, old_names,
+                                      template.get("person_mapping"))
     else:
         mission = next((p["person"] for p in persons if p["id"] == "missionsbericht"), "")
         if _is_spotlight_person(mission):  # not a name for the row, see switch_spotlight
             persons = [{**p, "person": ""} if p["id"] == "missionsbericht" else p for p in persons]
-        template_rows, unassigned = assign_persons(template["rows"], persons)
+        template_rows, unassigned = assign_persons(template["rows"], persons,
+                                person_mapping_indices(template["rows"], template.get("person_mapping")))
         rows = fill_template(template_rows, cleaned, library, old_names)
         slot_count = template["slot_count"]
         spotlight = switch_spotlight(rows, mission, profiles)

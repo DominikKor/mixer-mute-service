@@ -160,6 +160,10 @@ def assigning():
     check("points without a row reported (empty ones not)",
           [p["id"] for p in unassigned] == ["dankgebet", "bekanntmachungen"])
     check("template rows not changed", all(r["person"] == "" for r in rows))
+    manual, missing = assign_persons(rows, persons, {1: "predigt", 11: "predigt", 2: ""})
+    check("manual mappings override titles and can reuse a point", manual[1]["person"] == "K"
+          and manual[11]["person"] == "K" and manual[2]["person"] == ""
+          and not any(p["id"] == "predigt" for p in missing))
     print("== bare book numbers ==")
     library = {
         "a.foil": {"title": "Lied A", "titles": ["Lied A"], "books": [{"name": "Gemeindelieder", "number": "101"}]},
@@ -258,19 +262,22 @@ def api():
 
         overview = ('<select name="day"><option value="1">19.12.2026</option></select>'
                     '<form action="/werkzeuge/gottesdienst/pdf"><input name="row" value="1"></form>'
-                    '<table class="service-table"><tr><td>'
+                    '<table class="service-table"><tr><td>Musikbegleitung</td><td>'
                     '<input name="person" form="service-assignments" value="Musiker"></td><td>'
                     '<details class="service-manual-inline"><input name="manual_field" value="Lied1">'
-                    '<input name="manual_value" value="101"></details></td></tr><tr><td>'
+                    '<input name="manual_value" value="101"></details></td></tr><tr><td>Predigt</td><td>'
                     '<input name="person" form="service-assignments" value="Anna"></td><td>'
                     '<details class="service-manual-inline"><input name="manual_field" value="Predigt">'
-                    '<input name="manual_value" value=""></details></td></tr></table>').encode()
+                    '<input name="manual_value" value=""></details></td></tr><tr><td>Bibelgespräch 1</td><td>'
+                    '<input name="person" form="service-assignments" value="Bogdan"></td><td>-</td></tr></table>').encode()
         with patch("app.program_pdf._planner_read", return_value=overview):
             result = client.post("/program/planner?day=2026-12-19")
             imported = result.json().get("ablauf", {})
             check("HTTP import reads flattened-PDF planner overview", result.status_code == 200
                   and imported["songs"] == ["101"]
                   and next(p for p in imported["points"] if p["id"] == "predigt")["person"] == "Anna")
+            check("individual duties retained", next(p for p in imported["sources"]
+                if p["id"] == "planner:bibelgespraech1")["person"] == "Bogdan")
         with patch("app.program_pdf.planner_fields", return_value=read_form_fields(make_pdf(FORM))):
             client.post("/program/planner?day=2026-12-19")
 
@@ -286,8 +293,50 @@ def api():
         check("unknown point refused", client.post(f"/program/templates/{tpl['id']}/apply", json={
             "songs": [], "persons": [{"id": "lied1", "person": "x"}]}).status_code == 400)
 
+        mapping_url = f"/program/templates/{tpl['id']}/person-mapping"
+        mapping = client.get(mapping_url).json()
+        check("mapping excludes song slots", [row["title"] for row in mapping["rows"]] == ["Begrüßung", "Predigt"])
+        row_key = mapping["rows"][0]["key"]
+        check("manual source saved", client.put(mapping_url, json={"row": row_key, "point": "predigt"}).status_code == 200)
+        check("unknown mapping source refused", client.put(mapping_url, json={"row": row_key, "point": "lied1"}).status_code == 400)
+        check("unknown row refused", client.put(mapping_url, json={"row": "missing", "point": "predigt"}).status_code == 409)
+        r = client.post(f"/program/templates/{tpl['id']}/apply", json={"dry_run": True, "songs": [], "persons": persons})
+        check("preview uses manual source", [x["person"] for x in r.json()["rows"]] == ["J. Prediger", "", "J. Prediger"])
+        r = client.post(f"/program/templates/{tpl['id']}/apply", json={"songs": [], "persons": persons})
+        check("apply matches preview", [x["person"] for x in r.json()["items"]] == ["J. Prediger", "", "J. Prediger"])
+        client.put(mapping_url, json={"row": row_key, "point": ""})
+        r = client.post(f"/program/templates/{tpl['id']}/apply", json={"dry_run": True, "songs": [], "persons": persons})
+        check("do not change preserves existing person", r.json()["rows"][0]["person"] == "J. Prediger")
+        with patch("app.program_pdf._planner_read", return_value=overview):
+            imported = client.post("/program/planner?day=2026-12-19").json()["ablauf"]
+        check("individual duty offered", any(point["id"] == "planner:bibelgespraech1"
+              for point in client.get(mapping_url).json()["points"]))
+        check("individual duty mapping saved", client.put(mapping_url, json={
+            "row": row_key, "point": "planner:bibelgespraech1"}).status_code == 200)
+        direct_persons = persons + [{"id": p["id"], "person": p["person"]} for p in imported["sources"]]
+        r = client.post(f"/program/templates/{tpl['id']}/apply", json={"dry_run": True, "songs": [], "persons": direct_persons})
+        check("individual duty in preview", r.status_code == 200 and r.json()["rows"][0]["person"] == "Bogdan")
+        before = client.get("/program/items").json()
+        r = client.post(f"/program/templates/{tpl['id']}/apply", json={"songs": [], "persons": persons})
+        check("missing duty refuses changes", r.status_code == 400 and client.get("/program/items").json() == before)
+        empty_persons = [{**person, "person": ""} if person["id"] == "planner:bibelgespraech1" else person
+                 for person in direct_persons]
+        r = client.post(f"/program/templates/{tpl['id']}/apply", json={"dry_run": True, "songs": [], "persons": empty_persons})
+        check("empty duty clears old person", r.status_code == 200 and r.json()["rows"][0]["person"] == "")
+
     with TestClient(app) as client:
-        check("kept across restarts", (client.get("/program/pdf").json()["ablauf"] or {}).get("songs") == ablauf["songs"])
+        check("kept across restarts", (client.get("/program/pdf").json()["ablauf"] or {}).get("songs") == ["101"])
+        mapping = client.get(mapping_url).json()
+        check("manual mapping survives restart", mapping["rows"][0]["point"] == "planner:bibelgespraech1")
+        for item_id in ids:
+            client.delete(f"/program/items/{item_id}")
+        r = client.post(f"/program/templates/{tpl['id']}/apply", json={"dry_run": True, "songs": [], "persons": direct_persons})
+        check("mapping works when creating program from template", r.status_code == 200 and r.json()["rows"][0]["person"] == "Bogdan")
+        client.post("/program/items", json={"time": "09:30", "title": "Umbenannt", "person": "", "group": ""})
+        r = client.post(f"/program/templates/{tpl['id']}/apply", json={"dry_run": True, "songs": [], "persons": direct_persons})
+        check("changed program refuses stale mapping", r.status_code == 409 and client.get(mapping_url).json()["unavailable"] == 1)
+        check("reset mappings", client.delete(mapping_url).status_code == 200
+              and client.get(mapping_url).json()["rows"][0]["point"] is None)
 
 
 def main():
