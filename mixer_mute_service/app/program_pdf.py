@@ -99,6 +99,12 @@ class PlannerPage(HTMLParser):
         self._date_select = False
         self._option = None
         self._pdf_form = False
+        self.fields = {}
+        self._service_table = False
+        self._service_row = False
+        self._service_details = None
+        self._person = ""
+        self._row_fields = []
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -106,12 +112,25 @@ class PlannerPage(HTMLParser):
             self._date_select = True
         elif tag == "option" and self._date_select:
             self._option = [attrs.get("value", ""), ""]
+        elif tag == "table" and "service-table" in attrs.get("class", "").split():
+            self._service_table = True
+        elif tag == "tr" and self._service_table:
+            self._service_row = True
+            self._person = ""
+            self._row_fields = []
+        elif tag == "details" and self._service_row and "service-manual-inline" in attrs.get("class", "").split():
+            self._service_details = {}
         elif tag == "form":
             self._pdf_form = attrs.get("action") == "/werkzeuge/gottesdienst/pdf"
-        elif tag == "input" and self._pdf_form:
-            if attrs.get("name") == "csrf_token":
+        elif tag == "input":
+            name = attrs.get("name")
+            if self._service_row and name == "person" and attrs.get("form") == "service-assignments":
+                self._person = attrs.get("value", "")
+            elif self._service_details is not None and name in ("manual_field", "manual_value"):
+                self._service_details[name] = attrs.get("value", "")
+            elif self._pdf_form and name == "csrf_token":
                 self.csrf = attrs.get("value", "")
-            elif attrs.get("name") == "row":
+            elif self._pdf_form and name == "row":
                 self.row = attrs.get("value", "")
 
     def handle_data(self, data):
@@ -130,6 +149,24 @@ class PlannerPage(HTMLParser):
             self._option = None
         elif tag == "select":
             self._date_select = False
+        elif tag == "details" and self._service_details is not None:
+            self._row_fields.append(self._service_details)
+            self._service_details = None
+        elif tag == "tr" and self._service_row:
+            for entry in self._row_fields:
+                key = _key(entry.get("manual_field", ""))
+                manual = _clean(entry.get("manual_value", ""))
+                person = _clean(self._person)
+                if key:
+                    if key in self.fields:
+                        raise PlannerImportError("Ablauf-Feld in der PrivatePlanner-Tagesübersicht mehrfach vorhanden")
+                    if key in {"lied1", "lied2", "lied3", "lied4", "lied5", "lied6"}:
+                        self.fields[key] = manual
+                    else:
+                        self.fields[key] = " - ".join(filter(None, (person, manual)))
+            self._service_row = False
+        elif tag == "table" and self._service_table:
+            self._service_table = False
         elif tag == "form":
             self._pdf_form = False
 
@@ -169,6 +206,8 @@ def _planner_page(opener, row=None):
     content = _planner_read(opener, path)
     try:
         page.feed(content.decode("utf-8"))
+    except PlannerImportError:
+        raise
     except (UnicodeError, ValueError) as exc:
         raise PlannerImportError("PrivatePlanner-Seite konnte nicht gelesen werden") from exc
     if not page.dates:
@@ -180,19 +219,20 @@ def planner_dates():
     return _planner_page(_planner_opener()).dates
 
 
-def planner_pdf(day: date):
+def planner_fields(day: date):
     opener = _planner_opener()
     dates = _planner_page(opener).dates
     rows = [entry["row"] for entry in dates if entry["date"] == day.isoformat()]
     if len(rows) != 1:
         raise PlannerImportError("Das ausgewählte Datum ist im PrivatePlanner nicht eindeutig vorhanden")
     page = _planner_page(opener, rows[0])
-    if page.row != rows[0] or not page.csrf or not any(
+    if page.row != rows[0] or not any(
         entry["date"] == day.isoformat() and entry["row"] == rows[0] for entry in page.dates
     ):
         raise PlannerImportError("Der gewählte Gottesdienst konnte im PrivatePlanner nicht geöffnet werden")
-    data = urlencode({"csrf_token": page.csrf, "row": rows[0]}).encode("ascii")
-    return _planner_read(opener, "/werkzeuge/gottesdienst/pdf", data, MAX_PDF_BYTES)
+    if not page.fields:
+        raise PlannerImportError("Keine Ablauf-Felder in der PrivatePlanner-Tagesübersicht gefunden")
+    return page.fields
 
 
 def _key(text: str) -> str:
@@ -397,12 +437,11 @@ async def import_planner(request: Request, day: date):
     if store is None:
         return fail("PDF import unavailable", 503)
     try:
-        data = await asyncio.to_thread(planner_pdf, day)
-        fields = await asyncio.to_thread(read_form_fields, data)
+        fields = await asyncio.to_thread(planner_fields, day)
         ablauf = parse_ablauf(fields)
     except (PlannerImportError, PdfImportError) as exc:
         return fail(str(exc), 502)
-    ablauf.update(filename=f"PrivatePlanner-{day.isoformat()}.pdf", date=day.isoformat(),
+    ablauf.update(filename=f"PrivatePlanner-{day.isoformat()}", date=day.isoformat(),
                   imported_at=datetime.now().astimezone().isoformat(timespec="seconds"))
     await store.save(ablauf)
     return {"ok": True, "ablauf": ablauf}

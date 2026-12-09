@@ -10,9 +10,9 @@
 // than the screen. Finger (with iOS momentum) and mouse wheel scroll it.
 //
 // Following the run: when another row starts (Weiter, PLAY, the song dock,
-// Companion, another device) the list scrolls smoothly so the row before it
-// sits at the top (dimmed), the running row below it with its docks (song,
-// media, document), then what follows. Not while a row is being edited (its
+// Companion, another device) the list scrolls smoothly so the running row
+// sits at the top with its docks (song, media, document), then what follows;
+// the rows done before it are a scroll up by hand away. Not while a row is being edited (its
 // fields or a new row are open), a "⋮" menu or a delete question is open,
 // or for a few seconds after a scroll by hand; the next start follows again.
 // While the list moves under a finger, taps on it are dropped: a second tap
@@ -40,23 +40,10 @@ function programFollowAllowed(state, now, idleMs = PROGRAM_FOLLOW_IDLE_MS) {
   return { ok: true, reason: "" };
 }
 
-// Where the box scrolls to (its scrollTop): the previous row's top at the
-// top of the box, the running row below it. Rows are {top, bottom} in the
-// box's content. Where both do not fit, the running row's end (its docks)
-// stays in sight, but its top never goes above the box. Without a previous
-// row the running row is at the top. Clamped to what the box can scroll.
-function programFollowTop(prev, cur, viewHeight, maxTop) {
-  let top = cur.top;
-  if (prev) top = Math.min(cur.top, Math.max(prev.top, cur.bottom - viewHeight));
-  return Math.max(0, Math.min(Math.round(top), Math.max(0, maxTop)));
-}
-
-// The row before the running one that "Weiter" did not skip (hidden rows are).
-function programPrevRow(rows, current) {
-  for (let i = rows.indexOf(current) - 1; i >= 0; i--) {
-    if (!rows[i].classList.contains("program-hidden")) return rows[i];
-  }
-  return null;
+// Where the box scrolls to (its scrollTop): the running row's top at the top
+// of the box, just under its padding. cur is {top, bottom} in the box's content.
+function programFollowTop(cur, pad) {
+  return Math.max(0, Math.round(cur.top - pad));
 }
 
 // A row's place in the box's content, in layout pixels (the stage may scale
@@ -83,11 +70,7 @@ function programFollowScroll(box, smooth) {
   const rows = [...box.querySelectorAll("#program-items > tr[data-program-id]")];
   const current = rows.find(row => row.classList.contains("program-current"));
   if (!current) return;
-  const prev = programPrevRow(rows, current);
-  const pad = parseFloat(getComputedStyle(box).paddingTop) || 0;
-  const span = s => s && { top: s.top - pad, bottom: s.bottom };
-  const want = programFollowTop(span(prev && programRowSpan(prev, box)), span(programRowSpan(current, box)),
-                                box.clientHeight - pad, Infinity);
+  const want = programFollowTop(programRowSpan(current, box), parseFloat(getComputedStyle(box).paddingTop) || 0);
   // Near the end the list gets room below its last row, so the running row
   // keeps its place. Only in a list that scrolls anyway (the box is at its
   // height limit: the section does not grow). The room only grows during a
@@ -112,19 +95,10 @@ function setProgramFollowRoom(box, px) {
   box.style.setProperty("--program-follow-room", `${PROGRAM_FOLLOW.room}px`);
 }
 
-// The row before the running one is dimmed a little (css: .program-prev).
-function markProgramPrev(box) {
-  const rows = [...box.querySelectorAll("#program-items > tr[data-program-id]")];
-  const current = rows.find(row => row.classList.contains("program-current"));
-  const prev = current ? programPrevRow(rows, current) : null;
-  rows.forEach(row => row.classList.toggle("program-prev", row === prev));
-}
-
-// After every render: dim the previous row; when another row runs, follow.
+// After every render: when another row runs, follow.
 function followProgramRun() {
   const box = programListBox();
   if (!box) return;
-  markProgramPrev(box);
   const id = PROGRAM_STATUS.current_id || null;
   const first = PROGRAM_FOLLOW.id === undefined;
   if (id === PROGRAM_FOLLOW.id && !PROGRAM_FOLLOW.pending) return;

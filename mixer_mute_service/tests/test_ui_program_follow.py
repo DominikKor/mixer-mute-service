@@ -2,8 +2,7 @@
 
 js/program-follow.js: head and cue bar ("Weiter") stay put, the rows scroll
 below them in .program-table-wrap, never taller than the screen. When another
-row starts, the list scrolls so the row before it is at the top and the
-running row below it -- not while a row is edited, a menu or delete question
+row starts, the list scrolls so the running row is at the top -- not while a row is edited, a menu or delete question
 is open, or for a few seconds after a scroll by hand.
 
 The decisions run in quickjs with a small fake box; the layout parts are
@@ -113,37 +112,24 @@ class ProgramFollowDecisionTest(unittest.TestCase):
         self.assertEqual(allowed({**base, "manualAt": 10000}, 10000 + idle - 1)["reason"], "manual")
         self.assertTrue(allowed({**base, "manualAt": 10000}, 10000 + idle)["ok"])
 
-    def test_top_puts_the_previous_row_first(self):
-        top = lambda prev, cur, view, max_top: self.value(
-            f"programFollowTop({json.dumps(prev)}, {json.dumps(cur)}, {view}, {max_top})")
-        prev, cur = {"top": 85, "bottom": 165}, {"top": 170, "bottom": 250}
-        self.assertEqual(top(prev, cur, 400, 1000), 85)
-        # No previous row: the running one at the top.
-        self.assertEqual(top(None, cur, 400, 1000), 170)
-        # A tall running row (an open song dock): its end stays in sight ...
-        self.assertEqual(top(prev, {"top": 170, "bottom": 520}, 400, 1000), 120)
-        # ... but its top never goes above the box.
-        self.assertEqual(top(prev, {"top": 170, "bottom": 900}, 400, 1000), 170)
-        # Clamped to what the box can scroll.
-        self.assertEqual(top(prev, cur, 400, 40), 40)
-        self.assertEqual(top({"top": 0, "bottom": 80}, cur, 400, 1000), 0)
-
-    def test_previous_row_skips_hidden_rows(self):
-        self.js.eval('ROWS[3].classList.toggle("program-hidden", true)')
-        self.assertEqual(self.value('programPrevRow(ROWS, ROWS[4]).dataset.programId'), "r2")
-        self.assertIsNone(self.value("programPrevRow(ROWS, ROWS[0])"))
+    def test_top_puts_the_running_row_first(self):
+        top = lambda cur, pad: self.value(f"programFollowTop({json.dumps(cur)}, {pad})")
+        # The running row's top right under the box's padding; the row
+        # before it is not shown (a scroll up by hand brings it back).
+        self.assertEqual(top({"top": 172, "bottom": 252}, 2), 170)
+        # A tall running row (an open song dock): still its top first.
+        self.assertEqual(top({"top": 172, "bottom": 900}, 2), 170)
+        self.assertEqual(top({"top": 2, "bottom": 82}, 2), 0)
 
     # -- following the run ----------------------------------------------------
 
     def test_follows_each_new_running_row(self):
         self.js.eval('render("r3")')   # page load: jump there at once
-        self.assertEqual(self.scrolls(), [{"top": 170, "behavior": "auto"}])
-        self.assertEqual(self.value('ROWS.filter(function (r) { return r.classList.contains("program-prev"); })'
-                                    '.map(function (r) { return r.dataset.programId; })'), ["r2"])
+        self.assertEqual(self.scrolls(), [{"top": 255, "behavior": "auto"}])   # r3 (top 257) at the top
         self.js.eval('render("r3")')   # the same row again (a poll): no scroll
         self.assertEqual(self.scrolls(), [])
         self.js.eval('NOW += 5000; render("r4")')   # Weiter: smoothly on
-        self.assertEqual(self.scrolls(), [{"top": 255, "behavior": "smooth"}])
+        self.assertEqual(self.scrolls(), [{"top": 340, "behavior": "smooth"}])
 
     def test_no_following_while_a_row_is_edited(self):
         self.js.eval('render("r3"); SCROLLS = []; BOX.editing = true; NOW += 5000; render("r4"); runTimers()')
@@ -152,7 +138,7 @@ class ProgramFollowDecisionTest(unittest.TestCase):
         self.js.eval('BOX.editing = false; render("r4")')
         self.assertEqual(self.scrolls(), [])
         self.js.eval('render("r5")')
-        self.assertEqual(self.scrolls()[0]["top"], 340)
+        self.assertEqual(self.scrolls()[0]["top"], 425)
 
     def test_no_following_while_a_menu_or_delete_question_is_open(self):
         self.js.eval('render("r3"); SCROLLS = []; var OPEN_MENU = { menu: {} }; render("r4")')
@@ -166,19 +152,19 @@ class ProgramFollowDecisionTest(unittest.TestCase):
         self.js.eval('render("r3"); SCROLLS = []; PROGRAM_FOLLOW.manualAt = NOW; NOW += 2000; render("r4"); runTimers()')
         self.assertEqual(self.scrolls(), [])
         self.js.eval('NOW += PROGRAM_FOLLOW_IDLE_MS; render("r5")')
-        self.assertEqual(self.scrolls(), [{"top": 340, "behavior": "smooth"}])
+        self.assertEqual(self.scrolls(), [{"top": 425, "behavior": "smooth"}])
 
     def test_settles_again_once_the_docks_are_open(self):
         self.js.eval('render("r3"); SCROLLS = []; render("r4"); BOX.scrollTop = 0; runTimers()')
-        self.assertEqual(self.scrolls()[-1], {"top": 255, "behavior": "smooth"})
+        self.assertEqual(self.scrolls()[-1], {"top": 340, "behavior": "smooth"})
         # A hand scroll meanwhile wins over the second pass.
         self.js.eval('render("r5"); SCROLLS = []; BOX.scrollTop = 0; PROGRAM_FOLLOW.manualAt = NOW; runTimers()')
         self.assertEqual(self.scrolls(), [])
 
     def test_room_below_the_last_rows_keeps_the_place(self):
-        # The last row runs: room below it so the row before stays at the top.
+        # The last row runs: room below it so it still comes to the top.
         self.js.eval('render("r10"); SCROLLS = []; NOW += 5000; render("r11")')
-        self.assertEqual(self.scrolls(), [{"top": 2 + 85 * 10 - 2, "behavior": "smooth"}])
+        self.assertEqual(self.scrolls(), [{"top": 2 + 85 * 11 - 2, "behavior": "smooth"}])
         self.assertGreater(self.value("PROGRAM_FOLLOW.room"), 0)
         # A reset (nothing runs): the room goes, back to the top.
         self.js.eval('render(null)')
@@ -243,7 +229,7 @@ class ProgramListLayoutTest(unittest.TestCase):
         self.assertNotIn("--program-list-bar", self.css)
         stage = re.search(r"body\.stage-on \.program-table-wrap \{([^}]*)\}", self.css).group(1)
         self.assertIn("var(--program-list-max-stage", stage)
-        self.assertRegex(self.css, r"tr\.program-prev:not\(\.program-open\) \{ opacity: \.\d+; \}")
+        self.assertNotIn("program-prev", self.css)
 
     def test_script_is_loaded_and_hooked(self):
         order = [src.split("?")[0] for src in re.findall(r'<script\s+src="([^"]+)"', self.html)]

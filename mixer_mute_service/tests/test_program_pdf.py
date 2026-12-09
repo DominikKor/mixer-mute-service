@@ -14,7 +14,6 @@ import pathlib
 import tempfile
 from datetime import date
 from unittest.mock import patch
-from urllib.parse import parse_qs
 
 _tmp = pathlib.Path(tempfile.mkdtemp(prefix="mixer_program_pdf_"))
 (_tmp / "config.yaml").write_text("mixer:\n  ip: 127.0.0.1\n  port: 9\n  max_channels: 8\n")
@@ -26,7 +25,7 @@ from pypdf.generic import ArrayObject, DictionaryObject, NameObject, TextStringO
 
 from app.main import app  # noqa: E402
 from app.program_pdf import (PlannerImportError, PlannerPage, assign_persons, next_saturday,  # noqa: E402
-                             parse_ablauf, planner_pdf, read_form_fields)
+                             parse_ablauf, planner_fields, read_form_fields)
 from app.program_templates import match_lines  # noqa: E402
 
 PASS = 0
@@ -98,6 +97,15 @@ def parsing():
     check("next Saturday includes today", next_saturday(date(2026, 12, 12)) == date(2026, 12, 12)
           and next_saturday(date(2026, 12, 13)) == date(2026, 12, 19)
           and next_saturday(date(2026, 12, 9)) == date(2026, 12, 12))
+    page = PlannerPage()
+    page.feed('<table class="service-table"><tr><td>Musik</td><td>'
+              '<input name="person" form="service-assignments" value="Musiker"></td><td>'
+              '<details class="service-manual-inline"><input name="manual_field" value="Lied1">'
+              '<input name="manual_value" value="101"></details></td></tr>'
+              '<tr><td>Predigt</td><td><input name="person" form="service-assignments" value="Anna"></td><td>'
+              '<details class="service-manual-inline"><input name="manual_field" value="Predigt">'
+              '<input name="manual_value" value="Thema"></details></td></tr></table>')
+    check("planner overview resolves songs and persons", page.fields == {"lied1": "101", "predigt": "Anna - Thema"} and parse_ablauf(page.fields)["songs"] == ["101"])
     fields = read_form_fields(make_pdf(FORM))
     check("nested and umlaut names normalized", fields.get("begruessung1stunde") == "Anna Leiterin"
           and fields.get("bibelgespraechjugend") == "Jan Jung")
@@ -165,34 +173,60 @@ def assigning():
 
 
 def planner():
-    print("== PrivatePlanner form exchange ==")
+    print("== PrivatePlanner overview ==")
     calls = []
     page = ('<select name="day"><option value="0">12.12.2026</option>'
             '<option value="1">19.12.2026</option></select>'
             '<form action="/werkzeuge/gottesdienst/pdf"><input name="csrf_token" value="token">'
-            '<input name="row" value="1"></form>').encode()
+            '<input name="row" value="1"></form>'
+            '<table class="service-table"><tr><td><input name="person" form="service-assignments" value="Anna">'
+            '</td><td><details class="service-manual-inline"><input name="manual_field" value="Predigt">'
+            '<input name="manual_value" value=""></details></td></tr></table>').encode()
 
     def fake_read(opener, path, data=None, limit=None):
         calls.append((path, data))
-        return make_pdf(FORM) if data else page
+        return page
 
     with patch("app.program_pdf._planner_read", side_effect=fake_read):
-        data = planner_pdf(date(2026, 12, 19))
-        check("selected row and CSRF sent", calls[1][0].endswith("day=1")
-              and parse_qs(calls[2][1].decode()) == {"row": ["1"], "csrf_token": ["token"]}
-              and parse_ablauf(read_form_fields(data))["songs"] == ["101", "102", "Dir sei Ehre"])
+        fields = planner_fields(date(2026, 12, 19))
+        check("selected row read without PDF request", len(calls) == 2 and calls[1][0].endswith("day=1") and all(data is None for path, data in calls) and fields["predigt"] == "Anna")
         calls.clear()
         try:
-            planner_pdf(date(2026, 12, 26))
+            planner_fields(date(2026, 12, 26))
             check("missing date refused", False)
         except PlannerImportError:
             check("missing date refused without PDF request", len(calls) == 1)
         calls.clear()
         try:
-            planner_pdf(date(2026, 12, 12))
+            planner_fields(date(2026, 12, 12))
             check("changed row refused", False)
         except PlannerImportError:
             check("changed row refused without PDF request", len(calls) == 2)
+
+
+def planner_cases():
+    page = PlannerPage()
+    page.feed('<table class="service-table"><tr><td>'
+              '<input name="person" form="service-assignments" value="Musiker"></td><td>'
+              '<details class="service-manual-inline"><input name="manual_field" value="Lied1">'
+              '<input name="manual_value" value=""></details>'
+              '<details class="service-manual-inline"><input name="manual_field" value="Lied2">'
+              '<input name="manual_value" value="202"></details></td></tr>'
+              '<tr><td>Nicht zugeordnet</td><td>-</td><td><details class="service-manual-inline">'
+              '<input name="manual_field" value="Predigt"><input name="manual_value" value="Gastreferent">'
+              '</details></td></tr></table>')
+    ablauf = parse_ablauf(page.fields)
+    check("empty song does not import musician", ablauf["songs"] == ["202"])
+    check("unassigned manual field has no previous person", next(p for p in ablauf["points"] if p["id"] == "predigt")["person"] == "Gastreferent")
+    duplicate = PlannerPage()
+    try:
+        duplicate.feed('<table class="service-table"><tr><td><details class="service-manual-inline">'
+                       '<input name="manual_field" value="Lied1"></details>'
+                       '<details class="service-manual-inline"><input name="manual_field" value="Lied1">'
+                       '</details></td></tr></table>')
+        check("duplicate fields refused", False)
+    except PlannerImportError:
+        check("duplicate fields refused", True)
 
 
 def api():
@@ -210,17 +244,35 @@ def api():
         with patch("app.program_pdf.planner_dates", return_value=[{"date": "2026-12-19", "row": "1"}]):
             result = client.get("/program/planner")
             check("planner dates exposed", result.status_code == 200 and result.json()["dates"] == ["2026-12-19"])
-        with patch("app.program_pdf.planner_pdf", return_value=make_pdf(FORM)) as fetch:
+        with patch("app.program_pdf.planner_fields", return_value=read_form_fields(make_pdf(FORM))) as fetch:
             result = client.post("/program/planner?day=2026-12-19")
             imported = result.json().get("ablauf", {})
             check("planner import stored with selected date", result.status_code == 200
                   and imported["date"] == "2026-12-19" and imported["songs"] == ablauf["songs"]
                   and client.get("/program/pdf").json()["ablauf"]["date"] == "2026-12-19"
                   and fetch.call_args.args == (date(2026, 12, 19),))
-        with patch("app.program_pdf.planner_pdf", side_effect=PlannerImportError("offline")):
+        with patch("app.program_pdf.planner_fields", side_effect=PlannerImportError("offline")):
             result = client.post("/program/planner?day=2026-12-12")
             check("planner failure preserves last import", result.status_code == 502
                   and client.get("/program/pdf").json()["ablauf"]["date"] == "2026-12-19")
+
+        overview = ('<select name="day"><option value="1">19.12.2026</option></select>'
+                    '<form action="/werkzeuge/gottesdienst/pdf"><input name="row" value="1"></form>'
+                    '<table class="service-table"><tr><td>'
+                    '<input name="person" form="service-assignments" value="Musiker"></td><td>'
+                    '<details class="service-manual-inline"><input name="manual_field" value="Lied1">'
+                    '<input name="manual_value" value="101"></details></td></tr><tr><td>'
+                    '<input name="person" form="service-assignments" value="Anna"></td><td>'
+                    '<details class="service-manual-inline"><input name="manual_field" value="Predigt">'
+                    '<input name="manual_value" value=""></details></td></tr></table>').encode()
+        with patch("app.program_pdf._planner_read", return_value=overview):
+            result = client.post("/program/planner?day=2026-12-19")
+            imported = result.json().get("ablauf", {})
+            check("HTTP import reads flattened-PDF planner overview", result.status_code == 200
+                  and imported["songs"] == ["101"]
+                  and next(p for p in imported["points"] if p["id"] == "predigt")["person"] == "Anna")
+        with patch("app.program_pdf.planner_fields", return_value=read_form_fields(make_pdf(FORM))):
+            client.post("/program/planner?day=2026-12-19")
 
         ids = [client.post("/program/items", json={"time": t, "title": title, "person": "", "group": ""}).json()["item"]["id"]
                for t, title in [("09:30", "Begrüßung"), ("09:35", "Lied"), ("10:30", "Predigt")]]
@@ -242,6 +294,7 @@ def main():
     parsing()
     assigning()
     planner()
+    planner_cases()
     api()
     print(f"\n{PASS} passed, {FAIL} failed")
     raise SystemExit(1 if FAIL else 0)

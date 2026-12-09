@@ -1646,10 +1646,11 @@ das PDF schicken, z. B.
 einen Gottesdienst auswählen und **Aus PrivatePlanner übernehmen** drücken. Der
 kommende Samstag (einschließlich heute, wenn Samstag ist) ist vorausgewählt;
 fehlt er im Dienstplan, muss ein anderer Termin gewählt werden. Der Mixer-Dienst
-ruft das ausgefüllte Ablauf-PDF von `http://100.84.255.39:8000` ab. Der Import
-füllt die Vorschau, ändert das Programm aber erst beim Anwenden der Vorlage.
-Der PrivatePlanner muss vom Rechner des Mixer-Dienstes erreichbar sein und einen
-Dienstplan sowie eine Ablauf-PDF-Vorlage enthalten.
+liest die Besetzungen und manuellen Werte aus der Tagesübersicht unter
+`http://100.84.255.39:8000`. Bei Liedern wird der manuelle Wert übernommen, nicht
+der Name der Musikbegleitung. Der Import füllt die Vorschau, ändert das Programm
+aber erst beim Anwenden der Vorlage. Der PrivatePlanner muss vom Rechner des
+Mixer-Dienstes erreichbar sein und die Felder in der Tagesübersicht anzeigen.
 
 | Methode | Pfad | |
 |---|---|---|
