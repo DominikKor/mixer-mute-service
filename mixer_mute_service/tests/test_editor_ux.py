@@ -59,6 +59,7 @@ class HelperTest(unittest.TestCase):
         cls.js.eval(function_body(SRC["cameras"], "programRowsUsingProfile"))
         cls.js.eval(function_body(SRC["cameras"], "profileRestoreBody"))
         cls.js.eval(function_body(SRC["songs"], "songWithTitle"))
+        cls.js.eval(function_body(SRC["program"], "programPersonNames"))
 
     def call(self, expression: str):
         return json.loads(self.js.eval(f"JSON.stringify({expression})"))
@@ -155,6 +156,13 @@ class HelperTest(unittest.TestCase):
         self.assertIsNone(self.call('songWithTitle("Neu") || null'))
 
 
+    def test_person_names_once_each(self):
+        items = [{"person": "Anna"}, {"person": "anna"}, {"person": "Ben, Clara"}, {"person": "Dora und Emil"},
+                 {"person": ""}, {}, {"person": "Zoe / Alex"}]
+        names = self.call(f"programPersonNames({json.dumps(items)})")
+        self.assertEqual(names, ["Alex", "Anna", "Ben", "Clara", "Dora", "Emil", "Zoe"])
+
+
 class WiringTest(unittest.TestCase):
     def test_program_rows_are_checked_before_sending(self):
         create = function_body(SRC["program"], "createProgramItem")
@@ -186,6 +194,23 @@ class WiringTest(unittest.TestCase):
         sync = function_body(SRC["songs"], "syncNewSongSetup")
         self.assertIn("SONG_SETTINGS.library_path", sync)
         self.assertIn('$("ns-save").disabled = missing;', sync)
+
+    def test_song_search_offers_a_new_song(self):
+        songs = SRC["songs"]
+        body = function_body(songs, "openSongSearch")
+        self.assertIn("openNewSongDialog(query, onPick)", body)
+        self.assertIn("Nichts gefunden für", body)
+        self.assertIn("options.allowCreate !== false", body)
+        # the live picker never creates: a new song must not go on the screen unasked
+        self.assertIn("{ allowCreate: false }", songs[songs.index('$("song-choose-btn")'):][:400])
+        create = function_body(songs, "openNewSongDialog")
+        self.assertIn("prefillTitle", create)
+        self.assertIn("NEW_SONG.onCreated", songs)
+
+    def test_person_field_suggests_names(self):
+        self.assertIn('<datalist id="program-persons">', HTML)
+        self.assertIn('input.setAttribute("list", "program-persons")', function_body(SRC["program"], "programInput"))
+        self.assertIn("renderProgramPersonNames();", function_body(SRC["program"], "renderProgramItems"))
 
     def test_id_field_only_when_editing(self):
         self.assertIn('id="pf-id-field"', HTML)

@@ -90,6 +90,7 @@ function programInput(field, label, value, type, maxLength) {
   input.dataset.programField = field;
   input.setAttribute("aria-label", label);
   if (maxLength) input.maxLength = maxLength;
+  if (field === "person") input.setAttribute("list", "program-persons");  // the names already in the program
   if (field === "time") {
     input.inputMode = "text";
     input.placeholder = "HH:MM";
@@ -1035,7 +1036,29 @@ function updateProgramRowState(row, item) {
 
 // Rows are kept and updated in place (focus, cursor and the draft row
 // survive); only new rows are built and removed ones dropped.
+// The names in the Person fields, offered while typing (one spelling per name).
+function programPersonNames(items) {
+  const seen = new Map();
+  for (const item of items) {
+    for (const part of String(item.person || "").split(/\s*[,&/]\s*|\s+und\s+/)) {
+      const name = part.trim();
+      if (name && !seen.has(name.toLocaleLowerCase("de"))) seen.set(name.toLocaleLowerCase("de"), name);
+    }
+  }
+  return [...seen.values()].sort((a, b) => a.localeCompare(b, "de"));
+}
+
+function renderProgramPersonNames() {
+  const names = programPersonNames(PROGRAM_ITEMS);
+  const list = $("program-persons");
+  const sig = names.join("\n");
+  if (list.dataset.sig === sig) return;
+  list.dataset.sig = sig;
+  list.replaceChildren(...names.map(name => Object.assign(document.createElement("option"), { value: name })));
+}
+
 function renderProgramItems() {
+  renderProgramPersonNames();
   const tbody = $("program-items");
   const existing = new Map([...tbody.querySelectorAll("tr[data-program-id]")].map(row => [row.dataset.programId, row]));
   const wanted = [];

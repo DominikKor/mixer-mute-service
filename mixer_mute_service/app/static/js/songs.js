@@ -363,7 +363,7 @@ $("song-slides").addEventListener("click", event => {
 });
 $("song-choose-btn").addEventListener("click", event => openSongSearch(event.currentTarget, song => {
   if (song) songAction("/songs/show", { song_id: song.id, slide: 0 });
-}, false));
+}, false, { allowCreate: false }));  // a new song is not put on the screen straight away
 new ResizeObserver(() => { if (SONG_LIVE.song && SONG_SETTINGS) renderSongLive(); }).observe($("song-preview"));
 
 // ---- Presenter keys (whenever the page is open) ----------------------------
@@ -576,10 +576,15 @@ function syncNewSongSetup() {
   $("ns-title-hint").textContent = same ? `Ein Lied „${same.title}“ gibt es schon in der Bibliothek.` : "";
 }
 
-function openNewSongDialog() {
+// prefillTitle / onCreated: opened from the song search with what was typed;
+// the new song is then chosen for the row that searched. (A click on the
+// "Neues Lied" key passes its event: not a title.)
+function openNewSongDialog(prefillTitle, onCreated) {
+  NEW_SONG.onCreated = typeof onCreated === "function" ? onCreated : null;
   NEW_SONG.refrain = null;
   NEW_SONG.manualOrder = false;
   for (const id of ["ns-title", "ns-copyright", "ns-text", "ns-order"]) $(id).value = "";
+  if (typeof prefillTitle === "string") $("ns-title").value = prefillTitle.trim().slice(0, 120);
   $("ns-ref-start").checked = false;
   $("ns-ref-each").checked = true;
   $("ns-ref-end").checked = true;
@@ -627,6 +632,9 @@ $("new-song-form").addEventListener("submit", async event => {
     $("new-song-dialog").close();
     toast(`„${result.data.song.title}“ in der Bibliothek gespeichert`, true);
     await loadSongs();
+    const created = SONG_INDEX.get(result.data.song_id) || result.data.song;
+    if (NEW_SONG.onCreated) NEW_SONG.onCreated(created);
+    NEW_SONG.onCreated = null;
   } finally {
     save.disabled = false;
   }
@@ -713,11 +721,28 @@ function openSongSearch(anchor, onPick, allowNone = true, options = {}) {
       none.addEventListener("click", () => pick(null));
       list.appendChild(none);
     }
+    const query = input.value.trim();
     if (!SONG_LIST.length) {
       const empty = document.createElement("div");
       empty.className = "song-search-empty";
-      empty.textContent = "Bibliothek noch nicht geladen – unter „Liedanzeige“ laden.";
+      empty.textContent = SONG_LIBRARY.loaded_at
+        ? "Die Bibliothek ist leer – ein Lied mit „Neues Lied“ anlegen."
+        : "Bibliothek noch nicht geladen – unter „Liedanzeige“ laden.";
       list.appendChild(empty);
+    } else if (query && !matches.length) {
+      const empty = document.createElement("div");
+      empty.className = "song-search-empty";
+      empty.textContent = `Nichts gefunden für „${query}“.`;
+      list.appendChild(empty);
+    }
+    if (query && options.allowCreate !== false) {
+      // Not in the library: write it down right here, it is chosen afterwards.
+      const create = document.createElement("button");
+      create.type = "button";
+      create.className = "song-search-create";
+      create.textContent = `+ Neues Lied „${query}“ anlegen…`;
+      create.addEventListener("click", () => { closeSongSearch(); openNewSongDialog(query, onPick); });
+      list.appendChild(create);
     }
     matches.forEach((song, i) => {
       const button = document.createElement("button");

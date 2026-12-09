@@ -2385,3 +2385,4 @@ body.stage-on .companion-grid button.ghost-key { min-height: 50px; }
 }
 .ns-setup[hidden] { display: none; }
 .ns-setup button { min-height: 44px; min-width: 44px; padding: 0 14px; }
+.song-search-list .song-search-create { color: var(--accent); font-weight: 700; border-top: 1px solid rgba(255,255,255,.08); margin-top: 4px; }
