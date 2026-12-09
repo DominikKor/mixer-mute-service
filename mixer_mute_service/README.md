@@ -452,8 +452,8 @@ The connection closes when the service stops.
 | DELETE | `/bible/translations/{id}` | remove a translation (only from the service PC) |
 | GET  | `/bible/obs-setup` | what "OBS einrichten" would do (nothing changes) |
 | POST | `/bible/obs-setup` | create / repair the browser source "Bibel (Mixer)" in Cam 1 and Cam 2 |
-| POST | `/program/items/{item_id}/bible/show` | `{"reference": "Johannes 3,16"}`: live, and on the row's picture keys |
-| POST | `/program/next` | Weiter: in the running row's song (on screen) its next slide, after the last one black; otherwise start the next row (409 `program finished` at the end). `{"expected_step": key}` (from `/program/status` `weiter`) or `{"expected_next_id": id}`: 409 `program moved on` if that already happened |
+| POST | `/program/items/{item_id}/bible/show` | `{"reference": "Johannes 3,16"}`: live, and on the row's Bibeltext keys |
+| POST | `/program/next` | Weiter: in the running row's song (on screen) its next slide, after the last one black; otherwise start the next row (409 `program finished` at the end). If no song window answers, the next row (`weiter.song_down`). `{"expected_step": key}` (from `/program/status` `weiter`) or `{"expected_next_id": id}`: 409 `program moved on` if that already happened |
 | POST | `/program/reset` | forget all start times and delays |
 | GET  | `/groups` | list all groups and their channels |
 | POST | `/groups` | create group `{name, channels}` |
@@ -470,6 +470,7 @@ The connection closes when the service stops.
 | PUT  | `/desktop/profiles/{id}` | change a profile (also `POST .../update`) |
 | POST | `/desktop/profiles/{id}/duplicate` | copy a profile ("… (Kopie)", new id), placed right after it |
 | DELETE | `/desktop/profiles/{id}` | delete a profile |
+| PUT  | `/desktop/spotlight` | `{"folder": "I:\\Mission Spotlight"}`: the one folder of all Mission Spotlight keys |
 | POST | `/desktop/{id}/open` | show/open the profile on its target PC |
 | GET  | `/desktop/agent/update.cmd` | one-click agent update (first install, agents without self-update) |
 | GET  | `/update/status` | installed release, update progress and log tail |
@@ -725,7 +726,24 @@ desktop_display:
       monitor: 2
 ```
 
-Weitere Profile erhalten eigene IDs und Ziel-IPs. `kind` ist `image`,
+Weitere Profile erhalten eigene IDs und Ziel-IPs.
+
+**Art der Taste:** Oben im Profilfenster wird gewählt, was die Taste ist:
+**Datei / Link** (der Pfad wie unten), **Mission Spotlight**, **Uhr** oder
+**Bibeltext**. Die drei besonderen Arten haben kein Pfadfeld; es bleiben
+Ziel-PC, Monitor, Vollbild (und, außer beim Bibeltext, die Position). Gespeichert
+werden sie in den Feldern, die `config.yaml` schon immer hatte
+(`app/profile_kind.py`, `type_of` / `type_fields`): Uhr als `path: "clock:"`,
+Bibeltext als `path: "bible:"` (beide `kind: image`), Mission Spotlight als
+`mission_spotlight: true`. `GET /desktop/profiles` nennt die Art als `type`
+(`path`, `spotlight`, `clock`, `bible`); beim Speichern schickt die Seite
+`type` und nur bei `path` einen Pfad (Pfad, `kind` oder `mission_spotlight`
+zu einer besonderen Art: 400; `clock:` / `bible:` / Spotlight als Datei: 400).
+Eine Seite ohne `type` (ältere Seite im Cache) speichert wie bisher. An den
+Display-Agenten geht nichts Neues: `bible:` nie (die Seite geht an `/song`),
+Uhr und Spotlight wie bisher.
+
+`kind` ist `image`,
 `program`, `file` oder `audio`. Im Profilfenster wird die Art nicht mehr
 gewählt: der Dienst leitet sie beim Speichern aus dem Pfad ab
 (`app/profile_kind.py`), das Fenster zeigt sie vorher als „Erkannt: …“.
@@ -751,8 +769,18 @@ in Windows ein Viertel des Arbeitsbereichs (ohne Taskleiste); bei `center`
 richtet sich das Fenster nach dem Bild. Nach Aenderung der Konfiguration von Hand den
 Service neu starten.
 
-**Mission Spotlight** (Schalter im Profil, `mission_spotlight: true`; fuer Bild,
-Datei und Audio): `path` ist dann ein Ordner. Beim Ausloesen nimmt der Service
+**Mission Spotlight** (Art „Mission Spotlight“, `mission_spotlight: true`):
+Alle Spotlight-Tasten nehmen **einen** Ordner, eine Einstellung des Dienstes
+(`mission_spotlight.json` neben `config.yaml`; im Profilfenster bei Mission
+Spotlight „Ordner…“, API `PUT /desktop/spotlight` `{"folder": "I:\\Mission Spotlight"}`).
+Eine neue Spotlight-Taste ist `kind: file` (das Video der Woche: der Agent
+spielt Videos in mpv, anderes öffnet die Standard-App) und hat `path: ""`.
+Tasten von früher hatten den Ordner als `path`: beim Start wird der erste
+davon die Einstellung, wenn noch keine gesetzt ist (Logzeile; nennt Tasten mit
+anderem Ordner), `config.yaml` bleibt unverändert. Ihr alter Ordner zählt nur,
+solange kein Ordner eingestellt ist; Art (auch Bild oder Audio) und Ordner
+bleiben beim Bearbeiten erhalten. Ohne jeden Ordner lehnt die Taste ab („noch
+kein Ordner festgelegt“), es wird nichts gesendet. Beim Ausloesen nimmt der Service
 Jahr und Quartal des heutigen Datums und die Woche darin und schickt `<Ordner>\<JJJJ>_<Q>.Quartal\<WW>*`; der
 Agent nimmt die Datei, deren Name mit der zweistelligen Woche beginnt, z. B.
 `I:\Mission Spotlight\2026_3.Quartal\01_Testvideo.mp4` (bei mehreren die neueste;
@@ -762,7 +790,7 @@ ist die Woche mit dem ersten Tag des Quartals (sie kann kurz sein, z. B.
 1.–4. Okt. 2026), jeder weitere Montag beginnt die naechste Woche. Massgebend ist
 die Uhr des Streaming-PCs (Ortszeit), die Woche wechselt also um Mitternacht
 von Sonntag auf Montag.
-Das Profilfenster zeigt das aktuelle Jahr, Quartal und die Woche.
+Das Profilfenster zeigt den Ordner, das aktuelle Jahr, Quartal und die Woche.
 Videos (`.mp4`, `.mov`, `.mkv`, …; ein Datei-Profil wie Mission Spotlight
 oder eine Datei im Programmpunkt) spielt der Agent selbst in **mpv**, wenn er
 dort eine echte `mpv.exe` findet (nicht MPV.NET, keine Store-App) auf dem
@@ -1054,7 +1082,8 @@ nimmt es nur, wenn sonst niemand am PC arbeitet. Ohne Edge und Chrome öffnet
 wie bisher die Standard-App. Eine `.url`, die nicht auf http(s) zeigt (z. B. auf
 eine Datei oder ein Programm), öffnet der Agent nie.
 
-**Eigene Uhr:** Der Pfad `clock:` (im Profil-Editor: „Eigene Uhr“) zeigt im
+**Eigene Uhr:** Die Art „Uhr“ (gespeichert als Pfad `clock:`; wer `clock:`
+noch ins Pfadfeld tippt, landet bei der Art „Uhr“) zeigt im
 Fenster des Display-Agenten eine Uhr, die genau wie lifeofriley.de aussieht
 (dort ausgemessen, Darstellung „Dunkel“, mit Sekunden, ohne Datum): Hintergrund
 #0d1117, Uhrzeit HH:MM:SS in #e6edf3, Systemschrift fett (unter Windows Segoe
@@ -1247,10 +1276,16 @@ Versnummern.
 
 **Im Programm:** Ein Programmpunkt hat das Feld **Bibelverse** (eine Stelle
 pro Zeile oder mit `;`, höchstens 20, je höchstens 120 Zeichen). Beim Start
-des Punkts wird die Stelle live (erste Seite), und jede Desktop-Taste des
-Punkts, die ein Bild zeigt, zeigt **statt ihrer Datei** dieselbe Seite im
-Liedtext-Fenster des Agenten (Aussehen der Lieder); Blättern und Leeren folgen
-dort. Audio-Tasten spielen weiter. Der Desktop-Schritt **Bibel einblenden**
+des Punkts wird die Stelle live (erste Seite), und jede **Bibeltext**-Taste
+des Punkts (Art „Bibeltext“) zeigt dieselbe Seite im Liedtext-Fenster des
+Agenten (Aussehen der Lieder) auf ihrem PC und Monitor; Blättern und Leeren
+folgen dort. Bild-, Datei- und Audio-Tasten zeigen bzw. spielen ihre eigene
+Datei. Eine Bibeltext-Taste in einem Punkt ohne Stelle, oder von Hand
+gedrückt, zeigt die Stelle, die gerade live ist (ohne: abgelehnt, „Erst eine
+Bibelstelle wählen“), und folgt dann Blättern, einer neuen Stelle aus dem
+Bibel-Bereich und Leeren; ihr Stop blendet das Liedfenster aus, danach folgt
+sie nicht mehr. Ein Punkt ohne Stelle beendet das Folgen der Bibeltext-Tasten
+des vorigen Punkts. Der Desktop-Schritt **Bibel einblenden**
 (`@bible`) blendet die Einblendung in der Kamera-Szene ein, die gerade auf
 Sendung ist (eine andere Szene: abgelehnt, es wird nie auf eine Kamera
 geschnitten). Unter dem Feld steht pro Stelle eine Taste, die sie sofort live
@@ -1346,11 +1381,15 @@ ohne `layout`, statt dunkel zu bleiben; gemerkt wird das nicht. Die Liste der
 Lieder zählt Strophen und Refrains (`slide_count`), ohne die Titelfolie.
 **Titelfolie** (Standard: an): Jedes Lied beginnt mit einer eigenen Folie, auf
 der der Titel in der Mitte steht und das Copyright darunter (mit dem Schalter
-*Copyright*). Sie ist Folie 0, die Liedfolien zählen ab 1; ein Programmpunkt
+*Copyright*). Der Titel ist größer als der Liedtext (1,5-mal die eingestellte
+Größe) und steht notfalls in zwei Zeilen; erst wenn er auch so nicht passt,
+wird er kleiner (in zwei Zeilen bis zur eingestellten Größe, darunter in mehr
+Zeilen). Sie ist Folie 0, die Liedfolien zählen ab 1; ein Programmpunkt
 startet mit ihr. Der Schalter *Titel* (Titel oben auf der ersten Liedfolie) gilt
 nur ohne Titelfolie. Unter dem Titel steht die Liednummer, wie das Programm sie
 vor den Titel setzt (z. B. „GHS 440“: GHS, sonst das erste Liederbuch mit
-Nummer), halb so groß und etwas gedämpft; ein Lied ohne Nummer zeigt nur den
+Nummer), drei Viertel so groß wie der Titel (also größer als der Liedtext,
+von hinten lesbar) und nur leicht gedämpft; ein Lied ohne Nummer zeigt nur den
 Titel. Die Titelfolie wird als normale, zentrierte Folie geschickt, die Nummer
 im eigenen Feld `subtitle`: Ein Display-Agent von davor lehnt das Feld ab (400)
 und bekommt die Titelfolie ohne Nummer (gemerkt wie bei `layout`), alle anderen

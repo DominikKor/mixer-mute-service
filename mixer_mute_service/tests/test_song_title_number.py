@@ -3,13 +3,16 @@
 - The service sends it as "subtitle" with the title slide only, where the song
   has a number (the same one the program shows in front of the title); a song
   without one gets the title alone, no empty line.
-- The layout counts its height: the title still fits, the lyrics slides keep
-  the song's one size.
+- The title slide has its own size: 1.5 times the set size, in at most two
+  lines; a longer title gets smaller (two lines down to the set size, then
+  more lines); the song's lyrics size never pulls it down.
+- The layout counts the number's height: the title still fits, the lyrics
+  slides keep the song's one size.
 - A display agent from before it refuses the field (400): it gets the title
   slide without the number, still with the layout, and the other slides as
   before.
-- The agent draws it under the title: half the title's size, a little muted,
-  title and number centred together.
+- The agent draws it under the title: 3/4 of the title's size (larger than the
+  lyrics), only a little muted, title and number centred together.
 The page's drawing of it is compared with the agent's in tests/test_slide_parity.py.
 """
 
@@ -70,9 +73,10 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
         with_number = numbered(SHORT)
         with patch("app.display_agent.call", AgentStub()):
             await songs.show_slide(fake_request(with_number), "a.foil", 0)
-        # Without a number the title is laid out exactly as before.
+        # Without a number the title is laid out the same, at 1.5 times the set size.
         plain = service.layouts["a.foil"]["screens"][0]["slides"][0]
-        self.assertEqual(plain["px"], 72)
+        self.assertAlmostEqual(plain["px"], 72 * L.TITLE_SCALE)
+        self.assertAlmostEqual(with_number.layouts["a.foil"]["screens"][0]["slides"][0]["px"], plain["px"])
         self.assertEqual(with_number.layouts["a.foil"]["screens"][0]["slides"][0]["lines"], plain["lines"])
 
     async def test_no_title_slide_no_number(self):
@@ -151,6 +155,44 @@ class LayoutTests(unittest.TestCase):
             self.assertLessEqual(height, box_h + 1e-6, subtitle)
             self.assertFalse(title["overflow"])
 
+    def test_a_short_title_is_larger_than_the_lyrics(self):
+        (layout,) = self.plan("Lied", "GHS 440", SHORT)
+        title = layout.slides[0]
+        self.assertAlmostEqual(title["px"], 72 * L.TITLE_SCALE)          # 108 px
+        self.assertEqual(title["lines"], ["Lied"])
+        self.assertGreater(L.SUBTITLE_SCALE * title["px"], layout.px)     # the number larger than the lyrics
+        self.assertEqual(layout.slides[1]["px"], 72)
+
+    def test_a_title_wraps_to_two_lines_before_it_gets_smaller(self):
+        # 27 characters: too wide for one line at 108 px (26 fit), so two lines at 108.
+        (layout,) = self.plan("Großer Gott, wir loben dich", "GHS 440", SHORT)
+        self.assertAlmostEqual(layout.slides[0]["px"], 72 * L.TITLE_SCALE)
+        self.assertEqual(layout.slides[0]["lines"], ["Großer Gott,", "wir loben dich"])
+
+    def test_a_long_title_gets_smaller_in_two_lines_down_to_the_set_size(self):
+        title = "Herr, deine Güte reicht so weit der Himmel ist und deine Treue"   # 63 characters
+        (layout,) = self.plan(title, "GHS 440", SHORT)
+        slide = layout.slides[0]
+        self.assertEqual(len(slide["lines"]), 2)
+        self.assertLess(slide["px"], 72 * L.TITLE_SCALE)
+        self.assertGreaterEqual(slide["px"], 72)
+        # The largest such size: one step larger needs a third line.
+        larger = slide["px"] / L.SIZE_STEP
+        self.assertGreater(len(L.slide_lines(self.HD.metrics, title, larger, *L.slide_box(1920, 1080, False, True)[:1])), 2)
+
+    def test_a_very_long_title_takes_more_lines_below_the_set_size(self):
+        title = "Ein sehr langer Liedtitel, der über mehrere Zeilen geht und noch weiter geht " * 2
+        (layout,) = self.plan(title, "GHS 440", SHORT)
+        slide = layout.slides[0]
+        self.assertGreater(len(slide["lines"]), 2)
+        self.assertLess(slide["px"], 72)
+        self.assertFalse(slide["overflow"])
+
+    def test_the_song_shrinking_does_not_shrink_the_title(self):
+        (layout,) = self.plan("Lied", "GHS 440", SHORT, TWO_STANZAS)
+        self.assertLess(layout.px, 50)                                     # the long verse: small lyrics
+        self.assertAlmostEqual(layout.slides[0]["px"], 72 * L.TITLE_SCALE)
+
     def test_the_number_does_not_change_the_lyrics(self):
         (plain,) = self.plan("Lied", "", SHORT, TWO_STANZAS)
         (numbered_layout,) = self.plan("Lied", "GHS 440", SHORT, TWO_STANZAS)
@@ -201,7 +243,7 @@ class AgentTests(unittest.TestCase):
         items = self.draw({**self.BODY, "subtitle": "GHS 440"})
         title_top, title_px, _ = items["Lied"]
         top, px, colour = items["GHS 440"]
-        self.assertEqual(px, 36)                                            # half the title's size
+        self.assertEqual(px, 54)                                            # 3/4 of the title's size
         self.assertAlmostEqual(top, title_top + 72 * L.SLIDE_LINE + L.SUBTITLE_GAP * 72)
         self.assertEqual(colour, agent._mix_color("#ffffff", "#000000", L.SUBTITLE_MIX))   # a little muted
         # Title and number are centred together in the box.

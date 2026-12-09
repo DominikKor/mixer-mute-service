@@ -42,6 +42,7 @@ from .names import NameStore
 from .native_controls import NativeControlService, close_obs_clients
 from .power_control import PowerControlStore
 from .target_pcs import TargetPcStore
+from .mission_spotlight import SpotlightSettings
 from .proxy import ProxyServer
 from .request_guard import refusal
 from .program_items import ProgramItemStore
@@ -208,6 +209,14 @@ async def lifespan(app: FastAPI):
         app, "power control", lambda: PowerControlStore(data_dir / "power_off_config.json"))
     app.state.target_pcs = _optional(
         app, "target PCs", lambda: TargetPcStore(data_dir / "target_pcs.json"))
+    # The one Mission Spotlight folder; keys from before give theirs (logged).
+    app.state.spotlight = _optional(
+        app, "Mission Spotlight", lambda: SpotlightSettings(data_dir / "mission_spotlight.json"))
+    if app.state.spotlight is not None:
+        try:
+            app.state.spotlight.migrate(app.state.cfg.desktop_display.profiles)
+        except Exception:  # noqa: BLE001 - the keys keep their own folder
+            log.exception("Mission Spotlight folder migration failed; the keys keep their own folder")
     # The old Playback / Übersetzung / Liedtext fields of program rows,
     # templates and shortcuts become Desktop steps (a file on a PC: through a
     # Desktop key on that PC), and a row's song its Liedtext step

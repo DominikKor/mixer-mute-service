@@ -29,7 +29,7 @@ from pydantic import ValidationError
 
 from .config import MAX_DESKTOP_MONITORS, Config, DesktopProfileConfig
 from .documents import is_document
-from .profile_kind import CLOCK_PATH, is_clock, is_web_url
+from .profile_kind import BIBLE_PATH, CLOCK_PATH, is_bible, is_clock, is_web_url
 from .youtube import is_youtube_url
 
 PROFILE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
@@ -70,12 +70,17 @@ def validate_profile(profile: DesktopProfileConfig) -> None:
         raise ProfileEditError(f"monitor must be 1 to {MAX_DESKTOP_MONITORS}")
     if profile.monitors and profile.kind != "image" and not (profile.kind == "file" and is_document(profile.path)):
         raise ProfileEditError("several monitors are only possible for images and documents")
-    if is_clock(profile.path) or is_web_url(profile.path):
-        # The agent's own clock, or a web page in the agent's browser window.
-        what = "the clock" if is_clock(profile.path) else "a web link"
-        if profile.path != profile.path.strip() or (is_clock(profile.path) and profile.path != CLOCK_PATH):
-            raise ProfileEditError(f"the clock is written {CLOCK_PATH}")
-        if profile.kind != ("image" if is_clock(profile.path) else "file"):
+    # Before the early returns below: no special type may carry mixer channels.
+    if profile.kind != "audio" and profile.mixer_channels:
+        raise ProfileEditError("mixer channels are only used for audio profiles")
+    if is_clock(profile.path) or is_bible(profile.path) or is_web_url(profile.path):
+        # The agent's own clock, the live Bible page in the agent's song
+        # window, or a web page in the agent's browser window.
+        what = "the clock" if is_clock(profile.path) else "the Bible page" if is_bible(profile.path) else "a web link"
+        fixed = CLOCK_PATH if is_clock(profile.path) else BIBLE_PATH if is_bible(profile.path) else None
+        if profile.path != profile.path.strip() or (fixed and profile.path != fixed):
+            raise ProfileEditError(f"{what} is written {fixed}")
+        if profile.kind != ("image" if fixed else "file"):
             raise ProfileEditError(f"{what} cannot be a {profile.kind} profile")
         if profile.mission_spotlight:
             raise ProfileEditError(f"Mission Spotlight needs a folder, not {what}")
@@ -83,8 +88,17 @@ def validate_profile(profile: DesktopProfileConfig) -> None:
             raise ProfileEditError("arguments are only used for programs")
         if profile.fade:
             raise ProfileEditError("fading is only used for audio profiles")
-        if is_clock(profile.path) and profile.monitors:
-            raise ProfileEditError("the clock shows on one monitor")
+        if fixed and profile.monitors:
+            raise ProfileEditError(f"{what} shows on one monitor")
+        return
+    if profile.mission_spotlight and not profile.path:
+        # The folder is the service's setting (app/mission_spotlight.py).
+        if profile.kind == "program":
+            raise ProfileEditError("Mission Spotlight is for images, files and audio, not programs")
+        if profile.args:
+            raise ProfileEditError("arguments are only used for programs")
+        if profile.kind != "audio" and profile.fade:
+            raise ProfileEditError("fading is only used for audio profiles")
         return
     if is_youtube_url(profile.path):
         # The agent plays a YouTube link's sound (mpv + yt-dlp); nothing else
@@ -107,8 +121,6 @@ def validate_profile(profile: DesktopProfileConfig) -> None:
         raise ProfileEditError("arguments are only used for programs")
     if profile.kind != "audio" and profile.fade:
         raise ProfileEditError("fading is only used for audio profiles")
-    if profile.kind != "audio" and profile.mixer_channels:
-        raise ProfileEditError("mixer channels are only used for audio profiles")
     if profile.mission_spotlight and profile.kind == "program":
         raise ProfileEditError("Mission Spotlight is for images, files and audio, not programs")
     if profile.mission_spotlight and "*" in profile.path:
