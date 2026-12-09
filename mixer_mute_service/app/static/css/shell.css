@@ -1,0 +1,90 @@
+/* What belongs to the whole page (js/shell.js): the colour language, focus, the
+   connection notice, the Hilfe window, brightness, toasts. Loaded after
+   app.css; global and additive, so the section files stay as they are. */
+
+/* The colour language: one colour per meaning, page-wide.
+   green = running / ok, blue = next / chosen, amber = solo / light on / careful,
+   red = muted / on air / error / blocked, grey = off / unreachable / done. */
+:root {
+  --c-live: #3ee07f;
+  --c-next: #4f9cff;
+  --c-warn: #ffbf4d;
+  --c-bad: #ff4b3a;
+  --c-off: #6c7482;
+}
+
+/* Keyboard: every control shows where the focus is, also the ones a section
+   file did not think of (a select, a link, a summary, a key built from a div). */
+select:focus-visible, textarea:focus-visible, summary:focus-visible, a:focus-visible,
+input:focus-visible, [role="button"]:focus-visible, [tabindex]:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px;
+}
+input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible { outline-offset: 3px; }
+
+/* The "M" of the header is the Hilfe key */
+button.brand-m { padding: 0; cursor: pointer; }
+button.brand-m:hover { filter: brightness(1.15); }
+button.brand-m:active { transform: translateY(1px); }
+
+/* Connection notice: a full-width strip under the header, only while something
+   is wrong. Red: nothing can be sent; amber: take care. */
+.conn-banner {
+  flex: 0 0 auto; display: flex; align-items: center; gap: 12px; min-height: 44px;
+  margin: 8px var(--page-pad) 0; padding: 6px 8px 6px 14px; border-radius: var(--r-card);
+  font-size: 13px; font-weight: 700; line-height: 1.35;
+  border: 1px solid #000; box-shadow: inset 0 1px 0 rgba(255,255,255,.06), 0 2px 8px rgba(0,0,0,.45);
+}
+.conn-banner::before { content: ""; flex: none; width: 10px; height: 10px; border-radius: 50%; }
+.conn-banner .conn-text { flex: 1 1 auto; min-width: 0; }
+.conn-banner button { flex: none; min-height: 44px; min-width: 44px; }
+.conn-banner.bad { color: #ffd2cc; background: linear-gradient(to bottom, #4a1812, #36110d); box-shadow: 0 0 0 1px rgba(255,75,58,.65), 0 2px 8px rgba(0,0,0,.45); }
+.conn-banner.bad::before { background: var(--c-bad); box-shadow: 0 0 8px rgba(255,75,58,.9); }
+.conn-banner.warn { color: #ffe6b8; background: linear-gradient(to bottom, #43330f, #302509); box-shadow: 0 0 0 1px rgba(255,191,77,.6), 0 2px 8px rgba(0,0,0,.45); }
+.conn-banner.warn::before { background: var(--c-warn); box-shadow: 0 0 8px rgba(255,191,77,.9); }
+.conn-banner[hidden] { display: none; }
+body.stage-on .conn-banner { margin-bottom: 8px; }
+
+/* Toasts: a tap takes one away (min. 44 px high); a repeated one counts up.
+   Above a banner at the bottom, not under it. */
+.toast-wrap { pointer-events: none; }
+/* As a popover (top layer): drop the browser's own box and centring */
+.toast-wrap[popover] { inset: auto 16px 16px auto; margin: 0; padding: 0; border: 0; background: none; color: inherit; overflow: visible; width: auto; height: auto; }
+.toast { pointer-events: auto; cursor: pointer; min-height: 44px; animation: toast-in .18s ease-out; }
+.toast .toast-text { min-width: 0; overflow-wrap: anywhere; }
+.toast .toast-count { flex: none; padding: 1px 6px; border-radius: 9px; font: 800 11px/1.3 var(--mono); color: #0b1a10; background: var(--lcd-text); }
+.toast.err .toast-count { color: #2a0a06; background: #ffc6bf; }
+body:has(.reload-banner:not([hidden])) .toast-wrap { bottom: 84px; }
+body:has(.held-open-banner:not([hidden])) .toast-wrap { bottom: 120px; }
+@keyframes toast-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+
+/* Hilfe */
+dialog.help-dialog { width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 32px); max-height: calc(100dvh - 32px); overflow: auto; }
+.help-dialog h4 { margin: 0 0 6px; font-size: 11px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; color: var(--title); }
+.help-block { display: flex; flex-direction: column; }
+.help-note { margin: 0 0 8px; font-size: 12px; color: var(--muted); }
+.help-keys { display: grid; grid-template-columns: max-content 1fr; gap: 8px 16px; margin: 0; align-items: center; }
+.help-keys dt { margin: 0; white-space: nowrap; font-size: 12px; color: var(--muted); }
+.help-keys dd { margin: 0; font-size: 13px; color: #c9ced6; }
+.help-keys kbd {
+  display: inline-block; min-width: 26px; padding: 3px 8px; border-radius: 5px; border: 1px solid #000; text-align: center;
+  font: 800 12px/1.3 var(--mono); color: var(--lcd-text); background: var(--lcd-bg); box-shadow: var(--lcd-shadow);
+}
+.help-colors { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
+.help-colors li { display: flex; align-items: center; gap: 10px; font-size: 13px; color: #c9ced6; }
+.help-colors b { color: var(--text); }
+.help-swatch { flex: none; width: 14px; height: 14px; border-radius: 50%; box-shadow: 0 0 8px currentColor, inset 0 1px 1px rgba(0,0,0,.4); }
+.help-dim { display: flex; gap: 8px; flex-wrap: wrap; }
+.help-dim button { min-height: 44px; min-width: 110px; }
+.help-dim button.chosen { color: #fff; border-color: var(--sel-border); background: var(--sel-bg); box-shadow: var(--sel-glow), inset 0 1px 0 rgba(255,255,255,.3); }
+
+/* Brightness of the page for a dark room (Hilfe). A dark layer over everything,
+   dialogs included (they sit in the top layer, above it: dimmed on their own). */
+html[data-dim] body::after { content: ""; position: fixed; inset: 0; z-index: 9999; pointer-events: none; background: #000; }
+html[data-dim="1"] body::after { opacity: .28; }
+html[data-dim="2"] body::after { opacity: .5; }
+html[data-dim="1"] dialog[open] { filter: brightness(.72); }
+html[data-dim="2"] dialog[open] { filter: brightness(.5); }
+
+@media (prefers-reduced-motion: reduce) {
+  .toast { animation: none; }
+}

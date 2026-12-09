@@ -1595,14 +1595,14 @@ const PROGRAM_AREA_REASONS = [
   [/link stale|no data from mixer/i, "keine Daten vom Pult"],
   [/panic/i, "Panic aktiv"],
   [/display agent unavailable|unavailable|timed? ?out|no answer/i, "keine Antwort"],
-  [/^unknown group$/i, "Mutegruppe gelöscht"],
+  [/^unknown group$/i, "Mute Gruppe gelöscht"],
   [/^unknown button$/i, "Taste gelöscht"],
   [/^unknown light scene$/i, "Lichtszene gelöscht"],
   [/^unknown song$/i, "Lied nicht gefunden"],
   [/^unknown desktop profile/i, "Action Button gelöscht"],
   [/song library not loaded/i, "Liedbibliothek nicht geladen"],
   [/freeze state is unknown/i, "Freeze-Zustand unbekannt (in Steuerung unter „Freeze-Zustand festlegen“ setzen)"],
-  [/switches mutes/i, "Taste schaltet Mutes (die Mutegruppe des Punkts tut das)"],
+  [/switches mutes/i, "Taste schaltet Mutes (die Mute Gruppe des Punkts tut das)"],
 ];
 
 function programReasonText(reason) {
