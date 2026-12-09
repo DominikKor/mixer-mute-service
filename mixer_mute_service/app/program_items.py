@@ -28,6 +28,19 @@ MAX_OBS_SCENE_LENGTH = 100
 _SHORTCUT_ID_RE = re.compile(r"^[0-9a-f]{32}$")
 
 
+def retired_group_faders(what: str, entry: dict) -> bool:
+    """A row or shortcut saved with the former "Fader übernehmen" switch: the
+    field is ignored (the stored faders are always set now). Switched off, it
+    is logged, once: the loader then saves the file without it. True if the
+    entry had the field."""
+    if "group_faders" not in entry:
+        return False
+    if entry.get("group_faders") is False:
+        log.warning("%s %s (%s) had \"Fader übernehmen\" switched off: ignored, its group's stored "
+                    "faders are now set when it starts", what, entry.get("id"), entry.get("title"))
+    return True
+
+
 def scheduled_occurrence(time_text: str, now: datetime, anchor: Optional[datetime] = None) -> datetime:
     """The moment a row's "HH:MM" means. A row is meant for ONE day, and the list is sorted by
     time within a day, so:
@@ -57,14 +70,10 @@ def validated_actions(data: dict) -> dict:
     group = str(data.get("group") or "").strip()
     if len(group) > 64:
         raise ProgramItemError("group must be at most 64 characters")
-    # "Fader übernehmen": the group's stored fader values are set first
-    # (app/api/program.py). On unless switched off; older rows have it on.
-    group_faders = data.get("group_faders", True)
-    if group_faders is None:
-        group_faders = True
-    if not isinstance(group_faders, bool):
-        raise ProgramItemError("group_faders must be true or false")
-    result = {"group": group, "group_faders": group_faders}
+    # The group's stored fader values are always set first when a row starts
+    # (app/api/program.py). The former per-row switch "group_faders" is
+    # ignored, whatever an old row, file or export says (retired_group_faders).
+    result = {"group": group}
     for field in _ACTION_FIELDS:
         value = data.get(field)
         if is_via(value):
@@ -293,12 +302,15 @@ class ProgramItemStore:
         None when the shortcuts could not be read: references stay then."""
         items = []
         unlinked = []
+        retired = skipped = False
         for entry in read_json(self._path, list, default=[]):
             # Skip rows a hand edit or an old version left unusable instead of
             # failing later in list() or play.
             if not isinstance(entry, dict) or not isinstance(entry.get("id"), str):
                 log.warning("Skipping invalid program row in %s: %r", self._path, entry)
+                skipped = True
                 continue
+            retired = retired_group_faders("Program row", entry) or retired
             if entry.get("song") and entry.get("lyrics"):
                 log.warning("Program row %s (%s): a song and a Liedtext file; the song stays, the file is dropped",
                             entry.get("id"), entry.get("title"))
@@ -306,6 +318,7 @@ class ProgramItemStore:
                 fields = self._validated_fields(entry)
             except ProgramItemError as exc:
                 log.warning("Skipping invalid program row %s: %s", entry.get("id"), exc)
+                skipped = True
                 continue
             items.append({
                 "id": entry["id"],
@@ -325,6 +338,10 @@ class ProgramItemStore:
         if unlinked:
             # Saved without the references, so this runs once.
             self.migration = log_unlink_migration("Program row", unlinked)
+            self._persist()
+        elif retired and not skipped:
+            # Saved without the retired field, so it is logged once. (Not if a
+            # row could not be read: saving would drop it.)
             self._persist()
 
     def _persist(self) -> None:

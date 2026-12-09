@@ -111,9 +111,6 @@ class ProgramActionFields(BaseModel):
     """What a program row or a shortcut does when it starts."""
     title: str
     group: Optional[str] = ""  # empty: the row changes no mutes
-    # "Fader übernehmen": set the group's stored fader values before it
-    # unmutes (app/api/program.py); left out: on.
-    group_faders: Optional[StrictBool] = None
     playback: Optional[str] = None
     translation: Optional[str] = None
     lyrics: Optional[str] = None
