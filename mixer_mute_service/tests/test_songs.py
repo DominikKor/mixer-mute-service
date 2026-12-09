@@ -299,9 +299,9 @@ def main():
         r = client.post(f"/program/items/{item_id}/play")
         check("a program row starts with the title slide", r.status_code == 200 and agent.last()["text"] == "Lobe den Herren"
               and agent.last()["title"] == "" and r.json()["song"]["slide"] == 0)
-        current, without_number, without_layout, legacy = songs.song_payload_levels(agent.last())
+        current, one_monitor, without_number, without_layout, legacy = songs.song_payload_levels(agent.last())
         check("older display agents get it without the number, without layout, then as a plain slide",
-              "layout" in current and "subtitle" not in without_number and "layout" in without_number
+              "layout" in current and one_monitor == current and "subtitle" not in without_number and "layout" in without_number
               and "layout" not in without_layout and without_layout["next"] == ""
               and "next" not in legacy and "align" not in legacy["style"] and "layout" not in legacy
               and legacy["text"] == "Lobe den Herren")

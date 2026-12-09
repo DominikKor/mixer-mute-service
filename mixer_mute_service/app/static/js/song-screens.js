@@ -21,8 +21,13 @@ const SONG_SCREEN_REASONS = {
   "display agent address must be a LAN address": "keine LAN-Adresse",
 };
 
+function songScreenMonitors(screen) {
+  return screen.monitors && screen.monitors.length ? screen.monitors : [screen.monitor];
+}
+
 function songScreenName(screen) {
-  return `${targetPcName(screen.ip) || screen.ip} · Monitor ${screen.monitor}`;
+  const monitors = songScreenMonitors(screen);
+  return `${targetPcName(screen.ip) || screen.ip} · ${monitors.length > 1 ? "Monitore " + monitors.join(", ") : "Monitor " + monitors[0]}`;
 }
 
 function songScreenReason(reason) {
@@ -61,15 +66,17 @@ function renderSongScreens() {
   box.replaceChildren(label, ...screens.map(screen => {
     const chip = document.createElement("span");
     chip.className = "song-screen" + (screen.ok === false ? " failed" : screen.ok ? " ok" : "");
-    chip.textContent = songScreenName(screen) + (screen.ok === false ? ` – ${songScreenReason(screen.reason)}` : "");
+    chip.textContent = songScreenName(screen) + (screen.ok === false ? ` – ${songScreenReason(screen.reason)}` : "")
+      + (screen.note ? ` – ${screen.note}` : "");   // e.g. an older agent: its first monitor only
+    if (screen.note && screen.ok !== false) chip.classList.add("failed");
     return chip;
   }));
   box.hidden = !screens.length;
 }
 
-// ---- Settings dialog: one toggle per PC, then that PC's monitor ------------------
+// ---- Settings dialog: one toggle per PC, then that PC's monitor(s) ----------------
 
-let SONG_FORM_TARGETS = [];   // [{ip, monitor}] as chosen in the dialog
+let SONG_FORM_TARGETS = [];   // [{ip, monitors: [sorted]}] as chosen in the dialog
 
 function songTargetPcs() {
   const pcs = TARGET_PCS.map(pc => ({ ip: pc.ip, name: pc.name }));
@@ -97,17 +104,20 @@ function renderSongTargets() {
     toggle.querySelector(".song-target-ip").textContent = pc.ip;
     const monitors = document.createElement("div");
     monitors.className = "monitor-picker song-target-monitors";
-    monitors.setAttribute("role", "radiogroup");
-    monitors.setAttribute("aria-label", `Monitor auf ${pc.name}`);
+    // Several monitors of a PC: the same slide on each (like the Action Buttons' picker).
+    monitors.setAttribute("role", "group");
+    monitors.setAttribute("aria-label", `Monitore auf ${pc.name}, mehrere wählbar`);
     monitors.append(...SONG_SCREEN_MONITORS.map(n => {
       const key = document.createElement("button");
       key.type = "button";
       key.className = "monitor-key";
-      key.setAttribute("role", "radio");
+      key.setAttribute("role", "checkbox");
       key.dataset.songTargetMonitor = String(n);
-      key.setAttribute("aria-checked", String(!!target && target.monitor === n));
+      const on = !!target && target.monitors.includes(n);
+      key.setAttribute("aria-checked", String(on));
       key.textContent = String(n);
-      key.title = target ? `Monitor ${n}` : `Liedtexte auf ${pc.name}, Monitor ${n} zeigen`;
+      key.title = !target ? `Liedtexte auf ${pc.name}, Monitor ${n} zeigen`
+        : on ? (target.monitors.length > 1 ? `Monitor ${n} abwählen` : `Monitor ${n}`) : `Liedtexte auch auf Monitor ${n}`;
       return key;
     }));
     row.append(toggle, monitors);
@@ -115,19 +125,19 @@ function renderSongTargets() {
   }));
 }
 
-// The PC's monitor chosen before (also when it was switched off meanwhile).
+// The PC's monitors chosen before (also when it was switched off meanwhile).
 const SONG_TARGET_LAST_MONITOR = {};
 
 function toggleSongTarget(ip, monitor = null) {
   const index = SONG_FORM_TARGETS.findIndex(t => t.ip === ip);
   if (index >= 0) {
-    SONG_TARGET_LAST_MONITOR[ip] = SONG_FORM_TARGETS[index].monitor;
+    SONG_TARGET_LAST_MONITOR[ip] = SONG_FORM_TARGETS[index].monitors;
     SONG_FORM_TARGETS.splice(index, 1);
   } else if (SONG_FORM_TARGETS.length >= MAX_SONG_SCREENS) {
     songFormError(`Höchstens ${MAX_SONG_SCREENS} Bildschirme`);
     return;
   } else {
-    SONG_FORM_TARGETS.push({ ip, monitor: monitor || SONG_TARGET_LAST_MONITOR[ip] || SONG_DEFAULT_MONITOR });
+    SONG_FORM_TARGETS.push({ ip, monitors: monitor ? [monitor] : SONG_TARGET_LAST_MONITOR[ip] || [SONG_DEFAULT_MONITOR] });
     // In the order of the PCs (the first screen is the old "monitor").
     const order = songTargetPcs().map(pc => pc.ip);
     SONG_FORM_TARGETS.sort((a, b) => order.indexOf(a.ip) - order.indexOf(b.ip));
@@ -137,7 +147,7 @@ function toggleSongTarget(ip, monitor = null) {
 }
 
 function setSongTargets(targets) {
-  SONG_FORM_TARGETS = (targets || []).map(t => ({ ip: t.ip, monitor: t.monitor }));
+  SONG_FORM_TARGETS = (targets || []).map(t => ({ ip: t.ip, monitors: songScreenMonitors(t).slice() }));
   renderSongTargets();
 }
 
@@ -158,6 +168,10 @@ $("sg-targets").addEventListener("click", event => {
   const target = SONG_FORM_TARGETS.find(t => t.ip === ip);
   // A monitor of a PC that is off switches it on with that monitor.
   if (!target) { toggleSongTarget(ip, monitor); return; }
-  target.monitor = monitor;
+  // Another monitor is added; a chosen one is taken away (the last one stays).
+  const set = new Set(target.monitors);
+  if (set.has(monitor)) { if (set.size > 1) set.delete(monitor); } else set.add(monitor);
+  target.monitors = [...set].sort((a, b) => a - b);
   renderSongTargets();
+  renderSongSample();
 });

@@ -1468,7 +1468,18 @@ nennt ihn in Gelb mit Grund, die Leiste am Programmpunkt zeigt ⚠ (antippen nen
 ihn), und beim ersten Mal kommt eine Meldung (auch beim Start eines
 Programmpunkts). Erst wenn kein Bildschirm erreichbar ist, bleibt die Folie
 stehen (502); die Tasten, die keinen Bildschirm erreicht haben, zählen dann
-nicht, und zurückkommende Bildschirme zeigen dieselbe Folie wie die Seite. Ältere Einstellungen (`target_ip` + `monitor`) gelten als ein
+nicht, und zurückkommende Bildschirme zeigen dieselbe Folie wie die Seite.
+**Mehrere Monitore je PC**: Unter einem PC lassen sich mehrere Monitor-Tasten
+wählen (`targets: [{"ip": …, "monitor": 2, "monitors": [2, 3]}]`, bis zu 4).
+Alle zeigen dieselbe Folie; jeder Monitor wird einzeln vermessen und bekommt
+sein eigenes Layout (eine Schriftgröße je Lied und Monitor, mindestens 40 px).
+Der PC bekommt dabei eine `/song`-Anfrage: das Layout des ersten Monitors und
+`mirrors` (je weiterem Monitor `monitor` und sein `layout`); Weiter, Zurück,
+Schwarz, Titelfolie und Aus gehen so gleichzeitig an alle seine Monitore. Ein
+Display-Agent von davor lehnt `mirrors` ab (400): er bekommt nur den ersten
+Monitor (gemerkt wie bei `layout`), der Bildschirm wird in der Liedanzeige mit
+„nur Monitor N“ markiert, und das Speichern der Einstellungen meldet, dass der
+Agent ein UPDATE braucht (Funktion `song_monitors` in `/info`). Ältere Einstellungen (`target_ip` + `monitor`) gelten als ein
 Bildschirm; `target_ip` ist seither der PC mit der Bibliothek, `monitor` der
 des ersten Bildschirms; eine ältere Seite ändert damit nur den ersten
 Bildschirm. Ein ungültiger oder doppelter Bildschirm in `song_display.json`

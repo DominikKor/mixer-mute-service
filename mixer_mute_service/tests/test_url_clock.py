@@ -359,7 +359,7 @@ class AgentDisplayRequestTests(unittest.TestCase):
             self.assertEqual(answer["reason"], "the shortcut holds no http(s) link")
 
     def test_info_names_the_features(self):
-        self.assertEqual(set(agent.FEATURES), {"clock", "web", "monitors"})
+        self.assertEqual(set(agent.FEATURES), {"clock", "web", "monitors", "song_monitors"})
 
 
 @unittest.skipIf(tkinter is None, "the desktop agent needs tkinter")

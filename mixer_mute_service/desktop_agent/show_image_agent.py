@@ -49,7 +49,7 @@ except ImportError:
 # What this agent can show besides files (POST /info "features"): the service
 # sends a clock or a web page only to an agent that names it here, and
 # videos, web pages and the clock on several monitors ("monitors") too.
-FEATURES = (["clock", "web"] if webpage is not None else []) + ["monitors"]
+FEATURES = (["clock", "web"] if webpage is not None else []) + ["monitors", "song_monitors"]
 
 
 HOST = "0.0.0.0"
@@ -3528,7 +3528,9 @@ def _valid_layout(layout) -> bool:
     )
 
 
-SONG_KEYS = {"action", "monitor", "fullscreen", "style", "text", "title", "copyright", "next", "layout", "subtitle"}
+SONG_KEYS = {"action", "monitor", "fullscreen", "style", "text", "title", "copyright", "next", "layout", "subtitle",
+             "mirrors"}
+MAX_SONG_MIRRORS = MAX_MONITORS - 1
 SONG_STYLE_KEYS = {"font", "font_size", "text_color", "background_color", "align"}
 
 
@@ -3538,6 +3540,18 @@ def _known_song_fields(body) -> bool:
     sends an older form)."""
     return (isinstance(body, dict) and set(body) <= SONG_KEYS
             and (not isinstance(body.get("style"), dict) or set(body["style"]) <= SONG_STYLE_KEYS))
+
+
+def _valid_song_mirrors(mirrors, monitor) -> bool:
+    """"mirrors": the same slide on further monitors of this PC, each with
+    its own layout (laid out for that monitor's size) or none (fitted here)."""
+    return (
+        isinstance(mirrors, list) and 1 <= len(mirrors) <= MAX_SONG_MIRRORS
+        and all(isinstance(m, dict) and "monitor" in m and set(m) <= {"monitor", "layout"}
+                and type(m["monitor"]) is int and 1 <= m["monitor"] <= MAX_MONITORS
+                and ("layout" not in m or _valid_layout(m["layout"])) for m in mirrors)
+        and len({m["monitor"] for m in mirrors} | {monitor}) == len(mirrors) + 1
+    )
 
 
 def _valid_song_request(body) -> bool:
@@ -3553,7 +3567,8 @@ def _valid_song_request(body) -> bool:
     # style "align" are newer and optional, so an older service still works
     # with this agent.
     return (
-        base <= set(body) <= base | {"next", "layout", "subtitle"}
+        base <= set(body) <= base | {"next", "layout", "subtitle", "mirrors"}
+        and ("mirrors" not in body or _valid_song_mirrors(body["mirrors"], body.get("monitor")))
         and (isinstance(body.get("subtitle", ""), str) and len(body.get("subtitle", "")) <= 200)
         and ("layout" not in body or _valid_layout(body["layout"]))
         and isinstance(body["monitor"], int) and not isinstance(body["monitor"], bool) and body["monitor"] >= 1
@@ -3906,12 +3921,70 @@ def _show_song(root: tk.Tk, canvas: tk.Canvas, body: dict) -> None:
     full screen or the size change, when it was hidden, or when Windows
     moved it away (a full-screen window is checked against its real place
     on every slide and made topmost again)."""
-    global _song_place
-    _close_mirrors()
+    wanted = [mirror["monitor"] for mirror in body.get("mirrors") or ()]
+    if body["action"] == "hide" or [getattr(w, "song_monitor", None) for w in _mirrors] != wanted:
+        _close_mirrors()   # other monitors, or an image's / the clock's windows
     if body["action"] == "hide":
         root.withdraw()
         logger.info("Song window hidden")
         return
+    _show_song_main(root, canvas, body)
+    for index, mirror in enumerate(body.get("mirrors") or ()):
+        try:
+            _show_song_mirror(root, index, body, mirror)
+        except Exception:  # noqa: BLE001 - the other monitors still show the slide
+            logger.exception("Song window on monitor %s failed", mirror["monitor"])
+
+
+def _song_mirror_body(body: dict, mirror: dict) -> dict:
+    """The slide for a further monitor: its monitor and its own layout (or
+    none: fitted here for that window)."""
+    own = {k: v for k, v in body.items() if k not in ("mirrors", "layout")}
+    own["monitor"] = mirror["monitor"]
+    if "layout" in mirror:
+        own["layout"] = mirror["layout"]
+    return own
+
+
+def _show_song_mirror(root, index: int, body: dict, mirror: dict) -> None:
+    """The slide on a further monitor (see "several monitors"): a window
+    of its own there, placed and drawn as the song window is."""
+    own = _song_mirror_body(body, mirror)
+    fullscreen = own["fullscreen"]
+    width, height, x, y = _song_window(own["monitor"], fullscreen)
+    if index < len(_mirrors):
+        window = _mirrors[index]
+    else:
+        window = tk.Toplevel(root, background="black")
+        window.withdraw()
+        window.protocol("WM_DELETE_WINDOW", lambda: _hide_all(root))
+        window.bind("<Escape>", lambda _event: _hide_all(root))
+        window.song_canvas = tk.Canvas(window, background="black", highlightthickness=0, borderwidth=0)
+        window.song_canvas.pack(fill="both", expand=True)
+        window.song_monitor, window.song_place = own["monitor"], None
+        _mirrors.append(window)
+    place = (own["monitor"], fullscreen, width, height, x, y)
+    window.configure(background=own["style"]["background_color"])
+    if (place == window.song_place and _keeps_style(window, fullscreen)
+            and (not fullscreen or _song_window_kept(window, x, y, width, height))):
+        _draw_slide(window.song_canvas, width, height, own)
+        return
+    restyled = _set_style(window, fullscreen)
+    window.geometry(f"{width}x{height}+{x}+{y}")
+    _draw_slide(window.song_canvas, width, height, own)
+    window.deiconify()
+    window.state("normal")
+    window.update_idletasks()
+    window.geometry(f"{width}x{height}+{x}+{y}")
+    window.lift()
+    if fullscreen:
+        _place_song_window(window, x, y, width, height, restyled)
+    window.song_place = place
+
+
+def _show_song_main(root: tk.Tk, canvas: tk.Canvas, body: dict) -> None:
+    """The slide in the song window itself (its first monitor)."""
+    global _song_place
     width, height, x, y = _song_window(body["monitor"], body["fullscreen"])
     place = (body["monitor"], body["fullscreen"], width, height, x, y)
     if (place == _song_place and root.pack_slaves() == [canvas] and _keeps_style(root, body["fullscreen"])
@@ -4332,6 +4405,15 @@ class DisplayHandler(BaseHTTPRequestHandler):
                     answer["window"] = [body["monitor"], width, height]
                 except Exception:  # noqa: BLE001 - the slide is shown (or fails) on the Tk thread
                     pass
+                windows = []
+                for mirror in body.get("mirrors") or ():
+                    try:
+                        width, height, _x, _y = _song_window(mirror["monitor"], body["fullscreen"])
+                        windows.append([mirror["monitor"], width, height])
+                    except Exception:  # noqa: BLE001 - that monitor is not there
+                        pass
+                if windows:
+                    answer["windows"] = windows
             self._send_json(202, answer)
             return
         if self.path == "/power":
