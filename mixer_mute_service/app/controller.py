@@ -186,6 +186,25 @@ class Controller:
             return "no data from mixer (link stale)"
         return None
 
+    def global_block_reason(self) -> Optional[str]:
+        """Why nothing at all is sent right now (panic, no connection, stale
+        link), or None. For the page's locked banner."""
+        return self._global_block_reason()
+
+    def send_block_reason(self, channel: int, cs: Optional[ChannelState]) -> Optional[str]:
+        """Why a toggle or fader move of this channel would be refused right
+        now (None: it would be sent). The same checks as the send path (panic,
+        connection, stale link, fader, solo and mute state of the current
+        link), so the page can say why a strip is locked."""
+        reason = self._global_block_reason()
+        if reason is not None:
+            return reason
+        safety = check_channel_send(
+            channel, cs, self._cfg, session_epoch=self._client.session_epoch,
+            require_mute_state=True,
+        )
+        return None if safety.ok else safety.reason
+
     def is_send_safe(self, channel: int, cs: Optional[ChannelState]) -> bool:
         """Would a mute/unmute of this channel be sent right now? The same
         checks as the send path (panic, connection, stale link, channel

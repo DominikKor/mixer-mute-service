@@ -47,6 +47,9 @@ def _channel_view(request: Request, channel: int, cs: "ChannelState | None", alw
         "mute_age_seconds": round3(mute_age),
         # Same checks as the send path, incl. a stale link (no current dump).
         "safe": controller.is_send_safe(channel, cs),
+        # Why a toggle or fader move would be refused now (None: it would be
+        # sent); the page shows it on the strip (English, translated there).
+        "block_reason": controller.send_block_reason(channel, cs),
         "always_on": channel in always_on,
         # the main L/R output: groups and solo never switch it (controller)
         "main_output": channel in main_output_channels(cfg),
@@ -62,6 +65,8 @@ async def state(request: Request):
     return {
         "enabled": app_state.controller.enabled,
         "mixer_connected": app_state.client.connected,
+        # Why nothing is sent at all right now (panic, no connection, stale link), or None.
+        "block_reason": app_state.controller.global_block_reason(),
         # Mutes held while music fades out: {channel: seconds left} (app/fade_mutes.py).
         "held_mutes": {str(ch): left for ch, left in app_state.controller.held_mutes().items()},
         # Held mutes that were cancelled (panic) or not sent when due: the
