@@ -76,6 +76,11 @@ class ConvertTests(unittest.TestCase):
         self.assertTrue(any(n.startswith("Buch 70 übersprungen") for n in notes))
         self.assertEqual(translation["name"], "Erfundene Übersetzung")
 
+    def test_a_verse_twice_keeps_both_texts(self):
+        translation, notes = cb.convert(rows(extra=[(43, 3, 2, "Noch ein Text")]), META)
+        self.assertEqual(translation["books"]["JHN"][2][1], "Vers 3,2 Noch ein Text")
+        self.assertIn("JHN 3,2: zweimal in der Datei, beide Texte übernommen", notes)
+
     def test_psalm_heading_as_verse_0_goes_before_verse_1(self):
         translation, notes = cb.convert(rows(extra=[(19, 23, 0, "Ein Lied")]), META)
         self.assertEqual(translation["books"]["PSA"][22][0], "Ein Lied Vers 23,1")

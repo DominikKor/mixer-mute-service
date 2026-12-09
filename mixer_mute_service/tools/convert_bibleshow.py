@@ -113,7 +113,13 @@ def convert(rows: Iterable[Tuple[int, int, int, str]], meta: dict) -> Tuple[dict
     rows = list(rows)
     opening = quote_style(text for _, _, _, text in rows)
     for book, chapter, verse, text in rows:
-        numbered.setdefault(book, {}).setdefault(chapter, {})[verse] = text
+        verses = numbered.setdefault(book, {}).setdefault(chapter, {})
+        if verse in verses:   # LUT2017: two rows for Est 13,7 (additions to Esther): keep both
+            verses[verse] = f"{verses[verse]} {text}"
+            name = BOOKS[book - 1].code if 1 <= book <= len(BOOKS) else f"Buch {book}"
+            notes.append(f"{name} {chapter},{verse}: zweimal in der Datei, beide Texte übernommen")
+        else:
+            verses[verse] = text
     for number, chapters in sorted(numbered.items()):
         if not 1 <= number <= len(BOOKS):
             notes.append(f"Buch {number} übersprungen ({len(chapters)} Kapitel; nicht im protestantischen Kanon)")
