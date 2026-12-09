@@ -25,6 +25,12 @@ Rules, per screen:
    size, in at most TITLE_LINES lines; a title too long for that gets
    smaller, in two lines down to the set size, below that in more lines
    (title_size()).
+6. Lyrics start at one fixed height, the top of the box, never centred;
+   the room under a verse is for the next-slide preview (see below).
+7. The copyright always fits on the screen: wrapped at the box width,
+   smaller (COPY_PX down to COPY_MIN_PX) to keep it to COPY_LINES lines,
+   at the smallest size in as many lines as it needs; its height is kept
+   free of lyrics and preview (copyright_layout()).
 
 Several screens: every screen shows the same slides (one per verse); each
 gets its own one size for them.
@@ -40,6 +46,16 @@ a little muted (to read from the back), SUBTITLE_GAP of the title's size below i
 are centred together, and the number's height counts when the title's size
 is chosen (subtitle_height()).
 
+Where the text starts (rule 6): every lyrics slide of a song starts at the
+same height, the top of its box (slide["top"], px from the window's top),
+so the first line never jumps from slide to slide; the room left under a
+short verse goes to the next-slide preview, which sits at the bottom of the
+box with as many of its lines as fit. The margins are small (black margins
+on a wall are wasted room). Only the title slide is centred.
+Display agents from before this (they do not report a "slide_style" with
+their font widths) draw every slide centred with the old, wider margins:
+their screens are laid out in that style (STYLE_CENTRED), without "top".
+
 Constants shared with the drawing code: keep SLIDE_* and PREVIEW_* (and SUBTITLE_*) in sync
 with desktop_agent/show_image_agent.py and SLIDE/PREVIEW in
 app/static/js/songs.js (tests/test_slide_parity.py compares them).
@@ -53,7 +69,19 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional
 
 # Margins, title and copyright rows (fractions of the screen) and line height.
-SLIDE_PAD_X, SLIDE_PAD_Y = 0.06, 0.07
+# Margins: only a small safety inset (rule 6).
+SLIDE_PAD_X, SLIDE_PAD_Y = 0.02, 0.025
+# How a display agent draws slides ("slide_style" from /song/metrics):
+# STYLE_TOP: these margins, lyrics from the top of the box (rule 6);
+# STYLE_CENTRED (agents from before it): the old margins, every slide
+# centred in its box. Per style: (pad_x, pad_y, lyrics from the top).
+STYLE_CENTRED, STYLE_TOP = 1, 2
+STYLES = {STYLE_CENTRED: (0.06, 0.07, False), STYLE_TOP: (SLIDE_PAD_X, SLIDE_PAD_Y, True)}
+# The copyright at the bottom (rule 7, STYLE_TOP): px on a 1080 px screen,
+# at most COPY_LINES lines while it can still get smaller, COPY_GAP of its
+# size free above it; its last line ends at the bottom margin. (STYLE_CENTRED:
+# the old fixed row of SLIDE_COPY_H.)
+COPY_PX, COPY_MIN_PX, COPY_LINES, COPY_GAP = 28, 20, 2, 0.6
 SLIDE_TITLE_H, SLIDE_COPY_H = 0.12, 0.08
 SLIDE_LINE = 1.25
 # Smallest lyrics size in px on a 1080 px high screen: smaller is unreadable
@@ -152,10 +180,12 @@ def estimate_metrics() -> Metrics:
 
 @dataclass
 class Screen:
-    """A screen to lay out for: its window size and the font's widths there."""
+    """A screen to lay out for: its window size and the font's widths there,
+    and how its display agent draws slides (STYLES)."""
     metrics: Metrics
     width: int
     height: int
+    style: int = STYLE_TOP
 
 
 @dataclass
@@ -174,15 +204,40 @@ class ScreenLayout:
     width: int
     height: int
     px: Optional[float]                       # the song's one size (None: no slide fits)
-    slides: List[dict] = field(default_factory=list)   # {px, lines, overflow, preview}
+    slides: List[dict] = field(default_factory=list)   # {px, lines, overflow, preview, top}
+    style: int = STYLE_TOP
 
 
-def slide_box(width: float, height: float, title: bool, copyright: bool):
-    """(box_w, box_h) of the lyrics: the screen less margins, title and copyright rows."""
-    box_w = width - 2 * SLIDE_PAD_X * width
-    box_h = (height - 2 * SLIDE_PAD_Y * height - (SLIDE_TITLE_H * height if title else 0)
-             - (SLIDE_COPY_H * height if copyright else 0))
+def slide_box(width: float, height: float, title: bool, copyright: bool, style: int = STYLE_TOP,
+              copy_h: Optional[float] = None):
+    """(box_w, box_h) of the lyrics: the screen less margins, title and
+    copyright rows (copy_h: the laid-out copyright's height, else the fixed row)."""
+    pad_x, pad_y, _top = STYLES[style]
+    box_w = width - 2 * pad_x * width
+    box_h = (height - 2 * pad_y * height - (SLIDE_TITLE_H * height if title else 0)
+             - ((SLIDE_COPY_H * height if copy_h is None else copy_h) if copyright else 0))
     return box_w, box_h
+
+
+def copyright_layout(metrics: Metrics, text: str, width: float, height: float) -> Optional[dict]:
+    """{px, lines} of the copyright on a STYLE_TOP screen (rule 7), or None
+    without one: its lines wrapped at the box width, the largest size from
+    COPY_PX down to COPY_MIN_PX at which it takes at most COPY_LINES lines;
+    else at COPY_MIN_PX in as many lines as it needs."""
+    text = "\n".join(line.strip() for line in text.strip().split("\n") if line.strip())
+    if not text:
+        return None
+    box_w = width - 2 * SLIDE_PAD_X * width
+    for px in _sizes(COPY_PX * height / 1080, COPY_MIN_PX * height / 1080):
+        lines = _greedy_lines(metrics, text, px, box_w)
+        if len(lines) <= COPY_LINES:
+            break
+    return {"px": px, "lines": lines}
+
+
+def copyright_height(copy: dict) -> float:
+    """Height kept for the laid-out copyright: the gap above it and its lines."""
+    return (COPY_GAP + len(copy["lines"]) * SLIDE_LINE) * copy["px"]
 
 
 def subtitle_height(px: float, subtitle: bool = True) -> float:
@@ -430,15 +485,18 @@ def _limits(screen: Screen, set_px: float):
 
 
 def preview_layout(metrics: Metrics, lines: List[str], next_text: str, px: float, box_w: float,
-                   box_h: float, height: float) -> Optional[dict]:
-    """{px, lines} of the grey next-slide preview under the text, or None
-    where there is no room: half the text size (at least PREVIEW_MIN), as
-    many of its lines as fit."""
+                   box_h: float, height: float, from_top: bool = True) -> Optional[dict]:
+    """{px, lines} of the grey next-slide preview at the bottom of the box,
+    or None where there is no room: half the text size (at least
+    PREVIEW_MIN), as many of its lines as fit under the text (from_top: the
+    text at the top of the box, all the room under it; else centred: half
+    of it)."""
     if not next_text:
         return None
     pp = max(PREVIEW_SCALE * px, PREVIEW_MIN * height / 1080)
     wrapped = _greedy_lines(metrics, next_text, pp, box_w)
-    free = (box_h - len(lines) * px * SLIDE_LINE) / 2 - PREVIEW_GAP * px
+    left = box_h - len(lines) * px * SLIDE_LINE
+    free = (left if from_top else left / 2) - PREVIEW_GAP * px
     count = min(len(wrapped), int(free // (pp * SLIDE_LINE)) if free > 0 else 0)
     return {"px": pp, "lines": wrapped[:count]} if count >= 1 else None
 
@@ -462,22 +520,30 @@ def title_size(metrics: Metrics, slide: SlideInput, max_px: float, min_px: float
     return px, slide_lines(metrics, slide.text, px, box_w, box_h - subtitle_height(px, subtitle))
 
 
-def lay_out(screen: Screen, slides: List[SlideInput], set_px: float, previews: List[str]) -> ScreenLayout:
+def lay_out(screen: Screen, slides: List[SlideInput], set_px: float, previews: List[str],
+            copyright: str = "") -> ScreenLayout:
     """The song's slides on this screen, all at one size: the largest from
     the set size down to the readable minimum at which every verse fits on
     its slide (rule 2). A verse that does not fit even at the minimum is
     drawn alone at it, cut ("overflow"); it does not pull the song down
-    (rule 4). The title slide has its own size (rule 5).
-    previews: per slide the text of the next-slide preview ("" for none)."""
+    (rule 4). The title slide has its own size (rule 5). Lyrics start at the
+    top of the box, the title slide is centred (rule 6; in STYLE_CENTRED
+    every slide is centred).
+    previews: per slide the text of the next-slide preview ("" for none);
+    copyright: the song's copyright (on the slides with a copyright row)."""
     metrics = screen.metrics
     max_px, min_px = _limits(screen, set_px)
     sizes = _sizes(max_px, min_px)
-    boxes = [slide_box(screen.width, screen.height, s.title, s.copyright) for s in slides]
+    _pad_x, pad_y, from_top = STYLES[screen.style]
+    copy = (copyright_layout(metrics, copyright, screen.width, screen.height)
+            if from_top and any(s.copyright for s in slides) else None)
+    copy_h = copyright_height(copy) if copy else None
+    boxes = [slide_box(screen.width, screen.height, s.title, s.copyright, screen.style, copy_h) for s in slides]
     own = [None if s.title_slide else _best_size(metrics, s.text, sizes, *box, subtitle=bool(s.subtitle))
            for s, box in zip(slides, boxes)]
     core = [px for px, s in zip(own, slides) if px is not None and not s.title_slide]
     song_px = min(core) if core else None
-    out = ScreenLayout(screen.width, screen.height, song_px)
+    out = ScreenLayout(screen.width, screen.height, song_px, style=screen.style)
     for slide, box, best, upcoming in zip(slides, boxes, own, previews):
         if slide.title_slide:
             title = title_size(metrics, slide, max_px, min_px, *box)
@@ -489,17 +555,23 @@ def lay_out(screen: Screen, slides: List[SlideInput], set_px: float, previews: L
             px, lines = (best if song_px is None or best < song_px else song_px), None
         if lines is None:
             lines = slide_lines(metrics, slide.text, px, box[0], box[1] - subtitle_height(px, bool(slide.subtitle)))
+        box_top = pad_y * screen.height + (SLIDE_TITLE_H * screen.height if slide.title else 0)
+        block = len(lines) * px * SLIDE_LINE + subtitle_height(px, bool(slide.subtitle))
+        lyrics_top = from_top and not slide.title_slide
         out.slides.append({
             "px": px, "lines": lines, "overflow": best is None,
-            "preview": preview_layout(metrics, lines, upcoming, px, box[0], box[1], screen.height),
+            "preview": preview_layout(metrics, lines, upcoming, px, box[0], box[1], screen.height, lyrics_top),
+            # Where the first line starts: the box's top, or centred (a block taller than the box: its top).
+            "top": box_top if lyrics_top else box_top + max(0.0, (box[1] - block) / 2),
+            "copy": copy if slide.copyright else None,
         })
     return out
 
 
 def plan_song(screens: List[Screen], slides: List[SlideInput], set_px: float,
-              show_next: bool = True) -> List[ScreenLayout]:
+              show_next: bool = True, copyright: str = "") -> List[ScreenLayout]:
     """The song laid out on each of its screens: the same slides everywhere
     (one per verse), each screen with its own one size."""
     previews = [slides[i + 1].text if show_next and i + 1 < len(slides) and not slide.title_slide else ""
                 for i, slide in enumerate(slides)]
-    return [lay_out(screen, slides, set_px, previews) for screen in screens]
+    return [lay_out(screen, slides, set_px, previews, copyright) for screen in screens]

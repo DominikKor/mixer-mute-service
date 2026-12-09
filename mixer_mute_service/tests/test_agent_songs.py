@@ -138,11 +138,12 @@ class SongLibraryTests(unittest.TestCase):
         fits = agent._preview_layout(measure, two_lines, ["Nächste Zeile", "zweite"], 72, 1800, 900, 1080)
         self.assertEqual(fits, (36, ["Nächste Zeile", "zweite"]))
         # A full slide leaves no room: no preview, the text keeps its size.
-        full = ["Zeile"] * 9
+        full = ["Zeile"] * 10
         self.assertIsNone(agent._preview_layout(measure, full, ["Nächste"], 72, 1800, 900, 1080))
-        # Only as many preview lines as fit: 6 lines of 72 px leave
-        # (900 - 540) / 2 - 36 = 144 px, three preview lines of 45 px.
-        some = agent._preview_layout(measure, ["Z"] * 6, ["a", "b", "c", "d", "e"], 72, 1800, 900, 1080)
+        # Only as many preview lines as fit: the text starts at the top of the
+        # box, so 8 lines of 72 px leave 900 - 720 - 36 = 144 px, three
+        # preview lines of 45 px (centred, it was half the room).
+        some = agent._preview_layout(measure, ["Z"] * 8, ["a", "b", "c", "d", "e"], 72, 1800, 900, 1080)
         self.assertEqual(some, (36, ["a", "b", "c"]))
         # A line wider than the slide is wrapped (no longer dropped), each
         # piece fitting; nothing to preview: none.
@@ -222,7 +223,7 @@ class SongRequestHandlerTests(unittest.TestCase):
                 server.shutdown()
                 server.server_close()
         self.assertEqual(result, {"ok": True, "width": 1920, "height": 1080, "ref": 100, "widths": [10, 10, 10],
-                                  "started_at": agent.STARTED_AT})
+                                  "slide_style": agent.SLIDE_STYLE, "started_at": agent.STARTED_AT})
 
 if __name__ == "__main__":
     unittest.main()

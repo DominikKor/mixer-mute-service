@@ -1386,8 +1386,9 @@ sie liegt, **Liedtext zeigen auf** (siehe unten), Vollbild, Schrift, Schriftgrö
 Hintergrundfarbe, Titel und Copyright auf der ersten Folie,
 Ausrichtung (links, mittig, rechts) und **Vorschau nächste Folie**: wo unter dem
 Text Platz bleibt, stehen dort in Grau (Textfarbe in den Hintergrund gemischt)
-die ersten Zeilen der nächsten Folie, höchstens halb so groß. Der Text selbst
-bleibt dabei unverändert groß und an seiner Stelle; nach der letzten Folie gibt
+die ersten Zeilen der nächsten Folie, höchstens halb so groß, unten auf der
+Folie und so viele Zeilen, wie unter den Text passen. Der Text selbst bleibt
+dabei unverändert groß und an seiner Stelle; nach der letzten Folie gibt
 es keine Vorschau. Ein Anzeige-PC mit älterem Display-Agent bekommt die Folie
 ohne Vorschau und Ausrichtung, bis der Agent aktualisiert ist (die Update-Taste
 aktualisiert die Agents aller PCs).
@@ -1425,6 +1426,22 @@ aktuelle Folie gleich neu (nicht erst beim nächsten Weiter; nichts, solange
 schwarz oder ausgeblendet). Gemessen wird je Bildschirm für höchstens vier
 Schriften (die Einstellungs-Vorschau misst jeden getippten Schriftnamen); die
 zuletzt benutzten und die gespeicherte bleiben.
+**Feste Starthöhe, kleine Ränder**: Jede Liedfolie beginnt oben auf derselben
+Höhe, egal wie viele Zeilen sie hat – die erste Zeile springt zwischen zwei
+Folien nicht (nur die Titelfolie steht in der Mitte; eine Folie mit der
+Titelzeile beginnt unter ihr). Die Ränder sind klein (2 % links und rechts,
+2,5 % oben und unten), schwarze Ränder an der Wand sind verschenkter Platz; der
+Platz unter einer kurzen Strophe gehört der Vorschau. Der Service schickt dafür
+im `layout` die Höhe der ersten Zeile mit (`top`, px). Ein Display-Agent meldet
+mit den Zeichenbreiten, wie er Folien zeichnet (`slide_style`: 2); ein Agent von
+davor meldet nichts und bekommt sein Layout wie bisher: breite Ränder (6 %/7 %),
+jede Folie mittig, ohne `top` – er sieht aus wie vorher, bis er aktualisiert ist.
+**Copyright** bleibt immer auf dem Bildschirm: unten, die letzte Zeile am
+unteren Rand, 28 px (bei 1080p); ist es länger, wird es umgebrochen und
+kleiner, bis es in zwei Zeilen passt (höchstens bis 20 px), darunter in so
+vielen Zeilen wie nötig. Seine Höhe hält das Layout frei, Liedtext und
+Vorschau laufen nie hinein (`layout.copy`: Größe und Zeilen; ein älterer Agent
+zeigt die feste Copyright-Zeile wie bisher).
 **Mehrere Bildschirme** zeigen dieselben Folien (eine je Strophe) und bleiben
 im Takt; jeder bekommt seine eigene einheitliche Größe. Meldet ein
 Agent eine andere Fenstergröße (Auflösung geändert), wird neu gesetzt.
