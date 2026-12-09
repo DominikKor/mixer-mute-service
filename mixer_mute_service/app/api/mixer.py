@@ -64,6 +64,9 @@ async def state(request: Request):
         "mixer_connected": app_state.client.connected,
         # Mutes held while music fades out: {channel: seconds left} (app/fade_mutes.py).
         "held_mutes": {str(ch): left for ch, left in app_state.controller.held_mutes().items()},
+        # Held mutes that were cancelled (panic) or not sent when due: the
+        # channel may still be open (the page warns, with a "mute now" key).
+        "held_open": await app_state.controller.held_open(),
         "channels": {
             str(ch): _channel_view(request, ch, snap.get(ch), always_on, now)
             for ch in app_state.cfg.all_channels()

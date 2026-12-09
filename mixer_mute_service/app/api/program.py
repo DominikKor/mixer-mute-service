@@ -587,8 +587,14 @@ async def _run_steps(request: Request, item: dict, summary: dict, started=None):
         async def mixer():
             nonlocal group_result
             # Music the row's start fades out keeps its mixer channels open
-            # until the fade is over (app/fade_mutes.py).
-            group_result = await state.controller.group_set(item["group"], False, hold=hold_for_row(state, item))
+            # until the fade is over (app/fade_mutes.py). If working that out
+            # fails, the mutes go out at once as before: the group still unmutes.
+            try:
+                hold = hold_for_row(state, item)
+            except Exception:  # noqa: BLE001 - never costs the group unmute
+                log.exception("Program row: fade-out channels could not be worked out; muting at once")
+                hold = None
+            group_result = await state.controller.group_set(item["group"], False, hold=hold)
             if group_result.get("ok"):
                 done("mixer", True)
             else:

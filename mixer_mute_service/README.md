@@ -160,8 +160,24 @@ miniatures, and **Standard** restores the original one.
   command for the channel replaced it (a group or channel key; a newer row
   that mutes it too keeps the time, one that opens it drops it), panic, a
   lost or renewed connection, an unknown fader / mute / solo, or the channel
-  is already muted. Every step is logged (`HELD`). The key's own stop and a
-  step's stop key with a fade let a held mute wait for that fade. Without
+  is already muted. The check and the send happen under both locks, and
+  every mute/unmute of a channel counts up its command number: a held mute
+  never goes out after a newer command, even one queued in between. Every
+  step is logged (`HELD`, once per hold). The key's own stop and a step's
+  stop key with a fade let a held mute wait for that fade (still on the
+  connection it was decided on). A held mute cancelled by panic or not sent
+  when due (reconnect, unknown state, failed send) leaves the channel
+  possibly **open**: GET /state `held_open`, and the page shows „Kanal 3
+  noch offen (Ausblenden abgebrochen …)“ with **Jetzt stummschalten**
+  (`POST /channels/3/mute`, the normal guarded path). The service tries the
+  mute once more by itself when the channel's fader, mute and solo are
+  known on the current connection, never while panic is on, never before the fade
+  would have ended, never after a newer command for the channel, and only
+  within 120 s; the warning goes
+  when the channel is seen muted or a newer command for it was sent. If
+  working out the fading channels fails, the row mutes at once as before.
+  `mixer_channels` in config.yaml are checked at start: invalid entries
+  and a non-audio key's channels are logged and ignored. Without
   channels: muted at once with the group, as before (app/fade_mutes.py).
   **Fader übernehmen** (key under the
   row's mute group, on unless switched off; the summary chip then says

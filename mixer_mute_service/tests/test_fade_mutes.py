@@ -16,8 +16,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
+from app import controller as controller_module
 from app import fade_mutes
-from app.config import Config
+from app.config import Config, load_config
 from app.controller import MAX_HOLD_SECONDS, Controller
 from app.groups import GroupStore
 from app.protocol import build_mute_command, fader_value_to_hex
@@ -235,6 +236,217 @@ class ControllerTests(unittest.TestCase):
         self.assertEqual((held, sent), ({}, []))
 
 
+# -- review B1-B5: the race, held mutes that did not go out, the epoch -------------
+
+def fast_retry():
+    return patch.multiple(controller_module, RETRY_POLL_SECONDS=0.05)
+
+
+class HeldSafetyTests(unittest.TestCase):
+    def test_a_queued_channel_command_wins_over_the_held_mute(self):
+        """B1, as reported: something holds the command lock (a fader drag)
+        while the held mute comes due and a manual unmute of 3 is queued
+        before it. The manual unmute is the newer command: the held mute
+        must not follow it (was: mute4, unmute3, mute3)."""
+        async def go():
+            ctrl, store, link = make()
+            await gaben_running(store)
+            await ctrl.group_set("speech", False, hold={3: 0.15})
+            async with ctrl._command_lock:
+                manual = asyncio.create_task(ctrl.channel_set(3, False))
+                await asyncio.sleep(0.3)  # the held mute comes due meanwhile and waits too
+            await manual
+            await asyncio.sleep(0.3)
+            return list(link.sent), ctrl.held_mutes(), await ctrl.held_open(), (await store.get_channel(3)).muted
+        sent, held, open_, muted3 = asyncio.run(go())
+        self.assertEqual(sent, [unmute(1), unmute(2), mute(4), unmute(3)], "no stale mute 3 after the unmute")
+        self.assertEqual((held, open_, muted3), ({}, [], False), "a newer command: no warning, no retry")
+
+    def test_a_blocked_newer_command_also_stops_it(self):
+        """A manual command that was itself blocked still counts as newer:
+        the held mute does not go out after it (generation counter)."""
+        async def go():
+            ctrl, store, link = make()
+            await gaben_running(store)
+            await ctrl.group_set("speech", False, hold={3: 0.15})
+            ctrl._held[3].generation -= 1  # as if a command for 3 came after it was held
+            await asyncio.sleep(0.3)
+            return list(link.sent), await ctrl.held_open()
+        sent, open_ = asyncio.run(go())
+        self.assertNotIn(mute(3), sent)
+        self.assertEqual(open_, [])
+
+    def test_extending_keeps_the_original_connection(self):
+        """B3: a mute held before a reconnect stays refused when a stop key
+        extends it after the reconnect."""
+        async def go():
+            ctrl, store, link = make()
+            await gaben_running(store)
+            await ctrl.group_set("speech", False, hold={3: 0.15})
+            epoch = ctrl._held[3].epoch
+            link.session_epoch = time.monotonic()  # reconnect
+            await observe(store, 3, False, LEVEL)  # fresh values on the new connection
+            ctrl.extend_held([3], 0.3)
+            kept = ctrl._held[3].epoch == epoch
+            n = len(link.sent)
+            await asyncio.sleep(0.45)
+            return kept, link.sent[n:], await ctrl.held_open()
+        kept, later, open_ = asyncio.run(go())
+        self.assertTrue(kept)
+        self.assertEqual(later, [], "not sent on the old decision")
+        self.assertEqual([(o["channel"], o["reason"]) for o in open_],
+                         [(3, "connection renewed since it was held")])
+
+    def test_one_log_and_one_timer_per_advance(self):
+        """B5: the row's hold and the stop of its music in the same advance
+        (extend_held a moment later) keep one timer and log HELD once."""
+        async def go():
+            ctrl, store, _link = make()
+            await gaben_running(store)
+            with self.assertLogs("mixer.controller", "INFO") as logs:
+                await ctrl.group_set("speech", False, hold={3: 1.0})
+                task = ctrl._held[3].task
+                await asyncio.sleep(0.01)
+                ctrl.extend_held([3], 1.0)
+                await ctrl.group_set("speech", False, hold={3: 1.0})  # the next advance, same music
+                same = ctrl._held[3].task is task
+            ctrl.cancel_held("test over")
+            return same, [r for r in logs.output if "HELD channel=3" in r]
+        same, held_logs = asyncio.run(go())
+        self.assertTrue(same, "the timer is not replaced")
+        self.assertEqual(len(held_logs), 1, held_logs)
+
+    def test_panic_warns_and_retries_once_after_the_panic(self):
+        """B2: panic cancels the held mute; the channel is reported open;
+        nothing is sent while panic is on; after it, one retry mutes it."""
+        async def go():
+            ctrl, store, link = make()
+            await gaben_running(store)
+            with fast_retry():
+                await ctrl.group_set("speech", False, hold={3: 0.1})
+                n = len(link.sent)
+                ctrl.enabled = False
+                open_panic = await ctrl.held_open()
+                await asyncio.sleep(0.3)
+                during = link.sent[n:]
+                ctrl.enabled = True
+                await asyncio.sleep(0.2)
+                return open_panic, during, link.sent[n:], await ctrl.held_open()
+        open_panic, during, after, open_after = asyncio.run(go())
+        self.assertEqual([(o["channel"], o["kind"], o["retry"]) for o in open_panic], [(3, "cancelled", "waiting")])
+        self.assertEqual(during, [], "never while panic is on")
+        self.assertEqual(after, [mute(3)], "one retry once sending is on again")
+        self.assertEqual(open_after, [])
+
+    def test_panic_released_early_still_waits_for_the_fade(self):
+        async def go():
+            ctrl, store, link = make()
+            await gaben_running(store)
+            with fast_retry():
+                await ctrl.group_set("speech", False, hold={3: 0.5})
+                n = len(link.sent)
+                ctrl.enabled = False
+                await asyncio.sleep(0.1)
+                ctrl.enabled = True
+                await asyncio.sleep(0.25)
+                early = link.sent[n:]  # 0.35 s: the fade is not over yet
+                await asyncio.sleep(0.4)
+                return early, link.sent[n:]
+        early, later = asyncio.run(go())
+        self.assertEqual(early, [], "the retry never cuts the fade short")
+        self.assertEqual(later, [mute(3)])
+
+    def test_unknown_state_at_fire_time_retries_when_known(self):
+        async def go():
+            ctrl, store, link = make()
+            await gaben_running(store)
+            with fast_retry():
+                await ctrl.group_set("speech", False, hold={3: 0.1})
+                n = len(link.sent)
+                await observe(store, 3, None, LEVEL)  # mute state unknown when it is due
+                await asyncio.sleep(0.3)
+                waiting = await ctrl.held_open()
+                sent_while_unknown = link.sent[n:]
+                await observe(store, 3, False, LEVEL)  # known again (and still open)
+                await asyncio.sleep(0.2)
+                return waiting, sent_while_unknown, link.sent[n:], await ctrl.held_open()
+        waiting, unknown, after, open_after = asyncio.run(go())
+        self.assertEqual([(o["channel"], o["kind"], o["retry"]) for o in waiting], [(3, "failed", "waiting")])
+        self.assertEqual(unknown, [])
+        self.assertEqual(after, [mute(3)])
+        self.assertEqual(open_after, [])
+
+    def test_reconnect_retries_on_the_new_connection_values(self):
+        async def go():
+            ctrl, store, link = make()
+            await gaben_running(store)
+            with fast_retry():
+                await ctrl.group_set("speech", False, hold={3: 0.1})
+                n = len(link.sent)
+                link.session_epoch = time.monotonic()
+                await asyncio.sleep(0.3)
+                before = link.sent[n:]  # the old values do not count: nothing
+                for ch, muted in ((1, False), (2, False), (3, False), (4, True)):
+                    await observe(store, ch, muted, LEVEL)  # the new connection's dump
+                await asyncio.sleep(0.2)
+                return before, link.sent[n:]
+        before, after = asyncio.run(go())
+        self.assertEqual(before, [])
+        self.assertEqual(after, [mute(3)])
+
+    def test_no_retry_after_a_newer_command(self):
+        async def go():
+            ctrl, store, link = make()
+            await gaben_running(store)
+            with fast_retry():
+                await ctrl.group_set("speech", False, hold={3: 0.1})
+                n = len(link.sent)
+                await observe(store, 3, False, None)  # fader unknown when it is due
+                await asyncio.sleep(0.25)
+                blocked = await ctrl.channel_set(3, False)  # someone wants it open: blocked (unknown), still newer
+                await observe(store, 3, False, LEVEL)
+                await asyncio.sleep(0.25)
+                open_ = await ctrl.held_open()
+                later = link.sent[n:]
+                now = await ctrl.channel_set(3, True)  # "Jetzt stummschalten": the normal guarded path
+                return blocked, open_, later, now, link.sent[n:], await ctrl.held_open()
+        blocked, open_, later, now, sent, open_after = asyncio.run(go())
+        self.assertFalse(blocked["ok"])
+        self.assertEqual([(o["channel"], o["retry"]) for o in open_], [(3, "newer command")], "still warned")
+        self.assertEqual(later, [], "no automatic mute after a newer command")
+        self.assertTrue(now["ok"])
+        self.assertEqual(sent, [mute(3)])
+        self.assertEqual(open_after, [])
+
+    def test_retry_only_within_its_window(self):
+        async def go():
+            ctrl, store, link = make()
+            await gaben_running(store)
+            with fast_retry(), patch.object(controller_module, "RETRY_WINDOW_SECONDS", 0.2):
+                await ctrl.group_set("speech", False, hold={3: 0.1})
+                n = len(link.sent)
+                link.connected = False
+                await asyncio.sleep(0.5)
+                link.connected = True
+                await asyncio.sleep(0.2)
+                return link.sent[n:], await ctrl.held_open()
+        sent, open_ = asyncio.run(go())
+        self.assertEqual(sent, [])
+        self.assertEqual([(o["channel"], o["retry"]) for o in open_], [(3, "expired")], "the warning stays")
+
+    def test_seen_muted_clears_the_warning(self):
+        async def go():
+            ctrl, store, link = make()
+            await gaben_running(store)
+            await ctrl.group_set("speech", False, hold={3: 0.1})
+            ctrl.enabled = False
+            had = len(await ctrl.held_open())
+            await observe(store, 3, True, LEVEL)  # muted on the console by hand
+            return had, await ctrl.held_open()
+        had, open_ = asyncio.run(go())
+        self.assertEqual((had, open_), (1, []))
+
+
 # -- a program row moving on from the Missionsgaben music ----------------------------
 
 MUSIC_PC = "192.168.188.20"
@@ -308,6 +520,31 @@ class RowTests(unittest.TestCase):
         self.assertEqual(status, 200)
         self.assertEqual(later, at_once, "panic: the held mute is not sent")
 
+    def test_state_shows_pending_and_open_held_mutes(self):
+        def panic(client):
+            pending = client.get("/state").json()["held_mutes"]
+            client.post("/panic/disable")
+            return pending, client.get("/state").json()
+        _answer, _at_once, _held, _later, _agents, (pending, state) = self.run_rows(then=panic)
+        self.assertEqual(list(pending), ["3"])
+        self.assertEqual(state["held_mutes"], {})
+        self.assertEqual([(o["channel"], o["kind"], o["reason"]) for o in state["held_open"]],
+                         [(3, "cancelled", "panic")])
+
+    def test_hold_errors_fall_back_to_muting_at_once(self):
+        """B4: working out the fade-out channels fails: the group still
+        unmutes and mutes the others at once, as before the feature."""
+        with patch("app.api.program.hold_for_row", side_effect=RuntimeError("broken profile")):
+            answer, at_once, held, later, _agents, _ = self.run_rows()
+        self.assertTrue(answer["areas"]["mixer"]["ok"], answer)
+        self.assertIn(mute(3), at_once)
+        self.assertEqual(held, {})
+
+    def test_one_held_log_per_advance(self):
+        with self.assertLogs("mixer.controller", "INFO") as logs:
+            self.run_rows()
+        self.assertEqual(len([r for r in logs.output if "HELD channel=3" in r]), 1, logs.output)
+
     def test_the_audio_keys_stop_waits_for_its_fade(self):
         def stop(client):
             before = client.get("/state").json()["held_mutes"]["3"]
@@ -317,6 +554,44 @@ class RowTests(unittest.TestCase):
         _answer, at_once, _held, later, _agents, (before, after) = self.run_rows(then=stop)
         self.assertGreaterEqual(after, before - 0.05, "a new fade started: still held to its end")
         self.assertEqual(later[len(at_once):], [mute(3)])
+
+
+class WarningPageTests(unittest.TestCase):
+    def test_the_page_warns_with_a_mute_now_key(self):
+        root = Path(__file__).resolve().parents[1] / "app" / "static"
+        html = (root / "index.html").read_text(encoding="utf-8")
+        js = (root / "js" / "app.js").read_text(encoding="utf-8")
+        css = (root / "css" / "app.css").read_text(encoding="utf-8")
+        self.assertIn('id="held-open-banner"', html)
+        self.assertIn("renderHeldOpen(state.data.held_open", js)
+        self.assertIn("noch offen", js)
+        self.assertIn("Jetzt stummschalten", js)
+        self.assertIn('api("POST", `/channels/${ch}/mute`)', js, "the normal guarded path")
+        self.assertIn("min-height: 44px", css.split(".held-open-line button {", 1)[1].split("}", 1)[0])
+
+
+class ConfigLoadTests(unittest.TestCase):
+    def test_bad_mixer_channels_in_config_yaml_are_logged_and_left_out(self):
+        text = (
+            "mixer:\n  max_channels: 4\n"
+            "desktop_display:\n  enabled: true\n  profiles:\n"
+            f"    gaben:\n      title: Missionsgaben\n      kind: audio\n      path: 'C:\\Musik\\gaben.mp3'\n"
+            f"      target_ip: {MUSIC_PC}\n      fade: true\n      mixer_channels: [3, 'x', 0, true, 4000, 9]\n"
+            f"    bild:\n      title: Bild\n      kind: image\n      path: 'C:\\b.png'\n"
+            f"      target_ip: {MUSIC_PC}\n      mixer_channels: [2]\n"
+        )
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "config.yaml"
+            path.write_text(text, encoding="utf-8")
+            with self.assertLogs("mixer.config", "WARNING") as logs:
+                cfg = load_config(path)
+        profiles = cfg.desktop_display.profiles
+        self.assertEqual(profiles["gaben"].mixer_channels, [3, 9], "the service still starts")
+        self.assertEqual(profiles["bild"].mixer_channels, [], "only audio keys")
+        joined = "\n".join(logs.output)
+        self.assertIn("invalid mixer_channels ['x', 0, True, 4000] ignored", joined)
+        self.assertIn("not audio", joined)
+        self.assertIn("[9] are not on the mixer", joined)
 
 
 class ProfileFieldTests(unittest.TestCase):

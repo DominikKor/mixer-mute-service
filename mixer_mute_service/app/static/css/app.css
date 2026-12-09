@@ -347,6 +347,21 @@ dialog.settings-dialog { width: min(1180px, calc(100vw - 32px)); }
 }
 .reload-banner[hidden] { display: none; }
 .reload-banner button { min-height: 44px; min-width: 44px; }
+/* A channel still open because its held mute (music fade-out) did not go out. */
+.held-open-banner {
+  position: fixed; left: 50%; bottom: 16px; transform: translateX(-50%); z-index: 52;
+  display: flex; flex-direction: column; gap: 8px; width: max-content; max-width: min(640px, calc(100vw - 32px));
+  padding: 10px 10px 10px 16px; border-radius: 8px;
+  background: var(--panel2); border: 2px solid var(--red); color: var(--text);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, .45);
+}
+.held-open-banner[hidden] { display: none; }
+.reload-banner:not([hidden]) ~ .held-open-banner { bottom: 84px; }
+.held-open-line { display: flex; align-items: center; gap: 12px; }
+.held-open-text { flex: 1 1 auto; min-width: 0; }
+.held-open-text strong { display: block; }
+.held-open-text span { display: block; font-size: 13px; color: var(--muted); }
+.held-open-line button { flex: 0 0 auto; min-height: 44px; min-width: 44px; white-space: nowrap; }
 .toast-wrap {
   position: fixed; right: 16px; bottom: 16px; z-index: 50;
   display: flex; flex-direction: column; align-items: flex-end; gap: 8px; max-width: calc(100vw - 32px);

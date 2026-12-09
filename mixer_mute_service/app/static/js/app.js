@@ -77,6 +77,65 @@ async function refresh({ light = false } = {}) {
   if (stateOk) await bootstrapPersonsFromBackend();
   renderChannels(LAST_STATE);
   renderPersons();
+  if (stateOk) renderHeldOpen(state.data.held_open || []);
+}
+
+// ---- A held mute that did not go out ---------------------------------------
+// Music fading out keeps its mixer channel open until the fade is over
+// (app/fade_mutes.py). If that mute was cancelled (panic) or could not be
+// sent (reconnect, channel state unknown), the channel may still be open:
+// warned here until it is seen muted or a newer command for it was sent.
+// "Jetzt stummschalten" goes the normal guarded way (POST /channels/N/mute).
+function heldOpenReason(entry) {
+  const r = String(entry.reason || "");
+  if (entry.kind === "cancelled" || /panic/i.test(r)) return "Ausblenden abgebrochen: Panic";
+  if (/renewed/.test(r)) return "Ausblenden abgebrochen: Pult neu verbunden";
+  if (/connection|link stale|no data/.test(r)) return "Ausblenden abgebrochen: keine Verbindung zum Pult";
+  if (/send failed|internal error/.test(r)) return "Ausblenden abgebrochen: Senden fehlgeschlagen";
+  return "Ausblenden abgebrochen: Kanalzustand unbekannt";
+}
+
+const HELD_OPEN_RETRY = {
+  waiting: "Wird einmal automatisch stummgeschaltet, sobald das sicher geht.",
+  "newer command": "Kein automatisches Stummschalten: am Kanal wurde inzwischen geschaltet.",
+  failed: "Automatisches Stummschalten hat nicht geklappt.",
+  expired: "Kein automatisches Stummschalten mehr.",
+};
+
+function renderHeldOpen(list) {
+  const box = $("held-open-banner");
+  const key = JSON.stringify(list.map(e => [e.channel, e.kind, e.reason, e.retry]).concat([SERVICE_ENABLED]));
+  if (box.dataset.key === key) return;  // unchanged: a tap in progress is never replaced
+  box.dataset.key = key;
+  box.replaceChildren();
+  box.hidden = !list.length;
+  for (const entry of list) {
+    const ch = Number(entry.channel);
+    const info = (LAST_STATE && LAST_STATE.channels && LAST_STATE.channels[String(ch)]) || {};
+    const name = info.name && info.name !== `Channel ${ch}` ? ` (${info.name})` : "";
+    const line = document.createElement("div");
+    line.className = "held-open-line";
+    line.innerHTML = `<div class="held-open-text"><strong></strong><span></span></div>`;
+    line.querySelector("strong").textContent = `Kanal ${ch}${name} noch offen (${heldOpenReason(entry)})`;
+    line.querySelector("span").textContent = HELD_OPEN_RETRY[entry.retry] || "";
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "danger";
+    button.textContent = "Jetzt stummschalten";
+    button.disabled = SERVICE_ENABLED === false;
+    if (button.disabled) button.title = "Panic: Senden ist gesperrt";
+    button.addEventListener("click", async () => {
+      button.disabled = true;
+      const r = await api("POST", `/channels/${ch}/mute`);
+      if (!r.ok || (r.data && r.data.ok === false)) {
+        toast(`Kanal ${ch} nicht stummgeschaltet: ${(r.data && r.data.reason) || "Fehler"}`, false);
+        button.disabled = false;
+      }
+      refresh({ light: true });
+    });
+    line.appendChild(button);
+    box.appendChild(line);
+  }
 }
 
 // ---- Polling ------------------------------------------------------------------
