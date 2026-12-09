@@ -200,6 +200,9 @@ async def show_profile(request: Request, profile_id: str) -> Result:
     except AgentError as exc:
         if exc.agent_status == 503:
             return {"ok": False, "reason": await _no_file_reason(request, profile, payload["path"])}, 502
+        refused = _refused_shortcut(exc)
+        if refused:
+            return {"ok": False, "reason": refused}, 422
         return exc.answer(), exc.status
     if document and answer.get("ok") is not False:
         # Shown page by page by the agent: paging goes there (app/documents.py).
@@ -208,6 +211,16 @@ async def show_profile(request: Request, profile_id: str) -> Result:
         # Its .url points to the clock page: from now on the agent's own clock.
         await _switch_to_clock(request, profile_id, profile)
     return answer, 200
+
+
+SHORTCUT_REFUSED = ("Die Verknüpfung (.url) zeigt auf keine Webseite (http/https); der Display Service "
+                    "öffnet sie aus Sicherheitsgründen nicht.")
+
+
+def _refused_shortcut(exc: AgentError) -> Optional[str]:
+    """The agent refused a .url that holds no http(s) link (422): why, for the page."""
+    reason = (exc.body or {}).get("reason") if exc.agent_status == 422 else None
+    return SHORTCUT_REFUSED if reason == "the shortcut holds no http(s) link" else None
 
 
 async def _switch_to_clock(request: Request, profile_id: str, profile) -> bool:
@@ -387,6 +400,9 @@ async def run_via(request: Request, value: str) -> Result:
                 return {"ok": False, "reason": agent_reason, "file": name, "profile": profile_id}, 502
             return {"ok": False, "reason": await no_file_reason(request, profile.target_ip, path),
                     "file": name, "profile": profile_id}, 502
+        refused = _refused_shortcut(exc)
+        if refused:
+            return {"ok": False, "reason": refused, "file": name, "profile": profile_id}, 422
         return {**exc.answer(), "file": name, "profile": profile_id}, exc.status
     log.info("FILE %s %s via %s on %s", "play" if kind == "audio" else "open", path, profile_id, profile.target_ip)
     result = {"ok": answer.get("ok", True) is not False, "file": name, "kind": kind,

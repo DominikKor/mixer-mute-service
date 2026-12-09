@@ -144,15 +144,22 @@ def remove_stale_folders(base: Path, keep: Path, now: float | None = None) -> li
     return removed
 
 
-# The browser processes started with this profile folder, as Windows lists
-# them (the folder goes in through an environment variable, never into the
-# script text).
-_FOLDER_PROCESSES_SCRIPT = r"""
-$folder = $env:MIXER_BROWSER_FOLDER.TrimEnd('\')
+# Every Edge / Chrome process with its command line, one "pid<TAB>command
+# line" per line; which of them use a folder is decided here (uses_folder),
+# so the script takes no input at all.
+_BROWSER_PROCESSES_SCRIPT = r"""
 Get-CimInstance Win32_Process -Filter "Name = 'msedge.exe' OR Name = 'chrome.exe'" |
-    Where-Object { $_.CommandLine -and $_.CommandLine.IndexOf("--user-data-dir=$folder", [StringComparison]::OrdinalIgnoreCase) -ge 0 } |
-    ForEach-Object { $_.ProcessId }
+    Where-Object { $_.CommandLine } |
+    ForEach-Object { "$($_.ProcessId)`t$($_.CommandLine)" }
 """
+
+
+def uses_folder(command_line: str, folder: Path) -> bool:
+    """The command line names exactly this profile folder: the folder ends
+    there (a quote, whitespace or the end follows), so the key "uhr" never
+    matches the folder of "uhrzeit"."""
+    pattern = r'--user-data-dir="?' + re.escape(str(folder).rstrip("\\/")) + r'[\\/]?(?:["\s]|$)'
+    return re.search(pattern, command_line, re.IGNORECASE) is not None
 
 
 def processes_using_folder(folder: Path, run=None) -> list:
@@ -162,16 +169,19 @@ def processes_using_folder(folder: Path, run=None) -> list:
     if os.name != "nt" and run is None:
         return []
     run = run or subprocess.run
-    encoded = base64.b64encode(_FOLDER_PROCESSES_SCRIPT.encode("utf-16-le")).decode("ascii")
+    encoded = base64.b64encode(_BROWSER_PROCESSES_SCRIPT.encode("utf-16-le")).decode("ascii")
     try:
         finished = run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass",
-                        "-EncodedCommand", encoded], env={**os.environ, "MIXER_BROWSER_FOLDER": str(folder)},
-                       stdin=subprocess.DEVNULL, capture_output=True, timeout=20,
+                        "-EncodedCommand", encoded], stdin=subprocess.DEVNULL, capture_output=True, timeout=20,
                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     except (OSError, subprocess.SubprocessError):
         return []
-    text = (finished.stdout or b"").decode("utf-8", "replace")
-    return sorted({int(line) for line in text.split() if line.strip().isdigit()})
+    found = set()
+    for line in (finished.stdout or b"").decode("utf-8", "replace").splitlines():
+        pid, _sep, command_line = line.strip().partition("\t")
+        if pid.isdigit() and uses_folder(command_line, folder):
+            found.add(int(pid))
+    return sorted(found)
 
 
 def end_processes(pids, run=None) -> list:

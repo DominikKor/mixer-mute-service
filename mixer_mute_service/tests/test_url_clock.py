@@ -123,16 +123,29 @@ class BrowserTests(unittest.TestCase):
             self.assertEqual(sorted(p.name for p in base.iterdir()), ["neu", "seite"], "never the one in use")
 
     def test_browsers_still_using_a_folder(self):
+        from pathlib import PureWindowsPath
+
+        base = r"C:\Users\eweah\AppData\Local\MixerMuteDisplayAgent\browser"
+        uhr = PureWindowsPath(base, "uhr")
+        listed = "\r\n".join([
+            "4711\t" + rf'"C:\Edge\msedge.exe" "--user-data-dir={base}\uhr" --kiosk https://x.org/',
+            "4712\t" + rf'C:\Edge\msedge.exe --type=renderer --user-data-dir="{base}\uhr" --lang=de',
+            "815\t" + rf'"C:\Edge\msedge.exe" "--user-data-dir={base}\uhrzeit" --kiosk https://y.org/',
+            "816\t" + rf'"C:\Edge\msedge.exe" "--user-data-dir={base}\uhr-2" --kiosk',
+            "900\t" + rf'C:\Edge\msedge.exe --user-data-dir={base}\UHR',
+            "junk line",
+        ]).encode()
         seen = {}
 
         def run(command, **kwargs):
-            seen.update(command=command, env=kwargs["env"])
-            return SimpleNamespace(stdout=b"4711\r\n815\r\n4711\r\n", returncode=0)
+            seen.update(command=command, kwargs=kwargs)
+            return SimpleNamespace(stdout=listed, returncode=0)
 
-        folder = Path(r"C:\Users\eweah\AppData\Local\MixerMuteDisplayAgent\browser\seite'; Stop-Computer; '")
-        self.assertEqual(webpage.processes_using_folder(folder, run=run), [815, 4711])
-        self.assertEqual(seen["env"]["MIXER_BROWSER_FOLDER"], str(folder))
-        self.assertNotIn("Stop-Computer", " ".join(seen["command"]), "never inside the script")
+        self.assertEqual(webpage.processes_using_folder(uhr, run=run), [900, 4711, 4712],
+                         "ending key uhr never hits uhrzeit or uhr-2 (another page on another monitor)")
+        self.assertNotIn("env", seen["kwargs"], "the script takes no input at all")
+        self.assertFalse(webpage.uses_folder(rf"--user-data-dir={base}\uhrzeit", uhr))
+        self.assertTrue(webpage.uses_folder(rf'--user-data-dir="{base}\uhr\" --x', uhr))
         killed = []
         self.assertEqual(webpage.end_processes([815], run=lambda command, **k: killed.append(command)), [815])
         self.assertEqual(killed[0][:5], ["taskkill", "/PID", "815", "/T", "/F"])
@@ -343,6 +356,7 @@ class AgentDisplayRequestTests(unittest.TestCase):
             with self.assertLogs(agent.logger, "WARNING"):
                 status, answer, jobs = self.post({**PROFILE, "id": "boese", "path": str(shortcut)})
             self.assertEqual((status, answer["ok"], jobs), (422, False, []), "never opened with the default app")
+            self.assertEqual(answer["reason"], "the shortcut holds no http(s) link")
 
     def test_info_names_the_features(self):
         self.assertEqual(set(agent.FEATURES), {"clock", "web"})
@@ -500,6 +514,20 @@ class ServiceTests(unittest.TestCase):
             client.post("/desktop/uhrzeit/open")
             self.assertEqual(client.app.state.cfg.desktop_display.profiles["uhrzeit"].path, UHR_URL,
                              "another page stays a link (it opens in the browser window)")
+
+    def test_a_refused_shortcut_says_why(self):
+        import urllib.error
+
+        def post(url, _token, payload, _timeout):
+            if url.endswith("/display"):
+                raise urllib.error.HTTPError(url, 422, "x", {}, __import__("io").BytesIO(
+                    b'{"ok": false, "reason": "the shortcut holds no http(s) link"}'))
+            return {"ok": True}
+
+        with app_client(PROFILES, env=ENV) as (client, _folder), patch("app.display_agent._post", post):
+            answer = client.post("/desktop/uhrzeit/open")
+            self.assertEqual(answer.status_code, 422)
+            self.assertIn("zeigt auf keine Webseite", answer.json()["reason"])
 
     def test_profiles_with_the_clock_or_a_link(self):
         with app_client(PROFILES, env=ENV) as (client, _folder):
