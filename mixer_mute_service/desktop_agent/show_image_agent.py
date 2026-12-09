@@ -3137,10 +3137,10 @@ SLIDE_MIN_PX = 40
 # in the room left under the centred text, which never moves for it.
 PREVIEW_SCALE, PREVIEW_MIN, PREVIEW_GAP, PREVIEW_MIX = 0.5, 20, 0.5, 0.45
 # The song's number under the title on the title slide ("subtitle", e.g.
-# "GHS 440"): half the title's size, the text colour a little toward the
-# background, SUBTITLE_GAP of the title's size below it; centred together
+# "GHS 440"): 3/4 of the title's size, the text colour only a little toward
+# the background, SUBTITLE_GAP of the title's size below it; centred together
 # with the title (app/slide_layout.py counts its height).
-SUBTITLE_SCALE, SUBTITLE_GAP, SUBTITLE_MIX = 0.5, 0.4, 0.7
+SUBTITLE_SCALE, SUBTITLE_GAP, SUBTITLE_MIX = 0.75, 0.35, 0.85
 
 
 def _subtitle_height(px: float, subtitle: bool) -> float:

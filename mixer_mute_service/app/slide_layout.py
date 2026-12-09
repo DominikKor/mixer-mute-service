@@ -20,8 +20,11 @@ Rules, per screen:
 4. The readable minimum (SLIDE_MIN_PX) is the floor: a verse that does not
    fit even then is drawn alone at that size, cut at the bottom and marked
    "overflow" (the page shows "zu lang"); it does not pull the song down.
-   The title slide does not pull the song down either: a title too long
-   for the song's size gets its own smaller one.
+   The title slide does not pull the song down either (rule 5).
+5. The title slide has its own, larger size: TITLE_SCALE times the set
+   size, in at most TITLE_LINES lines; a title too long for that gets
+   smaller, in two lines down to the set size, below that in more lines
+   (title_size()).
 
 Several screens: every screen shows the same slides (one per verse); each
 gets its own one size for them.
@@ -32,8 +35,8 @@ kept per Metrics object (options_memo, lines_memo): 300 long verses on three
 screens take about half a second, and a second time a few milliseconds.
 
 The title slide may carry the song's number under the title ("GHS 440",
-SlideInput.subtitle): one line at SUBTITLE_SCALE of the title's size, a
-little muted, SUBTITLE_GAP of the title's size below it; title and number
+SlideInput.subtitle): one line at SUBTITLE_SCALE of the title's size, only
+a little muted (to read from the back), SUBTITLE_GAP of the title's size below it; title and number
 are centred together, and the number's height counts when the title's size
 is chosen (subtitle_height()).
 
@@ -61,10 +64,14 @@ SIZE_STEP = 0.94
 # Next-slide preview: half the text size, at least PREVIEW_MIN px on 1080
 # lines, under the text with a gap of half a line.
 PREVIEW_SCALE, PREVIEW_MIN, PREVIEW_GAP = 0.5, 20, 0.5
-# The song's number under the title on the title slide ("GHS 440"): half
-# the title's size, the text colour a little toward the background, a gap of
-# SUBTITLE_GAP of the title's size above it.
-SUBTITLE_SCALE, SUBTITLE_GAP, SUBTITLE_MIX = 0.5, 0.4, 0.7
+# The title slide (rule 5): the title at TITLE_SCALE times the set size, in
+# at most TITLE_LINES lines.
+TITLE_SCALE, TITLE_LINES = 1.5, 2
+# The song's number under the title on the title slide ("GHS 440"): 3/4 of
+# the title's size (larger than the lyrics: readable from the back), the text
+# colour only a little toward the background, a gap of SUBTITLE_GAP of the
+# title's size above it.
+SUBTITLE_SCALE, SUBTITLE_GAP, SUBTITLE_MIX = 0.75, 0.35, 0.85
 
 REPEAT_OPEN, REPEAT_CLOSE = "|:", ":|"
 # Widths are measured at this size and scaled (fonts scale linearly).
@@ -436,30 +443,52 @@ def preview_layout(metrics: Metrics, lines: List[str], next_text: str, px: float
     return {"px": pp, "lines": wrapped[:count]} if count >= 1 else None
 
 
+def title_size(metrics: Metrics, slide: SlideInput, max_px: float, min_px: float,
+               box_w: float, box_h: float):
+    """(px, lines) of the title slide, or None when it does not fit even at
+    min_px (rule 5): the largest size from TITLE_SCALE times the set size
+    down to the set size at which the title fits in TITLE_LINES lines (with
+    the number under it); else the largest down to min_px in any lines."""
+    sizes = _sizes(TITLE_SCALE * max_px, min_px)
+    subtitle = bool(slide.subtitle)
+    for px in [px for px in sizes if px > max_px + 1e-9] + [max_px]:
+        height = box_h - subtitle_height(px, subtitle)
+        lines = slide_lines(metrics, slide.text, px, box_w, min(height, TITLE_LINES * px * SLIDE_LINE))
+        if len(lines) <= TITLE_LINES and _fits(lines, px, height):
+            return px, lines
+    px = _best_size(metrics, slide.text, [px for px in sizes if px < max_px - 1e-9], box_w, box_h, subtitle)
+    if px is None:
+        return None
+    return px, slide_lines(metrics, slide.text, px, box_w, box_h - subtitle_height(px, subtitle))
+
+
 def lay_out(screen: Screen, slides: List[SlideInput], set_px: float, previews: List[str]) -> ScreenLayout:
     """The song's slides on this screen, all at one size: the largest from
     the set size down to the readable minimum at which every verse fits on
     its slide (rule 2). A verse that does not fit even at the minimum is
-    drawn alone at it, cut ("overflow"), and the title slide gets its own
-    smaller size where its title needs one: neither pulls the song down
-    (rule 4).
+    drawn alone at it, cut ("overflow"); it does not pull the song down
+    (rule 4). The title slide has its own size (rule 5).
     previews: per slide the text of the next-slide preview ("" for none)."""
     metrics = screen.metrics
     max_px, min_px = _limits(screen, set_px)
     sizes = _sizes(max_px, min_px)
     boxes = [slide_box(screen.width, screen.height, s.title, s.copyright) for s in slides]
-    own = [_best_size(metrics, s.text, sizes, *box, subtitle=bool(s.subtitle)) for s, box in zip(slides, boxes)]
+    own = [None if s.title_slide else _best_size(metrics, s.text, sizes, *box, subtitle=bool(s.subtitle))
+           for s, box in zip(slides, boxes)]
     core = [px for px, s in zip(own, slides) if px is not None and not s.title_slide]
     song_px = min(core) if core else None
     out = ScreenLayout(screen.width, screen.height, song_px)
     for slide, box, best, upcoming in zip(slides, boxes, own, previews):
-        if best is None:
-            px = min_px
-        elif song_px is None or best < song_px:
-            px = best
+        if slide.title_slide:
+            title = title_size(metrics, slide, max_px, min_px, *box)
+            best = title and title[0]
+            px, lines = title or (min_px, None)
+        elif best is None:
+            px, lines = min_px, None
         else:
-            px = song_px
-        lines = slide_lines(metrics, slide.text, px, box[0], box[1] - subtitle_height(px, bool(slide.subtitle)))
+            px, lines = (best if song_px is None or best < song_px else song_px), None
+        if lines is None:
+            lines = slide_lines(metrics, slide.text, px, box[0], box[1] - subtitle_height(px, bool(slide.subtitle)))
         out.slides.append({
             "px": px, "lines": lines, "overflow": best is None,
             "preview": preview_layout(metrics, lines, upcoming, px, box[0], box[1], screen.height),
