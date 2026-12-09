@@ -33,7 +33,7 @@ from app import songs
 from app.config import MAX_DESKTOP_MONITORS
 from app.songs import SongService, SongTarget
 from desktop_agent import webpage
-from tests.helpers import require_tk
+from tests.helpers import make_tk_root, require_tk
 from tests.test_multi_monitor import FakeIpc, Process, end_watched_players
 
 tkinter = require_tk()
@@ -237,13 +237,8 @@ class AgentTests(unittest.TestCase):
 
     # -- clock and images: a missing further monitor -------------------------
     def test_clock_and_image_skip_a_missing_further_monitor(self):
-        try:
-            root = tkinter.Tk()
-        except tkinter.TclError:
-            self.skipTest("no display here")
+        root = make_tk_root(self)
         root.withdraw()
-        self.addCleanup(gc.collect)   # freed here, on the Tk thread
-        self.addCleanup(root.destroy)
 
         def window(monitor, _fullscreen):
             if monitor == 3:
