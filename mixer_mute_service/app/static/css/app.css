@@ -830,16 +830,15 @@ button.program-hide[aria-pressed="true"] { color: #ffbf4d; border-color: #4a3410
 .program-table td.pc-person { grid-area: 2 / 3; }
 .program-table td.pc-group { grid-area: 2 / 4; }
 .program-table td.pc-light { grid-area: 2 / 5 / 3 / 7; }
-/* Liedtext (the song) and Beamer (hide / unhide, before the steps), then the
-   Desktop steps over the whole width (they run in order: keys, freeze,
-   Liedtext), then the camera presets. */
-.program-table td.pc-lyrics { grid-area: 3 / 1 / 4 / 4; }
-.program-table td.pc-beamer { grid-area: 3 / 4 / 4 / 7; }
+/* Beamer (hide / unhide, before the steps) beside the Bibelverse (shown
+   through the row's Desktop keys), then the Desktop steps over the whole
+   width (they run in order: keys, freeze, Liedtext with its song), then the
+   camera presets. */
+.program-table td.pc-beamer { grid-area: 3 / 1 / 4 / 4; }
+.program-table td.pc-bible { grid-area: 3 / 4 / 4 / 7; }
 .program-table td.pc-desktop { grid-area: 4 / 1 / 5 / 7; }
 .program-table td.pc-camera { grid-area: 5 / 1 / 6 / 7; }
-/* Bibelverse (shown through the row's Desktop keys): the last line */
-.program-table td.pc-bible { grid-area: 6 / 1 / 7 / 7; }
-.program-table [hidden], .song-picker[hidden] { display: none !important; }
+.program-table [hidden] { display: none !important; }
 /* Shortcut dialog: the same fields without time and person */
 dialog.shortcut-dialog { width: min(1000px, calc(100vw - 32px)); }
 .program-table.shortcut-table tr {
@@ -944,21 +943,6 @@ dialog.shortcut-dialog { width: min(1000px, calc(100vw - 32px)); }
   font: 700 17px/1 var(--mono); text-align: center; letter-spacing: .04em;
   background: var(--lcd-bg); box-shadow: var(--lcd-shadow); text-shadow: var(--lcd-glow);
 }
-/* Playback / Übersetzung / Liedtext: small keys to choose (Liedtext: a song
-   or a file), then what was chosen with ✕ on the right to remove it. */
-.program-action-link { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; min-width: 0; align-items: start; }
-.program-action-link > * { grid-column: 1; }
-.program-action-link > .program-action-clear { grid-column: 2; grid-row: 1; }
-.program-action-link input { font-size: 12px; }
-.program-action-choose { display: flex; flex-wrap: wrap; gap: 6px; }
-.program-table button.program-icon-btn {
-  display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px; font-size: 12px; font-weight: 700;
-}
-.program-table button.program-action-clear {
-  display: grid; place-items: center; width: 44px; height: 44px; padding: 0; color: #9aa3b0;
-}
-.program-action-current { display: flex; align-items: center; min-height: 44px; }
-.program-action-legacy { font: 600 12px/1.3 var(--mono); color: var(--lcd-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* A select with a single choice: a key that switches it on and off */
 .program-table button.program-single {
   display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 12px;
@@ -978,8 +962,10 @@ dialog.shortcut-dialog { width: min(1000px, calc(100vw - 32px)); }
 .program-desktop-chip.missing, .program-desktop-chip.warn { color: #ffbf4d; border-color: #4a3410; background: #1d1608; }
 /* Freeze, unfreeze, Liedtext: steps that are no Desktop key */
 .program-desktop-chip.pseudo { color: #e6f4f8; border-color: #08090b; background: linear-gradient(to bottom, #3b4049, #2b2f36); }
+/* The file key gives way before the step's name does (it shows the file's
+   name, the whole path in its title). */
 .program-table button.step-path {
-  min-height: 44px; max-width: 220px; margin-left: 8px; padding: 0 10px; font-size: 11px; font-weight: 600;
+  flex: 0 1 auto; min-width: 72px; min-height: 44px; max-width: 220px; margin-left: 8px; padding: 0 10px; font-size: 11px; font-weight: 600;
   color: inherit; background: rgba(0,0,0,.22); border: 1px solid rgba(0,0,0,.35); box-shadow: none;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
@@ -987,10 +973,27 @@ dialog.shortcut-dialog { width: min(1000px, calc(100vw - 32px)); }
   display: grid; place-items: center; flex-shrink: 0; width: 44px; height: 44px; padding: 0;
   color: inherit; background: none; border: none; box-shadow: none; opacity: .85;
 }
-.program-table select.step-profile { min-height: 44px; max-width: 220px; margin-left: 8px; }
+.program-table select.step-profile { flex: 0 1 auto; min-width: 96px; min-height: 44px; max-width: 220px; margin-left: 8px; }
 .step-path-editor { padding: 8px; border-radius: 6px; background: var(--lcd-bg); border: 1px solid #000; }
 .program-table button.step-path-done { flex: 0 0 auto; min-height: 44px; padding: 0 16px; }
-.program-desktop-chip-label { min-width: 0; font-size: 12px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The step's name: whole on one line where it fits, else on two (a long song
+   title on a narrow column); "…" only after the second line. */
+.program-desktop-chip-label {
+  min-width: 0; padding: 6px 0; font-size: 12px; font-weight: 700; line-height: 1.3; white-space: normal; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden;
+}
+/* Beside a file key the name keeps its width (up to 60 %): the file key shrinks. */
+.program-desktop-chip:has(> .step-path, > .step-profile) > .program-desktop-chip-label { flex-shrink: 0; max-width: 60%; }
+/* Liedtext: the label is the key that chooses the song (the song search) */
+.program-table button.song-step-pick {
+  display: flex; align-items: center; gap: 8px; min-width: 0; min-height: 44px; padding: 0; border: none; border-radius: 4px;
+  color: inherit; background: none; box-shadow: none; text-align: left; text-shadow: inherit;
+}
+.program-table button.song-step-pick svg { flex-shrink: 0; width: 16px; height: 16px; opacity: .85; }
+.program-table button.song-step-pick .program-desktop-chip-label { -webkit-line-clamp: 3; line-clamp: 3; }  /* a long title on ⅓ */
+.program-table button.song-step-pick:active:not(:disabled) { transform: none; box-shadow: none; }
+/* Liedtext without a song yet: a placeholder to tap */
+.program-desktop-chip.pseudo.song-empty { color: #9fdcf2; border: 1px dashed #3f8fb0; background: #121820; }
 .program-table button.program-desktop-remove {
   display: grid; place-items: center; flex-shrink: 0; width: 44px; height: 44px; padding: 0;
   color: inherit; background: none; border: none; box-shadow: none;
@@ -1116,12 +1119,6 @@ button.song-thumb.current { border-color: #3ee07f; box-shadow: 0 0 0 1px #3ee07f
   content: "zu lang"; position: absolute; left: 6px; top: 5px; z-index: 1; pointer-events: none;
   font: 800 10px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: #e0a03e;
 }
-/* Song choice in a program row and its search popover */
-button.song-pick-btn {
-  width: 100%; min-height: 44px; margin-bottom: 6px; padding: 4px 10px; text-align: left; font-size: 12px;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
-}
-button.song-pick-btn.empty { color: #7d8594; font-weight: 600; }
 /* New song dialog */
 dialog.new-song-dialog { width: min(760px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; }
 #ns-text { min-height: 200px; font: 14px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
@@ -1283,8 +1280,7 @@ button.program-go:disabled { opacity: .45; animation: none; }
   .program-table td.pc-beamer { grid-area: 3 / 3 / 4 / 5; }
   .program-table td.pc-desktop { grid-area: 4 / 1 / 5 / 5; }
   .program-table td.pc-camera { grid-area: 5 / 1 / 6 / 5; }
-  .program-table td.pc-lyrics { grid-area: 6 / 1 / 7 / 3; }
-  .program-table td.pc-bible { grid-area: 6 / 3 / 7 / 5; }
+  .program-table td.pc-bible { grid-area: 6 / 1 / 7 / 5; }
 }
 @container section (max-width: 999px) {
   /* Cameras: each camera's preset and scene on one line, the wait below */
@@ -1306,8 +1302,7 @@ button.program-go:disabled { opacity: .45; animation: none; }
   .program-table td.pc-beamer { grid-area: 4 / 2 / 5 / 4; }
   .program-table td.pc-desktop { grid-area: 5 / 1 / 6 / 4; }
   .program-table td.pc-camera { grid-area: 6 / 1 / 7 / 4; }
-  .program-table td.pc-lyrics { grid-area: 7 / 1 / 8 / 2; }
-  .program-table td.pc-bible { grid-area: 7 / 2 / 8 / 4; }
+  .program-table td.pc-bible { grid-area: 7 / 1 / 8 / 4; }
 }
 @container section (max-width: 559px) {
   /* ⅓: one field per line, the keys still beside the summary (a new
@@ -1325,8 +1320,7 @@ button.program-go:disabled { opacity: .45; animation: none; }
   .program-table td.pc-beamer { grid-area: 8 / 1 / 9 / 3; }
   .program-table td.pc-desktop { grid-area: 9 / 1 / 10 / 3; }
   .program-table td.pc-camera { grid-area: 10 / 1 / 11 / 3; }
-  .program-table td.pc-lyrics { grid-area: 11 / 1 / 12 / 3; }
-  .program-table td.pc-bible { grid-area: 12 / 1 / 13 / 3; }
+  .program-table td.pc-bible { grid-area: 11 / 1 / 12 / 3; }
   /* The summary: the time line above the title, so title and chips get the width */
   .program-table button.program-summary { grid-template-columns: minmax(0, 1fr) 24px; gap: 4px 6px; align-items: start; }
   .program-sum-when { grid-area: 1 / 1; display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; }

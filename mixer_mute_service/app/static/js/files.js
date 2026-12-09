@@ -79,10 +79,6 @@ function fileProfileOptions() {
   return PROGRAM_DESKTOP_PROFILES.map(profile => ({ value: profile.id, label: profileOutputLabel(profile) }));
 }
 
-// Show nothing for an action field (Playback, Übersetzung and a Liedtext file
-// are Desktop steps now; the Liedtext cell only chooses the song).
-function syncFileAction(_select) {}
-
 // A path typed or picked in a step's path editor: the step takes it.
 function commitFileAction(wrap) {
   if (wrap.classList.contains("step-path-editor")) commitStepPath(wrap);
@@ -210,5 +206,4 @@ $("fb-cancel").addEventListener("click", () => $("file-dialog").close());
 async function loadFileBrowseAvailable() {
   const result = await api("GET", "/files/browse-available");
   FILE_BROWSE_AVAILABLE = !!(result.ok && result.data.available);
-  document.querySelectorAll(".program-action-link").forEach(syncProgramAction);
 }
