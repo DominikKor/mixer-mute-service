@@ -963,12 +963,9 @@ button.ghost-add.program-add-row { width: 100%; min-height: 77px; margin-top: 8p
 .program-table tr.program-next {
   border-color: #0d2a4d; box-shadow: 0 0 0 1px rgba(79,156,255,.7), 0 0 18px rgba(79,156,255,.18), var(--panel-shadow);
 }
-/* The row before the running one (at the top of the list while it follows
-   the run) is dimmed a little, the rows done before it a little more. */
+/* The rows done before the running one are dimmed. */
 .program-table tr.program-done:not(.program-open) { opacity: .55; }
-.program-table tr.program-prev:not(.program-open) { opacity: .72; }
-.program-table tr.program-done:focus-within, .program-table tr.program-done:hover,
-.program-table tr.program-prev:focus-within, .program-table tr.program-prev:hover { opacity: 1; }
+.program-table tr.program-done:focus-within, .program-table tr.program-done:hover { opacity: 1; }
 .program-sum-state::before { content: "Uhrzeit"; }
 .program-draft-row .program-sum-state::before { content: "Neu"; color: #8fc2ff; }
 .program-current .program-sum-state::before { content: "● Läuft"; color: #7ff0a8; }
