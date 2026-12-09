@@ -7,7 +7,9 @@ Agents, players, browsers and windows are faked; nothing is started and no
 device is contacted."""
 
 import ctypes
+import subprocess
 import tempfile
+import threading
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
@@ -187,18 +189,40 @@ class Process:
 
     def __init__(self, command=None, **_kwargs):
         Process.count += 1
-        self.pid, self.command, self.ended = Process.count, command, False
+        self.pid, self.command, self.done = Process.count, command, threading.Event()
+
+    @property
+    def ended(self):
+        return self.done.is_set()
 
     def poll(self):
         return 0 if self.ended else None
 
     def terminate(self):
-        self.ended = True
+        self.done.set()
 
     kill = terminate
 
     def wait(self, timeout=None):
+        """Until it ends (as a real process: the agent's watcher waits here)."""
+        if not self.done.wait(timeout):
+            raise subprocess.TimeoutExpired("fake", timeout)
         return 0
+
+
+def end_watched_players():
+    """Every player still registered ends and the watcher threads finish:
+    none outlives the test (a thread ending later could free a test's Tk
+    window outside the Tk thread)."""
+    if tkinter is None:
+        return
+    with agent._opened_lock:
+        running = [*agent._video_processes.values(), *(p for ps in agent._mirror_processes.values() for p in ps)]
+    for process in running:
+        process.terminate()
+    for thread in threading.enumerate():
+        if thread.name.startswith("video-"):
+            thread.join(2)
 
 
 class FakeIpc:
@@ -233,6 +257,7 @@ class AgentPlayerTests(unittest.TestCase):
         self.reset()
 
     def reset(self):
+        end_watched_players()
         for table in (agent._video_processes, agent._video_ipc, agent._mirror_processes, agent._mirror_ipc,
                       agent._opened_windows, agent._unknown_windows, agent._cancelled, agent._closes,
                       agent._opened_stamps, agent._launching, agent._media_busy):
@@ -336,7 +361,7 @@ class AgentPlayerTests(unittest.TestCase):
                 patch.object(agent, "_allow_foreground"):
             agent._launch_web("edge.exe", "edge", "https://x.org/", page, set(),
                               popen=lambda command, **kw: started.append(Process(command)) or started[-1],
-                              remember=lambda *args: None, bounds_of=lambda m: (1920 * (m - 1), 0, 1920 * m, 1080),
+                              remember=lambda *args, **kwargs: None, bounds_of=lambda m: (1920 * (m - 1), 0, 1920 * m, 1080),
                               leftovers=lambda folder: [], end=lambda pids: [], monitor=3, mirror=True,
                               end_earlier=False)
             self.assertTrue(any(arg == f"--user-data-dir={Path(folder) / 'seite.m3'}" for arg in started[0].command))

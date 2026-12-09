@@ -882,6 +882,12 @@ Datei das kann. Videos, Webseiten und die Uhr auf mehreren Monitoren braucht
 einen Agent mit dem Merkmal `monitors` (`/info` „features“); ein älterer bekommt
 nur den ersten Monitor, und die Antwort (Toast) sagt „Nur auf Monitor N gezeigt …
 bitte über UPDATE aktualisieren“.
+Endet der erste mpv (beendet, abgestürzt), enden seine stummen Kopien mit ihm –
+nichts läuft ohne Ton und Steuerung weiter. Fehlt ein weiterer Monitor oder
+startet dort nichts, zeigen die anderen trotzdem (Video, Webseite, Uhr, Bild);
+fehlt der erste, wird wie bisher nichts gezeigt. Nur der erste Monitor holt sich
+den Vordergrund; jede mpv-Instanz schreibt ihr eigenes Log (`mpv-video.log`,
+`mpv-video-m2.log`, …).
 
 **Platzhalter `*` in Pfaden:** In allen Pfaden (Profile, Datei-Aktionen im
 Programm, Liederbibliothek) steht `*` fuer einen unbekannten Teil eines Namens,

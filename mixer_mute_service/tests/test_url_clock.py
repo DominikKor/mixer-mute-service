@@ -218,7 +218,7 @@ class AgentWebTests(unittest.TestCase):
         ended = []
         with patch.object(agent, "_allow_foreground"), self.assertLogs(agent.logger, "WARNING") as logs:
             agent._launch_web(BrowserTests.EDGE, "edge", PROFILE["path"], PROFILE, set(), popen=popen,
-                              remember=lambda *args: remembered.append(args),
+                              remember=lambda *args, **kwargs: remembered.append(args),
                               bounds_of={2: (1920, 0, 3840, 1080)}.get,
                               leftovers=lambda folder: [9999] if folder.name == "seite" else [], end=ended.extend)
         self.assertTrue(earlier.ended, "never two browsers for one profile (same profile folder)")

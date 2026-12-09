@@ -590,11 +590,23 @@ def _launch_web_on_monitors(browser: str, browser_kind: str, url: str, profile: 
     _end_earlier_web(profile["id"])
     monitors = profile["monitors"]
     results: list = [None] * len(monitors)
+    # The old folders are cleaned up once, before the starts, keeping every
+    # monitor's folder (a parallel start must not remove another's).
+    try:
+        base = web_profile_directory()
+        folders = [webpage.profile_folder(base, profile["id"], monitor if index else None)
+                   for index, monitor in enumerate(monitors)]
+        for folder in folders:
+            folder.mkdir(parents=True, exist_ok=True)
+            os.utime(folder)
+        _remove_stale_web_folders(base, folders)
+    except OSError:
+        logger.exception("Browser profile folders of profile=%s not cleaned up", profile["id"])
 
     def run(index: int, monitor: int) -> None:
         try:
             results[index] = launch(browser, browser_kind, url, profile, before, monitor=monitor,
-                                    mirror=index > 0, end_earlier=False, closes=closes)
+                                    mirror=index > 0, end_earlier=False, closes=closes, clean_up=False)
         except Exception:  # noqa: BLE001 - the other monitors still show it
             logger.exception("Web page profile=%s on monitor %s failed", profile["id"], monitor)
 
@@ -610,7 +622,8 @@ def _launch_web_on_monitors(browser: str, browser_kind: str, url: str, profile: 
 
 def _launch_web(browser: str, browser_kind: str, url: str, profile: dict, before: set, popen=None,
                 remember=None, bounds_of=None, leftovers=None, end=None, monitor: int | None = None,
-                mirror: bool = False, end_earlier: bool = True, closes: int | None = None) -> subprocess.Popen | None:
+                mirror: bool = False, end_earlier: bool = True, closes: int | None = None,
+                clean_up: bool = True) -> subprocess.Popen | None:
     """Start the browser for the page. Whatever still runs with the key's
     profile folder ends first: the earlier start of it, and a browser that
     survived a close or an agent restart. A new start would only hand the
@@ -643,42 +656,51 @@ def _launch_web(browser: str, browser_kind: str, url: str, profile: dict, before
         end(running)
     folder.mkdir(parents=True, exist_ok=True)
     os.utime(folder)  # in use: kept by the clean-up below
-    for removed in webpage.remove_stale_folders(base, folder):
-        logger.info("Browser profile folder %s not used for 30 days: removed", removed)
+    if clean_up:  # a start on several monitors cleans up once, before its starts
+        _remove_stale_web_folders(base, [folder])
     command = webpage.browser_command(browser, browser_kind, url, bounds, profile["fullscreen"], folder,
                                       muted=mirror)
     logger.info("Web page %s in %s on monitor %s %s: %s", url, browser_kind, monitor, bounds,
                 subprocess.list2cmdline(command))
-    _allow_foreground()
+    if not mirror:
+        _allow_foreground()  # only the first monitor's window comes to the front
     process = popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                     creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
     if not _register_process(profile_id, process, mirror, closes):
         return process
-    remember(profile_id, process.pid, before, bounds, profile["fullscreen"])
+    remember(profile_id, process.pid, before, bounds, profile["fullscreen"], front=not mirror)
     return process
+
+
+def _remove_stale_web_folders(base: Path, keep: list) -> None:
+    for removed in webpage.remove_stale_folders(base, keep):
+        logger.info("Browser profile folder %s not used for 30 days: removed", removed)
 
 
 def _register_process(profile_id: str, process, mirror: bool, closes: int | None = None) -> bool:
     """Note the key's mpv / browser (the first monitor's, or a further
-    one's). A further one whose key was closed meanwhile (POST /close while
-    it started; closes: _close_count() when the start began) ends at once:
-    False."""
+    one's). One whose key was closed meanwhile (POST /close while it
+    started; closes: _close_count() when the start began) ends at once:
+    False. Every instance is checked, the first monitor's too."""
     with _opened_lock:
-        if not mirror:
+        closed = closes is not None and _closes.get(profile_id, 0) != closes
+        if not mirror and not closed:
             _video_processes[profile_id] = process
             return True
-        if profile_id not in _cancelled and (closes is None or _closes.get(profile_id, 0) == closes):
+        if mirror and not closed and profile_id not in _cancelled:
             _mirror_processes.setdefault(profile_id, []).append(process)
             return True
     process.terminate()
-    logger.info("Profile %s closed while starting: pid=%s on a further monitor ended", profile_id, process.pid)
+    logger.info("Profile %s closed while starting: pid=%s on %s monitor ended", profile_id, process.pid,
+                "a further" if mirror else "its first")
     return False
 
 
 def _remember_web_window(profile_id: str, process_id: int, before: set, bounds, fullscreen: bool, find=None,
-                         timeout: float = 20.0) -> None:
+                         timeout: float = 20.0, front: bool = True) -> None:
     """Find the browser's window to remember it (keep, close), check it is on
-    its monitor, and bring a full-screen page to the front."""
+    its monitor, and bring a full-screen page to the front (front: the
+    first monitor's; a further monitor's copy is not)."""
     find = find or _find_window
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -688,7 +710,7 @@ def _remember_web_window(profile_id: str, process_id: int, before: set, bounds, 
             if _close_if_cancelled(profile_id):
                 return
             _web_on_monitor(hwnd, bounds)
-            if fullscreen:
+            if fullscreen and front:
                 _bring_to_front(hwnd, process_id)
             return
         time.sleep(0.25)
@@ -758,7 +780,7 @@ def _video_player(profile: dict, path: Path) -> str | None:
 
 
 def _video_command(mpv: str, path: Path, profile: dict, screen: int | None = None, ipc: str | None = None,
-                   muted: bool = False) -> list:
+                   muted: bool = False, log: str = "mpv-video.log") -> list:
     """mpv for a video on the profile's monitor (screen: mpv's number of it,
     mpv_screen()); it holds the last frame at the end (keep-open) until
     POST /close or the next start ends it. ipc: its control channel for the
@@ -770,7 +792,7 @@ def _video_command(mpv: str, path: Path, profile: dict, screen: int | None = Non
         # takes the focus on opening by its own default, --focus-on=open;
         # not named, since older mpv builds refuse options they do not know).
         "--ontop",
-        f"--title={profile['title']}", f"--log-file={agent_log_directory() / 'mpv-video.log'}",
+        f"--title={profile['title']}", f"--log-file={agent_log_directory() / log}",
     ]
     if screen is not None:
         command += [f"--screen={screen}"]
@@ -790,7 +812,7 @@ def _video_command(mpv: str, path: Path, profile: dict, screen: int | None = Non
 
 
 def _launch_video(mpv: str, path: Path, profile: dict, before: set, popen=None, remember=None,
-                  sync=None) -> list:
+                  sync=None, watch=None) -> list:
     """Start mpv for the video; an earlier one of the same profile ends
     first (a start by hand, a double press: never two players). With
     "monitors" one mpv per monitor, all started at once (see "several
@@ -822,14 +844,24 @@ def _launch_video(mpv: str, path: Path, profile: dict, before: set, popen=None, 
             logger.exception("Monitor %s for the video not found", monitor)
             screen, device = None, None
         address = _ipc_address()
-        command = _video_command(mpv, path, profile, screen, address, muted=index > 0)
+        # Each instance its own log (mpv-video.log, mpv-video-m2.log, ...).
+        command = _video_command(mpv, path, profile, screen, address, muted=index > 0,
+                                 log=f"mpv-video-m{monitor}.log" if index else "mpv-video.log")
         logger.info("Video %s in mpv on monitor %s (mpv screen %s, %s): %s", path, monitor, screen,
                     device or "no device name", subprocess.list2cmdline(command))
-        _allow_foreground()
-        process = popen(
-            command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
+        if index == 0:
+            _allow_foreground()  # only the first comes to the front
+        try:
+            process = popen(
+                command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+        except OSError:
+            if not index:
+                raise
+            logger.exception("Video profile=%s: mpv for monitor %s did not start; the others play", profile_id,
+                             monitor)
+            continue
         if not _register_process(profile_id, process, index > 0, closes):
             continue
         if index == 0:
@@ -841,6 +873,10 @@ def _launch_video(mpv: str, path: Path, profile: dict, before: set, popen=None, 
         started.append(process)
     if not started:
         return started
+    if len(started) > 1 and started[0] is _video_processes.get(profile_id):
+        # The copies follow the first one: when it ends (quit, crashed),
+        # they end too, never playing on without sound or control.
+        (watch or _watch_first_video)(profile_id, started[0])
     # Their windows are looked for at the same time; the first's comes to the front.
     threads = [threading.Thread(target=remember, args=(profile_id, process.pid, before),
                                 kwargs={"front": False}, daemon=True) for process in started[1:]]
@@ -852,6 +888,43 @@ def _launch_video(mpv: str, path: Path, profile: dict, before: set, popen=None, 
     if len(started) > 1:
         sync(profile_id)  # the further monitors at the first's place (best effort)
     return started
+
+
+def _watch_first_video(profile_id: str, process) -> threading.Thread:
+    """A thread that waits for the first monitor's mpv of a video on
+    several monitors and then ends its copies (_end_copies_of)."""
+    def wait() -> None:
+        try:
+            process.wait()
+        except Exception:  # noqa: BLE001 - not waited for: the media dock still ends them
+            logger.debug("Video profile=%s: first mpv not watched", profile_id, exc_info=True)
+            return
+        _end_copies_of(profile_id, process)
+
+    thread = threading.Thread(target=wait, daemon=True, name=f"video-{profile_id}")
+    thread.start()
+    return thread
+
+
+def _end_copies_of(profile_id: str, process) -> int:
+    """The first monitor's mpv (sound, media dock) has ended by itself:
+    its muted copies on further monitors end too. Nothing when it is no
+    longer the key's (closed, or a newer start with its own copies).
+    Returns how many copies were ended."""
+    with _opened_lock:
+        if _video_processes.get(profile_id) is not process:
+            return 0
+        _video_processes.pop(profile_id, None)
+        _video_ipc.pop(profile_id, None)
+        copies = _mirror_processes.pop(profile_id, [])
+        _mirror_ipc.pop(profile_id, None)
+    running = [copy for copy in copies if copy.poll() is None]
+    for copy in running:
+        copy.terminate()
+    if running:
+        logger.warning("Video profile=%s: the first monitor's mpv pid=%s ended; its %s copies ended too",
+                       profile_id, process.pid, len(running))
+    return len(running)
 
 
 def _remember_video_window(profile_id: str, process_id: int, before: set, find=None, timeout: float = 20.0,
@@ -2970,7 +3043,10 @@ def _media_players(only: str | None = None, window_pid=None) -> list:
     if playback is not None and playback.process.poll() is None and only in (None, playback.profile_id):
         players.append((playback.profile_id, "audio", None, playback.process, playback.address))
     with _opened_lock:
+        orphaned = []
         for media_id, (process, address, title) in list(_video_ipc.items()):
+            if _video_processes.get(media_id) is process and process.poll() is not None:
+                orphaned.append((media_id, process))  # ended by itself: its copies end below
             if _video_processes.get(media_id) is not process or process.poll() is not None:
                 del _video_ipc[media_id]  # ended, closed, or replaced by a newer start
             elif only in (None, media_id):
@@ -2978,6 +3054,8 @@ def _media_players(only: str | None = None, window_pid=None) -> list:
         videos = set(_video_ipc)
         windows = {media_id: set(handles) for media_id, handles in _opened_windows.items()
                    if media_id not in videos and only in (None, media_id)}
+    for media_id, process in orphaned:
+        _end_copies_of(media_id, process)
     for media_id, handles in windows.items():
         try:
             alive = any(window_pid(hwnd) == process_id for hwnd, process_id in handles)
@@ -3228,12 +3306,29 @@ def _shutdown_agent_pc() -> None:
             logger.exception("Could not start agent shutdown command %s", command[0])
 
 
+def _present_monitors(profile: dict, what: str, check=None) -> list:
+    """The profile's monitors that are there (check: raises for a missing
+    one). A further monitor that is missing is left out (logged), the
+    others still show it (as videos and web pages); the first one missing
+    raises as before."""
+    check = check or monitor_bounds
+    monitors = profile.get("monitors") or [profile["monitor"]]
+    check(monitors[0])
+    present = [monitors[0]]
+    for monitor in monitors[1:]:
+        try:
+            check(monitor)
+        except Exception:  # noqa: BLE001 - shown on the other monitors
+            logger.warning("%s profile=%s: monitor %s not found; not shown there", what, profile.get("id"), monitor)
+            continue
+        present.append(monitor)
+    return present
+
+
 def _show_image(root: tk.Tk, image_label: tk.Label, profile: dict) -> None:
     """Show the image on its monitor; with "monitors" the same image on each
     of them (the first in the main window, the others in extra windows)."""
-    monitors = profile.get("monitors") or [profile["monitor"]]
-    for monitor in monitors:  # all monitors present, or nothing is shown
-        monitor_bounds(monitor)
+    monitors = _present_monitors(profile, "Image")
     # The same further monitors: their windows stay (and show the next image
     # without disappearing in between).
     if ([getattr(window, "monitor", None) for window in _mirrors] != monitors[1:]
@@ -4639,10 +4734,10 @@ def _show_clock(root, profile: dict) -> None:
     """The clock on the profile's monitor (tk thread). Shown again in the
     same place it just runs on (no flicker)."""
     global _song_place
-    monitors = profile.get("monitors") or [profile["monitor"]]
-    monitor, fullscreen = monitors[0], profile["fullscreen"]
+    fullscreen = profile["fullscreen"]
+    monitors = _present_monitors(profile, "Clock", check=lambda other: _song_window(other, fullscreen))
+    monitor = monitors[0]
     width, height, x, y = _song_window(monitor, fullscreen)
-    # Every further monitor there, or the clock is not shown (as images).
     further = [(other, fullscreen, *_song_window(other, fullscreen)) for other in monitors[1:]]
     canvas = _clock_canvas(root)
     place = (monitor, fullscreen, width, height, x, y)

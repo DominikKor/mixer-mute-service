@@ -124,9 +124,11 @@ def profile_folder(base: Path, start_id: str, monitor: int | None = None) -> Pat
 FOLDER_KEEP_SECONDS = 30 * 86400  # a key's folder not used for this long is removed
 
 
-def stale_folders(base: Path, keep: Path, now: float | None = None) -> list:
-    """Profile folders of keys not used for FOLDER_KEEP_SECONDS (never keep)."""
+def stale_folders(base: Path, keep, now: float | None = None) -> list:
+    """Profile folders of keys not used for FOLDER_KEEP_SECONDS (never keep:
+    one folder or several, e.g. a key's folders for each of its monitors)."""
     now = time.time() if now is None else now
+    keep = {keep} if isinstance(keep, Path) else set(keep)
     try:
         entries = list(base.iterdir())
     except OSError:
@@ -134,14 +136,14 @@ def stale_folders(base: Path, keep: Path, now: float | None = None) -> list:
     stale = []
     for entry in entries:
         try:
-            if entry.is_dir() and entry != keep and now - entry.stat().st_mtime > FOLDER_KEEP_SECONDS:
+            if entry.is_dir() and entry not in keep and now - entry.stat().st_mtime > FOLDER_KEEP_SECONDS:
                 stale.append(entry)
         except OSError:
             continue
     return stale
 
 
-def remove_stale_folders(base: Path, keep: Path, now: float | None = None) -> list:
+def remove_stale_folders(base: Path, keep, now: float | None = None) -> list:
     removed = []
     for folder in stale_folders(base, keep, now):
         shutil.rmtree(folder, ignore_errors=True)
