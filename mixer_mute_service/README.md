@@ -360,7 +360,15 @@ nennt den Grund und einen Hinweis; ein Eintrag mit › fuehrt zum Bereich oder
 scrollt das Programm zum betroffenen Programmpunkt. Oben steht die
 Zusammenfassung („Alles startklar“ / „3 Warnungen, 1 Problem“) mit der Uhrzeit,
 **Nochmal prüfen** fragt erneut. Alle Bereiche laufen gleichzeitig mit eigenem
-Zeitlimit (je 4,5 s); jeder erscheint, sobald seine Antwort da ist.
+Zeitlimit (je 4,5 s); jeder erscheint, sobald seine Antwort da ist. Gleichzeitige
+Abfragen (zwei Geräte, Doppeltipp) teilen sich einen Lauf, dessen Ergebnis 2 s
+lang wieder ausgeliefert wird.
+
+Eine Prüfung, die **scheitert** (Zeitlimit, Fehler, keine Antwort vom Dienst),
+ist nie grau, sondern gelb: „… konnte nicht geprüft werden“ mit Grund.
+„Alles startklar“ (grün) heißt: nichts gelb oder rot **und** jeder Bereich hat
+geantwortet. Grau bleiben nur die Punkte, die sich grundsätzlich nur durch
+Handeln prüfen ließen (siehe unten).
 
 **Der Check liest nur.** Er schickt nichts ans Pult, schaltet keine OBS-Szene,
 aendert kein Licht und keinen Beamer und startet nichts auf den PCs. Er nutzt,
@@ -390,11 +398,13 @@ Display Service.
 
 ### Startklar-Check
 
-- `GET /preflight` – alle Bereiche: `{status, summary: {ok, warn, bad,
-  unchecked, text}, checked_at, duration_ms, areas: [{id, title, section,
-  status, items: [{id, status, title, detail, hint, section, row}]}]}`.
-  `status` ist `ok`, `warn`, `bad` oder `unchecked`; `section` ist der Bereich
-  der Seite, `row` ein Programmpunkt. Liest nur (siehe oben).
+- `GET /preflight` – alle Bereiche: `{status, complete, summary: {ok, warn,
+  bad, unchecked, text}, checked_at, duration_ms, areas: [{id, title, section,
+  status, answered, items: [{id, status, title, detail, hint, section, row,
+  failed?}]}]}`. `status` ist `ok`, `warn`, `bad` oder `unchecked`; `section`
+  ist der Bereich der Seite, `row` ein Programmpunkt. Eine gescheiterte Prüfung
+  ist `warn` mit `failed: true`, ihr Bereich `answered: false`, das Ganze
+  `complete: false`. Liest nur (siehe oben).
 - `GET /preflight?area=<id>` – nur ein Bereich (`mixer`, `program`, `obs`,
   `cameras`, `pcs`, `lights`, `service`); die Seite fragt alle gleichzeitig.
   Ein unbekannter Bereich gibt 404.

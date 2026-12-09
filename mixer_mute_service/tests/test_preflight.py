@@ -8,24 +8,39 @@
   Switch.GetStatus; nothing reaches the mixer, the beamer or a camera's
   VISCA commands. A non-Get OBS request is refused before it could leave.
 - ?area= runs one area; an unknown one is a 404.
+- A check that failed (time limit, error, no answer) is amber, never grey:
+  "Alles startklar" needs every area answered.
+- Presses at the same time share one run; its answer serves for 2 s.
+- The ArtPoll never holds the DMX send lock while it waits for the node.
+- Against a connected fake mixer (tools/fake_mixer.py on 127.0.0.1) the
+  mixer area is green and the mixer receives no command.
 
 No test here opens a network connection (tests/__init__.py guards that).
 """
 
 import asyncio
+import os
+import tempfile
+import threading
 import time
 import unittest
+from pathlib import Path
 from datetime import datetime
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import tests  # noqa: F401 - the network guard
-from tests.helpers import app_client
+from tests.helpers import app_client, no_mediamtx
 
 import app.display_agent as da
 import app.native_controls as nc
 from app import preflight as pf
 from app.bible import BibleError
+from app.config import Config
+from app.controller import Controller
+from app.groups import GroupStore
+from app.protocol import FrameEvent
+from app.state import StateStore
 
 
 def run(coro):
@@ -78,7 +93,7 @@ def mixer_state(connected=True, enabled=True, dumped=True, stale=False, blocked=
     controller = SimpleNamespace(enabled=enabled, global_block_reason=lambda: global_reason,
                                  send_block_reason=lambda ch, cs: "mute state unknown" if ch in blocked else None)
     cfg = SimpleNamespace(mixer=SimpleNamespace(ip="127.0.0.1", port=9, buses=[]),
-                          channel_label=lambda ch: f"Mic {ch}")
+                          channel_label=lambda ch: f"Mic {ch}", all_channels=lambda: [1, 2, 3, 4, 5])
     return SimpleNamespace(client=client, controller=controller, cfg=cfg, store=FakeStore(),
                            groups=FakeGroups(groups if groups is not None else {"Predigt": [1, 2], "Band": [3, 4, 5]}))
 
@@ -129,11 +144,65 @@ class MixerTests(unittest.TestCase):
         self.assertEqual(s["mixer-group-Predigt"], pf.OK)
         self.assertIn("Mic 4 (Kanal 4): Mute-Status unbekannt", by_id(items)["mixer-group-Band"]["detail"])
 
+    def test_lock_item_follows_the_channels(self):
+        # No global reason, but channels locked (e.g. after a reconnect without a dump):
+        # never "Keine Sperre".
+        some = by_id(run(pf.check_mixer(mixer_state(blocked={4}), ROWS)))["mixer-block"]
+        self.assertEqual(some["status"], pf.WARN)
+        self.assertEqual(some["title"], "1 Kanal gesperrt")
+        every = by_id(run(pf.check_mixer(mixer_state(blocked={1, 2, 3, 4, 5}), ROWS)))["mixer-block"]
+        self.assertEqual(every["status"], pf.BAD)
+        self.assertEqual(every["title"], "Alle Kanäle gesperrt")
+
     def test_unknown_group_is_red_with_row(self):
         items = run(pf.check_mixer(mixer_state(groups={"Predigt": [1]}), ROWS))
         band = by_id(items)["mixer-group-Band"]
         self.assertEqual(band["status"], pf.BAD)
         self.assertEqual(band["row"], "r2")
+
+
+class RealControllerMixerTests(unittest.TestCase):
+    """check_mixer against the real Controller.send_block_reason (app/controller.py)."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cfg = Config(mixer={"max_channels": 4}, safety={"group_send_delay_ms": 0})
+        self.store = StateStore()
+        self.link = SimpleNamespace(connected=True, session_epoch=time.monotonic() - 5, last_dump_ok_at=None,
+                                    link_stale=lambda: False, sent=[])
+        groups = GroupStore(Path(self.tmp.name) / "g.json", self.cfg.valid_channels(),
+                            {"Predigt": [1, 2], "Band": [3, 4]})
+        self.ctl = Controller(self.cfg, self.store, self.link, groups)
+        self.state = SimpleNamespace(client=self.link, controller=self.ctl, cfg=self.cfg, store=self.store,
+                                     groups=groups)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def observe(self, *channels):
+        for ch in channels:
+            asyncio.run(self.store.apply_event(FrameEvent(ch, False, "1f14b643", solo=False)))
+
+    def test_known_channels_green_unknown_red(self):
+        self.observe(1, 2, 3)              # channel 4 never seen on this connection
+        self.link.last_dump_ok_at = time.monotonic()
+        items = by_id(run(pf.check_mixer(self.state, ROWS)))
+        self.assertEqual(items["mixer-dump"]["status"], pf.OK)
+        self.assertEqual(items["mixer-group-Predigt"]["status"], pf.OK)
+        self.assertEqual(items["mixer-group-Band"]["status"], pf.BAD)
+        self.assertIn("Kanal 4", items["mixer-group-Band"]["detail"])
+        self.assertEqual(items["mixer-block"]["status"], pf.WARN)
+
+    def test_values_from_before_the_reconnect_lock_everything(self):
+        self.observe(1, 2, 3, 4)
+        self.link.session_epoch = time.monotonic() + 1   # reconnected after the values came
+        self.link.last_dump_ok_at = self.link.session_epoch - 2
+        items = by_id(run(pf.check_mixer(self.state, ROWS)))
+        self.assertEqual(items["mixer-dump"]["status"], pf.BAD)
+        self.assertEqual(items["mixer-block"]["status"], pf.BAD)
+        self.assertEqual(items["mixer-block"]["title"], "Alle Kanäle gesperrt")
+        self.assertEqual(items["mixer-group-Predigt"]["status"], pf.BAD)
+        self.assertEqual(self.link.sent, [])
 
 
 # -- program -----------------------------------------------------------------------
@@ -232,10 +301,12 @@ class ProgramTests(unittest.TestCase):
         self.assertNotIn("program-songs", items)
         self.assertNotIn("program-bible", items)
 
-    def test_library_not_loaded_is_unchecked(self):
+    def test_library_not_loaded_is_amber_failed(self):
         state = program_state(songs=SimpleNamespace(songs={}, loaded_at=None))
         items = by_id(run(pf.check_program(state, self.rows(), NOW)))
-        self.assertEqual(items["program-songs"]["status"], pf.UNCHECKED)
+        self.assertEqual(items["program-songs"]["status"], pf.WARN)
+        self.assertTrue(items["program-songs"]["failed"])
+        self.assertIn("konnte nicht geprüft werden", items["program-songs"]["title"])
 
     def test_no_translation_is_red(self):
         state = program_state(bible=FakeBible(None))
@@ -332,6 +403,16 @@ class ObsTests(unittest.TestCase):
             items = by_id(pf.obs_items_blocking({"Cam 1": [self.ROW]}, True, 8765, fake_obs(with_source=False)))
         self.assertEqual(items["obs-bible"]["status"], pf.BAD)
 
+    def test_bible_plan_error_is_amber_not_grey(self):
+        def obs(request_type, data):
+            if request_type == "GetSceneList":
+                return {"scenes": [{"sceneName": "Cam 1"}]}
+            raise nc.NativeControlError("OBS antwortet nicht")
+        with patch("app.api.bible._on_air_scenes", lambda: []):
+            items = by_id(pf.obs_items_blocking({"Cam 1": [self.ROW]}, True, 8765, obs))
+        self.assertEqual(items["obs-bible"]["status"], pf.WARN)
+        self.assertTrue(items["obs-bible"]["failed"])
+
     def test_guard_refuses_everything_but_get(self):
         sent = []
         with patch.object(nc, "_obs_batch", lambda h, p, reqs: sent.extend(reqs) or [{} for _ in reqs]):
@@ -369,6 +450,17 @@ class CameraTests(unittest.TestCase):
         items = self.check(False, {("cam1", 3): {"name": "Kanzel"}})
         self.assertEqual(items["camera-cam1"]["status"], pf.BAD)
         self.assertEqual(items["camera-cam2"]["status"], pf.WARN)
+
+
+# -- display PCs ---------------------------------------------------------------------
+
+class PcNeedsTests(unittest.TestCase):
+    def test_screen_output_without_pc_is_skipped(self):
+        bible = SimpleNamespace(outputs=lambda: [{"kind": "screen", "monitor": 1}, {"kind": "obs"}])
+        state = SimpleNamespace(cfg=SimpleNamespace(desktop_display=SimpleNamespace(profiles={})),
+                                songs=None, bible=bible)
+        rows = [{"id": "r", "time": "10:00", "title": "Lesung", "bible": "Johannes 3,16"}]
+        self.assertEqual(pf._pc_needs(state, rows), {})
 
 
 # -- lights and beamer ---------------------------------------------------------------
@@ -427,6 +519,12 @@ class SummaryTests(unittest.TestCase):
         self.assertEqual(text(pf.WARN), "1 Warnung")
         self.assertEqual(text(pf.WARN, pf.WARN, pf.WARN, pf.BAD), "3 Warnungen, 1 Problem")
         self.assertEqual(text(pf.BAD, pf.BAD), "2 Probleme")
+
+    def test_failed_check_never_reads_all_clear(self):
+        failed = pf.failed("x", "Bereich", "kaputt")
+        self.assertEqual(failed["status"], pf.WARN)
+        self.assertEqual(pf.summary([failed, {"status": pf.OK}])["text"], "1 Warnung")
+        self.assertEqual(pf.summary([{**failed, "status": pf.OK}])["text"], "Nicht alles geprüft")
 
     def test_worst(self):
         self.assertEqual(pf.worst([pf.OK, pf.UNCHECKED]), pf.UNCHECKED)
@@ -558,7 +656,7 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual([a["id"] for a in one.json()["areas"]], ["service"])
         self.assertEqual(unknown.status_code, 404)
 
-    def test_failing_area_becomes_unchecked(self):
+    def test_failing_area_is_amber(self):
         async def boom(*args):
             raise ValueError("kaputt")
 
@@ -568,9 +666,176 @@ class EndpointTests(unittest.TestCase):
         with patch.object(pf, "AREA_SECONDS", 0.05):
             failed = run(pf._run_area("obs", lambda: boom()))
             late = run(pf._run_area("obs", slow))
-        self.assertEqual(statuses(failed), {"obs-error": pf.UNCHECKED})
+        self.assertEqual(statuses(failed), {"obs-error": pf.WARN})
+        self.assertTrue(failed[0]["failed"])
         self.assertIn("kaputt", failed[0]["detail"])
-        self.assertEqual(statuses(late), {"obs-timeout": pf.UNCHECKED})
+        self.assertEqual(statuses(late), {"obs-timeout": pf.WARN})
+
+    def test_a_dead_area_makes_the_whole_result_amber(self):
+        async def ok(*args):
+            return [pf.item("fine", pf.OK, "gut")]
+
+        async def boom(*args):
+            raise RuntimeError("weg")
+
+        state = SimpleNamespace(program_items=None)
+        request = SimpleNamespace(app=SimpleNamespace(state=state))
+        with patch.object(pf, "check_mixer", ok), patch.object(pf, "check_program", ok), \
+                patch.object(pf, "check_obs", boom), patch.object(pf, "check_cameras", ok), \
+                patch.object(pf, "check_display_pcs", ok), patch.object(pf, "check_lights", ok), \
+                patch.object(pf, "check_service", ok):
+            body = run(pf.run_checks(request))
+        self.assertFalse(body["complete"])
+        self.assertEqual(body["status"], pf.WARN)
+        self.assertNotEqual(body["summary"]["text"], "Alles startklar")
+        areas = {a["id"]: a for a in body["areas"]}
+        self.assertFalse(areas["obs"]["answered"])
+        self.assertTrue(areas["mixer"]["answered"])
+
+    def test_presses_share_one_run_and_its_answer_for_a_moment(self):
+        started = []
+
+        async def fake_run(request, now=None, only=None):
+            started.append(only)
+            await asyncio.sleep(0.05)
+            return {"run": len(started)}
+
+        state = SimpleNamespace()
+        request = SimpleNamespace(app=SimpleNamespace(state=state))
+
+        async def scenario():
+            first = await asyncio.gather(pf._shared_run(request, "obs"), pf._shared_run(request, "obs"),
+                                         pf._shared_run(request, "mixer"))
+            cached = await pf._shared_run(request, "obs")
+            with patch.object(pf, "CACHE_SECONDS", 0.0):
+                fresh = await pf._shared_run(request, "obs")
+            return first, cached, fresh
+
+        with patch.object(pf, "run_checks", fake_run):
+            first, cached, fresh = run(scenario())
+        self.assertEqual(first[0], first[1])          # two presses, one run
+        self.assertEqual(sorted(started[:2]), ["mixer", "obs"])
+        self.assertEqual(cached, first[0])            # within 2 s: the same answer
+        self.assertEqual(fresh, {"run": 3})           # later: asked again
+        self.assertEqual(len(started), 3)
+
+
+class ConnectedMixerEndpointTests(unittest.TestCase):
+    """The whole check against tools/fake_mixer.py on 127.0.0.1 (a port from
+    the OS): the service is connected and has a dump, so it COULD send. The
+    fake mixer records every command it receives: there must be none."""
+
+    def setUp(self):
+        from tools import fake_mixer
+
+        self.loop = asyncio.new_event_loop()
+        ready = threading.Event()
+        self.commands = []
+
+        async def start():
+            self.server, self.mixer = await fake_mixer.serve(port=0)
+            self.mixer.apply = lambda ftype, msg: self.commands.append((ftype, msg.hex()))
+            self.port = self.server.sockets[0].getsockname()[1]
+            ready.set()
+
+        self.thread = threading.Thread(target=lambda: (self.loop.run_until_complete(start()), self.loop.run_forever()),
+                                       daemon=True)
+        self.thread.start()
+        self.assertTrue(ready.wait(5))
+
+    def tearDown(self):
+        async def stop():
+            self.server.close()
+            await self.server.wait_closed()
+        asyncio.run_coroutine_threadsafe(stop(), self.loop).result(5)
+        self.loop.call_soon_threadsafe(self.loop.stop)
+        self.thread.join(5)
+        self.loop.close()
+
+    def test_green_mixer_no_command_and_bible_obs_plan(self):
+        from fastapi.testclient import TestClient
+
+        from app.main import app
+
+        config = (f"mixer:\n  ip: 127.0.0.1\n  port: {self.port}\n  mode: direct\n  max_channels: 8\n"
+                  "groups:\n  Predigt:\n    channels: [1, 2]\n" + EXTRA)
+        rows = [{"time": "10:00", "title": "Predigt", "group": "Predigt", "bible": "Johannes 3,16",
+                 "cam1_scene": "Cam 1"}]
+        recorder = Recorder()
+        sent = []
+        with tempfile.TemporaryDirectory(prefix="mixer_app_") as name:
+            (Path(name) / "config.yaml").write_text(config, encoding="utf-8")
+            env = {"MIXER_CONFIG": str(Path(name) / "config.yaml"), "DESKTOP_AGENT_TOKEN": "t"}
+            with patch.dict(os.environ, env), no_mediamtx(), \
+                    patch.object(nc.NativeControlService, "start_keepalive", lambda self: None), \
+                    TestClient(app) as client:
+                state = client.app.state
+                deadline = time.monotonic() + 5
+                while time.monotonic() < deadline and not (
+                        state.client.connected and (state.client.last_dump_ok_at or 0) > state.client.session_epoch):
+                    time.sleep(0.05)
+                self.assertTrue(state.client.connected, "fake mixer not connected")
+                real_send = state.client.send
+
+                async def watched_send(payload):
+                    if payload[6:10] in (bytes.fromhex("0000006e"), bytes.fromhex("00000072")):
+                        sent.append(payload.hex())   # a command; the dump request (01) is the subscription
+                    await real_send(payload)
+
+                patches = recorder.patches(client.app)[:-1] + [
+                    patch.object(state.client, "send", watched_send),
+                    # Bible in OBS: the plan of "OBS einrichten" is asked, Get* only.
+                    patch.object(state.bible, "overlay_mode", lambda: "mixer"),
+                    patch.object(state.bible, "outputs", lambda: [{"kind": "obs", "mode": "lower"}]),
+                    patch.object(state.bible, "translation", lambda: FakeTranslation()),
+                ]
+                for p in patches:
+                    p.start()
+                try:
+                    client.portal.call(state.program_items.replace_all, rows)
+                    recorder.reset()
+                    body = client.get("/preflight").json()
+                finally:
+                    for p in reversed(patches):
+                        p.stop()
+        items = {i["id"]: i for a in body["areas"] for i in a["items"]}
+        for item_id in ("mixer-connection", "mixer-dump", "mixer-panic", "mixer-block", "mixer-group-Predigt"):
+            self.assertEqual(items[item_id]["status"], pf.OK, items[item_id])
+        self.assertEqual(items["obs-bible"]["status"], pf.BAD)   # the fake OBS has no "Bibel (Mixer)"
+        asked = [r for (r,) in recorder.of("obs")]
+        self.assertIn("GetInputList", asked)
+        self.assertTrue(all(r.startswith("Get") for r in asked), asked)
+        self.assertEqual(recorder.of("forbidden"), [])
+        self.assertEqual(sent, [])
+        self.assertEqual(self.commands, [])
+
+
+class ArtPollTests(unittest.TestCase):
+    def test_dmx_frames_go_out_while_the_poll_waits(self):
+        sender = nc._ArtNetSender()
+        frames = []
+        sock = SimpleNamespace(getsockname=lambda: ("", nc.ARTNET_PORT),
+                               sendto=lambda packet, address: frames.append((time.monotonic(), packet[8:10])),
+                               recvfrom=lambda n: (b"", ("0.0.0.0", 0)), close=lambda: None)
+        sender._socket = sock
+
+        def fake_select(r, w, x, timeout=None):
+            if timeout:
+                time.sleep(timeout)   # the node never answers
+            return [], [], []
+
+        with patch.object(nc.select, "select", fake_select):
+            answer = []
+            poll = threading.Thread(target=lambda: answer.append(sender.poll("10.0.0.1", timeout=0.6)))
+            poll.start()
+            time.sleep(0.1)
+            began = time.monotonic()
+            sender.send_dmx("10.0.0.1", 0, [0] * 512)
+            took = time.monotonic() - began
+            poll.join(2)
+        self.assertEqual(answer, [None])  # no reply, and the poll ended
+        self.assertLess(took, 0.2)    # not held up by the 0.6 s poll wait
+        self.assertEqual([op for _t, op in frames], [b"\x00\x20", b"\x00\x50"])  # ArtPoll, then ArtDmx
 
 
 if __name__ == "__main__":

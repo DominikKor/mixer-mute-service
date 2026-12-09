@@ -4,6 +4,9 @@
   the right plurals, and the progress while areas are still out.
 - Problems come first, then warnings, the rest in the service's order.
 - The areas are the service's (app/preflight.py AREAS), in its order.
+- A failed request (service gone, too slow, an error answer) is amber with
+  "Konnte nicht geprüft werden", never grey or green: seven failed areas
+  read "7 Warnungen", and "Alles startklar" needs every area answered.
 - index.html has the key, the window and the script in a valid place.
 - Everything tappable is at least 44 px (the key also when icon-only).
 
@@ -38,6 +41,7 @@ class PreflightJsTests(unittest.TestCase):
         self.js = quickjs.Context()
         # The page's $ (js/app.js): the listeners at the end of the file need an element.
         self.js.eval("const $ = id => ({ id, addEventListener() {} });")
+        self.js.eval((STATIC / "js" / "mixer-lock.js").read_text(encoding="utf-8"))  # mixerReasonText
         self.js.eval(JS.read_text(encoding="utf-8"))
 
     def call(self, expression):
@@ -75,10 +79,40 @@ class PreflightJsTests(unittest.TestCase):
         self.assertEqual(text, "geprüft 09:41:07")
         self.assertEqual(self.fn("preflightTimeText", "kaputt"), "")
 
-    def test_failed_area_is_unchecked(self):
+    def test_failed_area_is_amber(self):
         area = self.fn("preflightFailedArea", "")
-        self.assertEqual(area["status"], "unchecked")
+        self.assertEqual(area["status"], "warn")
+        self.assertFalse(area["answered"])
+        self.assertEqual(area["items"][0]["status"], "warn")
+        self.assertEqual(area["items"][0]["title"], "Konnte nicht geprüft werden")
         self.assertEqual(area["items"][0]["detail"], "Dienst nicht erreichbar")
+
+    def test_failed_fetch_paths(self):
+        gone = self.fn("preflightAreaResult", "obs", {"ok": False, "status": 0, "data": None})
+        self.assertEqual((gone["status"], gone["items"][0]["detail"]), ("warn", "Dienst nicht erreichbar"))
+        slow = self.fn("preflightAreaResult", "obs",
+                       {"ok": False, "status": 504, "data": {"reason": "Startklar-Check hat zu lange gedauert"}})
+        self.assertEqual(slow["items"][0]["detail"], "Startklar-Check hat zu lange gedauert")
+        empty = self.fn("preflightAreaResult", "obs", {"ok": True, "status": 200, "data": {"areas": []}})
+        self.assertEqual((empty["status"], empty["answered"]), ("warn", False))
+        area = {"id": "obs", "status": "ok", "answered": True, "items": [{"status": "ok"}]}
+        self.assertEqual(self.fn("preflightAreaResult", "obs", {"ok": True, "status": 200, "data": {"areas": [area]}}),
+                         area)
+
+    def test_all_requests_failed_is_never_all_clear(self):
+        results = self.call("PREFLIGHT_AREAS.map(a => preflightAreaResult(a.id, {ok: false, status: 0, data: null}))")
+        counts = self.fn("preflightCounts", results)
+        complete = self.fn("preflightComplete", results)
+        self.assertFalse(complete)
+        self.assertEqual(self.fn("preflightOverall", counts, complete), "warn")
+        self.assertEqual(self.fn("preflightSummaryText", counts, 0, 7, complete), "7 Warnungen")
+
+    def test_not_answered_without_warnings_is_amber(self):
+        clean = self.counts(ok=5, unchecked=2)
+        self.assertEqual(self.fn("preflightOverall", clean, False), "warn")
+        self.assertEqual(self.fn("preflightSummaryText", clean, 0, 7, False), "Nicht alles geprüft")
+        self.assertTrue(self.fn("preflightComplete", [{"answered": True}, {}]))
+        self.assertFalse(self.fn("preflightComplete", [{"answered": True}, {"answered": False}]))
 
     def test_areas_are_the_services(self):
         self.assertEqual([(a["id"], a["title"]) for a in self.call("PREFLIGHT_AREAS")],

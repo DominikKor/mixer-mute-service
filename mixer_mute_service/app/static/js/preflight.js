@@ -42,22 +42,30 @@ function preflightCounts(areas) {
 function preflightPlural(n, one, many) { return `${n} ${n === 1 ? one : many}`; }
 
 // The summary line: "Alles startklar" or "3 Warnungen, 1 Problem" (the
-// service says it the same way); while areas are still out, how far it is. Pure.
-function preflightSummaryText(counts, pending = 0, total = PREFLIGHT_AREAS.length) {
+// service says it the same way); while areas are still out, how far it is.
+// "Alles startklar" only when every area answered (complete). Pure.
+function preflightSummaryText(counts, pending = 0, total = PREFLIGHT_AREAS.length, complete = true) {
   if (pending > 0) return `Prüfe… ${total - pending} von ${total} Bereichen fertig`;
-  if (!counts.warn && !counts.bad) return "Alles startklar";
+  if (!counts.warn && !counts.bad) return complete ? "Alles startklar" : "Nicht alles geprüft";
   const parts = [];
   if (counts.warn) parts.push(preflightPlural(counts.warn, "Warnung", "Warnungen"));
   if (counts.bad) parts.push(preflightPlural(counts.bad, "Problem", "Probleme"));
   return parts.join(", ");
 }
 
-// The colour of the whole result: the worst item, "nicht geprüft" does not
-// count against it (grey items say what could not be asked). Pure.
-function preflightOverall(counts) {
+// The colour of the whole result: the worst item. Grey by design ("nicht
+// geprüft": only by acting) does not count against it; an area that did not
+// answer does (amber), so a dead check never shows green. Pure.
+function preflightOverall(counts, complete = true) {
   if (counts.bad) return "bad";
-  if (counts.warn) return "warn";
+  if (counts.warn || !complete) return "warn";
   return "ok";
+}
+
+// Did every area that came back really answer? (A failed request or a check
+// the service gave up on is answered: false.) Pure.
+function preflightComplete(results) {
+  return results.every(result => result && result.answered !== false);
 }
 
 // Items of an area: problems first, then warnings, the rest (OK and not
@@ -77,10 +85,23 @@ function preflightTimeText(iso) {
   return `geprüft ${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}`;
 }
 
-// What an area shows when its answer did not come (service gone, too slow). Pure.
+// What an area shows when its answer did not come (service gone, too slow):
+// amber, never grey or green. Pure.
 function preflightFailedArea(reason) {
-  return { status: "unchecked", items: [{ id: "request", status: "unchecked", title: "Nicht geprüft",
-    detail: reason || "Dienst nicht erreichbar", hint: "", section: null, row: null }] };
+  return { status: "warn", answered: false, items: [{ id: "request", status: "warn", failed: true,
+    title: "Konnte nicht geprüft werden", detail: reason || "Dienst nicht erreichbar",
+    hint: "Nochmal prüfen.", section: null, row: null }] };
+}
+
+// An area's result from the answer of GET /preflight?area=<id> (js/api.js
+// shape {ok, status, data}): the area, or an amber "konnte nicht geprüft
+// werden" when the request failed or the answer lacks the area. Pure.
+function preflightAreaResult(areaId, r) {
+  const found = r && r.ok && r.data && Array.isArray(r.data.areas) ? r.data.areas.find(a => a.id === areaId) : null;
+  if (found) return found;
+  const reason = r && r.data && r.data.reason ? mixerReasonText(r.data.reason)
+    : (r && r.status ? `HTTP ${r.status}` : "Dienst nicht erreichbar");
+  return preflightFailedArea(reason);
 }
 
 function preflightBadge(status) {
@@ -162,12 +183,14 @@ function renderPreflight() {
     box.appendChild(section);
   }
   const pending = PREFLIGHT_AREAS.length - done.length;
-  const counts = preflightCounts(done.map(area => PREFLIGHT_RESULTS[area.id]));
+  const results = done.map(area => PREFLIGHT_RESULTS[area.id]);
+  const counts = preflightCounts(results);
+  const complete = preflightComplete(results);
   const summary = $("preflight-summary");
-  const level = pending ? "pending" : preflightOverall(counts);
+  const level = pending ? "pending" : preflightOverall(counts, complete);
   summary.className = `preflight-summary s-${level}`;
   summary.textContent = "";
-  summary.appendChild(document.createTextNode(preflightSummaryText(counts, pending)));
+  summary.appendChild(document.createTextNode(preflightSummaryText(counts, pending, PREFLIGHT_AREAS.length, complete)));
   if (!pending && counts.unchecked) {
     const grey = document.createElement("span");
     grey.className = "preflight-unchecked";
@@ -191,10 +214,8 @@ async function runPreflight() {
   await Promise.all(PREFLIGHT_AREAS.map(async area => {
     const r = await api("GET", `/preflight?area=${encodeURIComponent(area.id)}`, undefined, { timeout: PREFLIGHT_TIMEOUT_MS });
     if (run !== PREFLIGHT_RUN) return;
-    const found = r.ok && Array.isArray(r.data.areas) ? r.data.areas.find(a => a.id === area.id) : null;
-    PREFLIGHT_RESULTS[area.id] = found
-      || preflightFailedArea(r.data && r.data.reason ? mixerReasonText(r.data.reason) : `HTTP ${r.status}`);
-    if (found && r.data.checked_at) latest = r.data.checked_at;
+    PREFLIGHT_RESULTS[area.id] = preflightAreaResult(area.id, r);
+    if (r.ok && r.data && r.data.checked_at) latest = r.data.checked_at;
     renderPreflight();
   }));
   if (run === PREFLIGHT_RUN) $("preflight-time").textContent = preflightTimeText(latest);

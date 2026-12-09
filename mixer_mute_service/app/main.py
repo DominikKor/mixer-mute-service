@@ -161,6 +161,7 @@ async def lifespan(app: FastAPI):
     shortcuts_by_id = app.state.shortcuts.by_id() if app.state.shortcuts is not None else None
     app.state.program_items = _optional(
         app, "program", lambda: ProgramItemStore(data_dir / "program_items.json", shortcuts_by_id))
+    app.state.preflight_runs = {}   # Startklar-Check: shared runs and their answers (app/preflight.py)
     app.state.songs = _optional(app, "songs", lambda: SongService(data_dir))
     app.state.bible = _optional(app, "bible", lambda: BibleService(data_dir))
     install_bible(app.state.bible)

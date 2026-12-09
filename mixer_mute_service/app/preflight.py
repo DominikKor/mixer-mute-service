@@ -5,7 +5,11 @@ GET /preflight  {status, summary, checked_at, duration_ms, areas: [{id, title,
                 section, row}]}]}
 
 status: "ok" (green), "warn" (amber), "bad" (red) or "unchecked" (grey:
-"nicht geprüft", with the reason in "detail"). "section" is the page
+"nicht geprüft" by design, with the reason in "detail": what can only be
+checked by acting). A check that FAILED (time limit, error, no answer) is
+never grey but amber with "failed": true, and its area has "answered":
+false: "Alles startklar" needs every area answered and nothing amber or
+red ("complete" in the answer). "section" is the page
 section a tap on the item opens (data-section in index.html), "row" a
 program row to scroll to.
 
@@ -65,6 +69,8 @@ _RANK = {OK: 0, UNCHECKED: 1, WARN: 2, BAD: 3}
 # (agent /info 2 s, OBS 3 s, Shelly ~2.5 s, ArtPoll 1.5 s, VISCA connect 1.5 s).
 AREA_SECONDS = 4.5
 TOTAL_SECONDS = 5.0
+# A result serves presses within this time again (and a run in flight is shared).
+CACHE_SECONDS = 2.0
 # A start time this far from the next row is probably a typo.
 ROW_GAP_HOURS = 3
 PROGRAM_SPAN_HOURS = 8
@@ -104,6 +110,13 @@ def item(item_id: str, status: str, title: str, detail: str = "", hint: str = ""
             "section": section, "row": row}
 
 
+def failed(item_id: str, what: str, reason: str, hint: str = "Nochmal prüfen.",
+           section: Optional[str] = None) -> dict:
+    """A check that could not be done (time limit, error, no answer): amber,
+    never grey, so a dead check can never look like "Alles startklar"."""
+    return {**item(item_id, WARN, f"{what}: konnte nicht geprüft werden", reason, hint, section), "failed": True}
+
+
 def worst(statuses: Iterable[str]) -> str:
     return max(statuses, key=lambda s: _RANK[s], default=OK)
 
@@ -114,8 +127,9 @@ def _plural(n: int, one: str, many: str) -> str:
 
 def summary(items: List[dict]) -> dict:
     counts = {status: sum(1 for i in items if i["status"] == status) for status in _RANK}
+    incomplete = any(i.get("failed") for i in items)
     if counts[WARN] == 0 and counts[BAD] == 0:
-        text = "Alles startklar"
+        text = "Nicht alles geprüft" if incomplete else "Alles startklar"
     else:
         parts = []
         if counts[WARN]:
@@ -258,10 +272,27 @@ async def check_mixer(state, rows: List[dict]) -> List[dict]:
                       "Senden ans Pult erlaubt" if enabled else "Panic aktiv: Senden gesperrt",
                       hint="" if enabled else "„Senden ein“ oben rechts erlaubt es wieder.", section="channels"))
     reason = controller.global_block_reason()
+    main = main_output_channels(cfg)
     # The overall block_reason of GET /state; connection, dump and Panic are said above already.
+    # Without one, every channel is asked as the send path would (after a reconnect
+    # without a dump all of them are locked: "Keine Sperre" would be wrong).
     if reason is None:
-        items.append(item("mixer-block", OK, "Keine Sperre", "Mute- und Fader-Befehle würden gesendet.",
-                          section="channels"))
+        channels = [ch for ch in cfg.all_channels() if ch not in main]
+        locked = []
+        for channel in channels:
+            why = controller.send_block_reason(channel, await state.store.get_channel(channel))
+            if why is not None:
+                locked.append(f"{cfg.channel_label(channel)} (Kanal {channel}): {reason_de(why)}")
+        if not locked:
+            items.append(item("mixer-block", OK, "Keine Sperre", "Mute- und Fader-Befehle würden gesendet.",
+                              section="channels"))
+        elif len(locked) == len(channels):
+            items.append(item("mixer-block", BAD, "Alle Kanäle gesperrt", "; ".join(locked[:2]) + (f" und {len(locked) - 2} weitere" if len(locked) > 2 else ""),
+                              "Bis zum nächsten Zustands-Dump wird nichts gesendet.", section="channels"))
+        else:
+            items.append(item("mixer-block", WARN, _plural(len(locked), "Kanal gesperrt", "Kanäle gesperrt"),
+                              "; ".join(locked[:4]) + (f" und {len(locked) - 4} weitere" if len(locked) > 4 else ""),
+                              "Mute Gruppen mit diesen Kanälen schalten nicht.", section="channels"))
     elif reason not in _SAID_ABOVE:
         items.append(item("mixer-block", BAD, "Senden gesperrt", reason_de(reason), section="channels"))
     # Mute groups of the program: every channel known, or the row's group is blocked as a whole.
@@ -269,7 +300,6 @@ async def check_mixer(state, rows: List[dict]) -> List[dict]:
     for row in rows:
         if row.get("group"):
             by_group.setdefault(row["group"], []).append(row)
-    main = main_output_channels(cfg)
     for group, group_rows in by_group.items():
         item_id = f"mixer-group-{group}"
         channels = await state.groups.get(group)
@@ -313,8 +343,8 @@ async def check_program(state, rows: List[dict], now: Optional[datetime] = None)
             items.append(item("program-songs", BAD, "Liedanzeige nicht verfügbar",
                               f"Lieder in: {_names(song_rows)}", section="songs"))
         elif not songs.songs and songs.loaded_at is None:
-            items.append(item("program-songs", UNCHECKED, "Lieder",
-                              "Die Liedbibliothek ist noch nicht geladen.", "Unter Lieder „Neu laden“.", section="songs"))
+            items.append(failed("program-songs", "Lieder", "Die Liedbibliothek ist noch nicht geladen.",
+                                "Unter Lieder „Neu laden“.", section="songs"))
         else:
             missing = [r for r in song_rows if r["song"] not in songs.songs]
             for row in missing:
@@ -475,7 +505,7 @@ def obs_items_blocking(scenes: Dict[str, List[dict]], bible_obs: bool, port: int
         try:
             plan = obs_setup.plan(obs, port, _on_air_scenes())
         except NativeControlError as exc:
-            items.append(item("obs-bible", UNCHECKED, f"Browserquelle „{obs_setup.MIXER_SOURCE}“", str(exc), section="bible"))
+            items.append(failed("obs-bible", f"Browserquelle „{obs_setup.MIXER_SOURCE}“", str(exc), section="bible"))
             return items
         open_steps = [s for s in plan["steps"] if s["do"] in ("create", "add", "enable", "settings")]
         lacking = {s.get("scene") for s in open_steps if s.get("scene")}
@@ -603,8 +633,9 @@ def _pc_needs(state, rows: List[dict]) -> Dict[str, dict]:
     bible = getattr(state, "bible", None)
     if bible is not None and any(r.get("bible") for r in rows):
         for output in bible.outputs():
-            if output.get("kind") == "screen":
-                need(output.get("ip"), "Bibeltext").get("features").add("bible")
+            entry = need(output.get("ip"), "Bibeltext") if output.get("kind") == "screen" else None
+            if entry is not None:   # a screen output without a PC is said in the Bible section
+                entry["features"].add("bible")
     return {ip: entry for ip, entry in pcs.items() if display_agent.allowed_target(ip)}
 
 
@@ -699,7 +730,7 @@ async def check_lights(state, rows: List[dict]) -> List[dict]:
 
     native = getattr(state, "native_controls", None)
     if native is None:
-        return [item("lights", UNCHECKED, "Licht und Beamer", "Die Licht-Steuerung ist nicht verfügbar.", section="lights")]
+        return [failed("lights", "Licht und Beamer", "Die Licht-Steuerung ist nicht verfügbar.", section="lights")]
     items: List[dict] = []
     cache = state.light_circuits
     try:
@@ -782,11 +813,11 @@ async def _run_area(area_id: str, make: Callable[[], Awaitable[List[dict]]]) -> 
     try:
         return await asyncio.wait_for(make(), timeout=AREA_SECONDS)
     except asyncio.TimeoutError:
-        return [item(f"{area_id}-timeout", UNCHECKED, "Keine Antwort rechtzeitig",
-                     f"Nach {AREA_SECONDS:g} s abgebrochen, damit der Check nicht hängt.")]
+        return [failed(f"{area_id}-timeout", "Bereich",
+                       f"Keine Antwort nach {AREA_SECONDS:g} s; abgebrochen, damit der Check nicht hängt.")]
     except Exception as exc:  # noqa: BLE001 - one area must never cost the others
         log.exception("Startklar-Check: area %s failed", area_id)
-        return [item(f"{area_id}-error", UNCHECKED, "Nicht geprüft", f"Fehler bei der Prüfung: {type(exc).__name__}: {exc}")]
+        return [failed(f"{area_id}-error", "Bereich", f"Fehler bei der Prüfung: {type(exc).__name__}: {exc}")]
 
 
 async def run_checks(request: Request, now: Optional[datetime] = None, only: Optional[str] = None) -> dict:
@@ -812,16 +843,41 @@ async def run_checks(request: Request, now: Optional[datetime] = None, only: Opt
             if entry["section"] is None:
                 entry["section"] = section
         areas.append({"id": area_id, "title": title, "section": section,
-                      "status": worst(i["status"] for i in items), "items": items})
+                      "status": worst(i["status"] for i in items), "answered": not any(i.get("failed") for i in items),
+                      "items": items})
     every = [i for a in areas for i in a["items"]]
+    complete = all(a["answered"] for a in areas)
+    status = worst(i["status"] for i in every if i["status"] != UNCHECKED)
     return {
         "ok": True,
-        "status": worst(i["status"] for i in every if i["status"] != UNCHECKED),
+        # Grey by design does not count against the result; a failed check does (it is amber).
+        "status": WARN if status == OK and not complete else status,
+        "complete": complete,
         "summary": summary(every),
         "checked_at": datetime.now().astimezone().isoformat(timespec="seconds"),
         "duration_ms": int((time.monotonic() - started) * 1000),
         "areas": areas,
     }
+
+
+def _shared_run(request: Request, only: Optional[str]) -> "asyncio.Future":
+    """One run per area at a time: presses on two devices (or a double tap)
+    share the run in flight, and its answer serves again for CACHE_SECONDS,
+    so the devices are asked once, not once per press."""
+    state = request.app.state
+    runs = getattr(state, "preflight_runs", None)
+    if runs is None:
+        runs = state.preflight_runs = {}
+    key = only or "*"
+    entry = runs.get(key)
+    if entry is not None:
+        task, done_at = entry["task"], entry["done_at"]
+        if not task.done() or (done_at is not None and time.monotonic() - done_at < CACHE_SECONDS):
+            return task
+    task = asyncio.ensure_future(run_checks(request, only=only))
+    entry = runs[key] = {"task": task, "done_at": None}
+    task.add_done_callback(lambda _t: entry.__setitem__("done_at", time.monotonic()))
+    return task
 
 
 @router.get("/preflight")
@@ -832,6 +888,7 @@ async def preflight(request: Request, area: Optional[str] = None):
     if area is not None and area not in {a[0] for a in AREAS}:
         return fail(f"unknown area; one of: {', '.join(a[0] for a in AREAS)}", 404)
     try:
-        return await asyncio.wait_for(run_checks(request, only=area), timeout=TOTAL_SECONDS + 1.0)
+        # Shielded: a client that gives up does not cancel the run the others wait for.
+        return await asyncio.wait_for(asyncio.shield(_shared_run(request, area)), timeout=TOTAL_SECONDS + 1.0)
     except asyncio.TimeoutError:
         return fail("Startklar-Check hat zu lange gedauert", 504)

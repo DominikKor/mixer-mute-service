@@ -228,7 +228,8 @@ class _ArtNetSender:
     """
 
     def __init__(self) -> None:
-        self._lock = threading.Lock()
+        self._lock = threading.Lock()        # sending (and opening / closing the socket)
+        self._poll_lock = threading.Lock()   # one ArtPoll at a time reads the replies
         self._socket: Optional[socket.socket] = None
 
     def _sock(self) -> socket.socket:
@@ -263,21 +264,29 @@ class _ArtNetSender:
 
     def poll(self, host: str, timeout: float = 1.5) -> Optional[dict]:
         """ArtPoll the node; its ArtPollReply says its name and whether an
-        output merges two sources (another Art-Net controller sends too)."""
-        with self._lock:
-            sock = self._sock()
-            bound = sock.getsockname()[1]
-            while select.select([sock], [], [], 0)[0]:  # drop anything old
-                sock.recvfrom(2048)
-            sock.sendto(_ARTNET_ID + struct.pack("<H", 0x2000) + _ARTNET_PROTOCOL + bytes((0, 0)),
-                        (host, ARTNET_PORT))
+        output merges two sources (another Art-Net controller sends too).
+
+        The reply comes to port 6454, so it is read on the sending socket,
+        but the send lock is held only while the poll goes out: DMX frames
+        (keepalive, fades) keep going out while the poll waits for the node."""
+        with self._poll_lock:
+            with self._lock:
+                sock = self._sock()
+                bound = sock.getsockname()[1]
+                while select.select([sock], [], [], 0)[0]:  # drop anything old
+                    sock.recvfrom(2048)
+                sock.sendto(_ARTNET_ID + struct.pack("<H", 0x2000) + _ARTNET_PROTOCOL + bytes((0, 0)),
+                            (host, ARTNET_PORT))
             deadline = time.monotonic() + timeout
-            while (left := deadline - time.monotonic()) > 0:
-                if not select.select([sock], [], [], left)[0]:
-                    break
-                data, (address, _) = sock.recvfrom(2048)
-                if address == host and data[:8] == _ARTNET_ID and data[8:10] == struct.pack("<H", 0x2100):
-                    return _parse_poll_reply(data)
+            try:
+                while (left := deadline - time.monotonic()) > 0:
+                    if not select.select([sock], [], [], left)[0]:
+                        break
+                    data, (address, _) = sock.recvfrom(2048)
+                    if address == host and data[:8] == _ARTNET_ID and data[8:10] == struct.pack("<H", 0x2100):
+                        return _parse_poll_reply(data)
+            except (OSError, ValueError):
+                return None  # a failed DMX send closed the socket meanwhile: no answer this time
         if bound != ARTNET_PORT:
             raise NativeControlError(f"no ArtPollReply (port {ARTNET_PORT} is used by another program here)")
         return None
