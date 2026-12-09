@@ -40,7 +40,7 @@ log = logging.getLogger("mixer.program_file")
 
 # Names of the Desktop steps that are no key (app/row_files.py).
 STEP_NAMES = {STEP_FREEZE: "Beamer einfrieren", STEP_UNFREEZE: "Beamer auftauen", STEP_SONG: "Liedtext",
-              STEP_BIBLE: "Bibel einblenden"}
+              STEP_BIBLE: "Bibeltext"}
 
 _KEY_FIELDS = PROGRAM_ACTION_FIELDS  # playback, translation, lyrics: a key or "desktop:<profile>"
 

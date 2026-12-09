@@ -257,7 +257,7 @@ const STEP_PSEUDO = {
   [STEP_FREEZE]: "Beamer einfrieren",
   [STEP_UNFREEZE]: "Beamer auftauen",
   [STEP_SONG]: "Liedtext",
-  [STEP_BIBLE]: "Bibel einblenden",
+  [STEP_BIBLE]: "Bibeltext",
 };
 
 function readSteps(control) {
@@ -359,7 +359,9 @@ function syncProgramDesktop(box) {
     steps = [...steps, STEP_SONG];
     writeSteps(control, steps);
   }
-  const profiles = PROGRAM_DESKTOP_PROFILES.map(p => ({ id: p.id, title: p.title }));
+  // A Bibeltext key is no row step: the one step "Bibeltext" shows the passage on every Bible output.
+  const profiles = PROGRAM_DESKTOP_PROFILES.filter(p => p.type !== "bible" && p.path !== "bible:")
+    .map(p => ({ id: p.id, title: p.title }));
   const known = song && SONG_INDEX.get(song);
   const sig = JSON.stringify([steps, song, known ? songLabel(known) : "", profiles, PROGRAM_BUTTONS.length]);
   const add = box.querySelector(".program-desktop-add");
@@ -1393,16 +1395,39 @@ function syncProgramBibleChips(box) {
   const key = JSON.stringify([saved, references]);
   if (target.dataset.references === key) return;
   target.dataset.references = key;
-  target.replaceChildren(...references.map(reference => {
+  const chips = references.map(reference => {
     const chip = document.createElement("button");
     chip.type = "button";
     chip.className = "program-bible-input-chip";
     chip.dataset.bibleReference = reference;
     chip.textContent = reference;
     chip.disabled = !saved;
-    chip.title = saved ? `${reference} sofort live auf allen Bibel-Ausgaben (und den Bibeltext-Tasten dieser Zeile)` : "Erst speichern, dann anzeigen";
+    chip.title = saved ? `${reference} sofort live auf allen Bibel-Ausgaben` : "Erst speichern, dann anzeigen";
     return chip;
-  }));
+  });
+  // Next to the verses: their stop, the Bible text off on every output again
+  // (the stop key of the running row's steps).
+  if (saved && references.length) {
+    const stop = document.createElement("button");
+    stop.type = "button";
+    stop.className = "program-step-stop program-bible-stop";
+    stop.dataset.bibleStop = "";
+    stop.title = "Bibeltext auf allen Ausgaben ausblenden";
+    stop.setAttribute("aria-label", stop.title);
+    chips.push(stop);
+  }
+  target.replaceChildren(...chips);
+}
+
+async function hideBibleText(element) {
+  if (element.getAttribute("aria-busy") === "true") return;
+  element.setAttribute("aria-busy", "true");
+  const result = await api("POST", "/bible/hide");
+  element.removeAttribute("aria-busy");
+  if (!result.ok || result.data.ok === false) toast(result.data.reason || "Bibeltext nicht ausgeblendet", false);
+  else if (result.data.warning) toast(`Bibeltext ausgeblendet · ${result.data.warning}`, false);
+  else toast("Bibeltext ausgeblendet", true);
+  if (typeof refreshObsStatus === "function") refreshObsStatus();
 }
 
 function readProgramRow(row) {
@@ -1884,6 +1909,8 @@ function programMenuItems(itemId) {
 }
 // Keys inside the fields, the same in program rows and in the shortcut editor.
 onProgramEditors("click", event => {
+  const bibleStop = event.target.closest("[data-bible-stop]");
+  if (bibleStop) return hideBibleText(bibleStop);
   const verse = event.target.closest("[data-bible-reference]");
   if (verse) {
     const row = verse.closest("tr[data-program-id]");

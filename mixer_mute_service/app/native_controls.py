@@ -1161,14 +1161,16 @@ class NativeControlService:
             ("SetSceneItemEnabled", {"sceneName": scene, "sceneItemId": items[scene]["sceneItemId"],
                                      "sceneItemEnabled": shown}) for scene in changes])
         refused = [scene for scene, answer in zip(changes, answers) if answer is None]
+        if program in refused:
+            # Not switched on air: the projector stays as it is (never dark
+            # without the text on the stream).
+            raise NativeControlError(f"OBS rejected {source} in „{program}“")
         beamer_error = None
         if action.get("hide_beamer_while_shown"):
             try:
                 await self._set_beamer_mode(shown)
             except NativeControlError as exc:
                 beamer_error = str(exc)
-        if program in refused:
-            raise NativeControlError(f"OBS rejected {source} in „{program}“")
         if beamer_error:
             raise NativeControlError(f"{source} {'shown' if shown else 'hidden'}, but beamer: {beamer_error}")
         result = {"ok": True, "shown": shown, "scene": program}

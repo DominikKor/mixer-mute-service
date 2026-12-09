@@ -9,10 +9,13 @@ import logging
 from typing import Dict, Iterable, List, Optional
 
 from fastapi import APIRouter, Body, Request
+from fastapi.responses import JSONResponse
 
 from .. import display_agent
 from ..bible import obs_setup
 from ..bible import outputs as bible_outputs
+from ..config import MAX_DESKTOP_MONITORS
+from ..profile_kind import is_bible
 from ..bible.errors import BibleError
 from ..bible.pages import page_text
 from ..bible.store import MAX_IMPORT_BYTES, TRANSLATION_ID_RE, import_file, import_translations
@@ -150,6 +153,22 @@ async def bible_clear(request: Request):
     service.clear()
     problems += _problems(await push_screens(state, hide=hide))
     return {"ok": True, **service.live(), **({"screen_failures": problems} if problems else {})}
+
+
+@router.post("/bible/hide")
+async def bible_hide(request: Request):
+    """The Bible text off on every output (OBS and the monitors), the
+    passage stays: the stop next to a program row's verse keys. The same as
+    "Bibeltext live" set to hidden."""
+    service = _service(request)
+    if service is None:
+        return _unavailable()
+    if service.overlay_mode() != "mixer":   # BibleShow: OBS only, through the key
+        from ..actions import press_native  # actions imports this module
+        result, status = await press_native(request, BIBLE_LIVE_ID, {**_live_action(), "set": False})
+    else:
+        result, status = await set_live(request.app.state, BIBLE_LIVE_ID, {**_live_action(), "set": False})
+    return JSONResponse({**result, **service.live(), "ok": result.get("ok", False)}, status_code=status)
 
 
 @router.get("/bible/live")
@@ -339,8 +358,8 @@ def _wanted(state, service) -> Dict[str, List[dict]]:
     profiles = state.cfg.desktop_display.profiles
     for profile_id in service.screens:
         profile = profiles.get(profile_id)
-        if profile is not None:
-            add(profile.target_ip, profile.monitor, modes.get((profile.target_ip, profile.monitor), "full"))
+        for monitor in (profile.monitors or [profile.monitor]) if profile is not None else ():
+            add(profile.target_ip, monitor, modes.get((profile.target_ip, monitor), "full"))
     return wanted
 
 
@@ -500,6 +519,48 @@ async def set_live(state, button_id: str, action: dict):
     if problems:
         result["warning"] = "; ".join(p for p in [result.get("warning"), *problems] if p)
     return {"ok": True, **result, "shown": shown, "outputs": report}, 200
+
+
+def log_key_fullscreen(profiles: dict) -> List[str]:
+    """Bibeltext keys saved with "Vollbild" off: that switch is gone, each
+    monitor shows the page as its Bible output says (Bauchbinde or Vollbild,
+    else Vollbild). The stored value stays and is ignored; said once per
+    start. Returns those key IDs."""
+    ignored = [pid for pid, profile in profiles.items()
+               if is_bible(getattr(profile, "path", "")) and getattr(profile, "fullscreen", True) is False]
+    for pid in ignored:
+        log.info("Bibeltext key %s: its stored Vollbild=off is ignored; the Bible outputs (Bauchbinde / "
+                 "Vollbild per monitor) decide", pid)
+    return ignored
+
+
+def add_key_monitors(state, profile_ids: List[str]) -> int:
+    """Bibeltext keys that were steps of program rows became the one Bible
+    step: their monitors become Bible outputs (Vollbild, as they showed it),
+    so a row still shows its passage there. Monitors already outputs stay
+    as they are. Returns how many were added (logged)."""
+    service = getattr(state, "bible", None)
+    if service is None:
+        return 0
+    profiles = state.cfg.desktop_display.profiles
+    outputs = service.outputs()
+    taken = {(o["ip"], o["monitor"]) for o in bible_outputs.screens(outputs)}
+    added = []
+    for profile_id in profile_ids:
+        profile = profiles.get(profile_id)
+        for monitor in (profile.monitors or [profile.monitor]) if profile is not None else ():
+            if (profile.target_ip, monitor) not in taken and 1 <= monitor <= MAX_DESKTOP_MONITORS:
+                taken.add((profile.target_ip, monitor))
+                added.append({"kind": bible_outputs.SCREEN, "ip": profile.target_ip, "monitor": monitor, "mode": "full"})
+                log.info("Bibeltext key %s: monitor %s on %s is now a Bible output (Vollbild)",
+                         profile_id, monitor, profile.target_ip)
+    if added:
+        try:
+            service.save_settings({"outputs": [*outputs, *added]})
+        except (BibleError, OSError) as exc:
+            log.error("Bible outputs of the Bibeltext keys not saved: %s", exc)
+            return 0
+    return len(added)
 
 
 async def show_key(request: Request, profile_id: str):

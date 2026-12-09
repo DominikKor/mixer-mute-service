@@ -204,6 +204,27 @@ class CatalogV14Tests(unittest.TestCase):
         self.assertEqual((key["label"], key["kind"], key["category_id"], key["native_action"]),
                          ("Bibeltext live", "native", "obs", COMPANION_BUTTONS_BY_ID[LIVE]["native_action"]))
 
+    def test_a_v13_store_with_both_old_keys_twice(self):
+        """Both old keys and a Companion key on the second: one key, and a
+        second start (the stored v14 file read again) changes nothing."""
+        own = {"id": "user-7", "label": "Bibel Cam2 Beamer", "category_id": "obs", "kind": "companion",
+               "target_button_id": "native-obs-bible-cam2"}
+        stored = {"categories": deepcopy(DEFAULT_CATEGORIES), "native_catalog_version": 13,
+                  "buttons": [_old(1), _old(2), own]}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "buttons.json"
+            path.write_text(json.dumps(stored), encoding="utf-8")
+            CompanionButtonStore(path, COMPANION_BUTTONS)
+            first = json.loads(path.read_text(encoding="utf-8"))
+            CompanionButtonStore(path, COMPANION_BUTTONS)
+            second = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(first, second, "the migration runs once")
+        self.assertEqual(first["native_catalog_version"], 14)
+        ids = [b["id"] for b in first["buttons"]]
+        self.assertEqual(ids.count(LIVE), 1)
+        self.assertFalse(set(OLD) & set(ids))
+        self.assertEqual(next(b for b in first["buttons"] if b["id"] == "user-7")["target_button_id"], LIVE)
+
     def test_renamed_and_moved_keys_stay_the_users_own(self):
         categories = deepcopy(DEFAULT_CATEGORIES) + [{"id": "category-gd", "name": "Gottesdienst", "visible": True}]
         own = {"id": "user-1", "label": "Bibel 2", "category_id": "obs", "kind": "companion",

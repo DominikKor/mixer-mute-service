@@ -71,10 +71,15 @@ class SpecialTypeTests(unittest.TestCase):
                     self.assertEqual(r.status_code, 400, r.text)
             r = client.post("/desktop/profiles", json={**BASE, "id": "x", "title": "X", "type": "folder"})
             self.assertEqual(r.status_code, 400)
-            r = client.post("/desktop/profiles", json={**BASE, "id": "b", "title": "B", "type": "bible",
+            r = client.post("/desktop/profiles", json={**BASE, "id": "c", "title": "C", "type": "clock",
                                                        "monitors": [1, 2]})
-            self.assertEqual(r.status_code, 400, "the Bible page shows on one monitor")
+            self.assertEqual(r.status_code, 400, "the clock shows on one monitor")
             self.assertEqual(client.get("/desktop/profiles").json()["profiles"], [])
+            # The Bible page: on as many monitors as wanted
+            r = client.post("/desktop/profiles", json={**BASE, "id": "b", "title": "B", "type": "bible",
+                                                       "monitors": [1, 2, 3]})
+            self.assertEqual(r.status_code, 200, r.text)
+            self.assertEqual(listed(client, "b")["monitors"], [1, 2, 3])
 
     def test_a_file_or_link_and_a_page_from_before(self):
         with app_client(DESKTOP, env=ENV) as (client, _):
@@ -91,9 +96,10 @@ class SpecialTypeTests(unittest.TestCase):
 
     def test_validation(self):
         validate_profile(DesktopProfileConfig(title="B", kind="image", path="bible:"))
+        validate_profile(DesktopProfileConfig(title="B", kind="image", path="bible:", monitors=[1, 2]))
         validate_profile(DesktopProfileConfig(title="MS", kind="file", path="", mission_spotlight=True))
         for fields in ({"kind": "file", "path": "bible:"}, {"kind": "image", "path": "BIBLE:"},
-                       {"kind": "image", "path": "bible:", "monitors": [1, 2]},
+                       {"kind": "image", "path": "clock:", "monitors": [1, 2]},
                        {"kind": "image", "path": "bible:", "mission_spotlight": True},
                        {"kind": "program", "path": "", "mission_spotlight": True},
                        {"kind": "file", "path": "", "mission_spotlight": False}):

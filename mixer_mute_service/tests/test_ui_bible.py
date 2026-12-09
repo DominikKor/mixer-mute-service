@@ -61,7 +61,20 @@ class MarkupTests(unittest.TestCase):
             text = path.read_text(encoding="utf-8")
             self.assertNotIn("lower-third", text, path.name)
             self.assertNotIn("obs_lower_third_source", text, path.name)
-        self.assertIn('[STEP_BIBLE]: "Bibel einblenden"', (STATIC / "js" / "program.js").read_text(encoding="utf-8"))
+        self.assertIn('[STEP_BIBLE]: "Bibeltext"', (STATIC / "js" / "program.js").read_text(encoding="utf-8"))
+
+    def test_one_bible_step_and_the_verse_stop(self):
+        program = (STATIC / "js" / "program.js").read_text(encoding="utf-8")
+        # A Bibeltext key is no row step (the one step "Bibeltext" shows on every output)
+        self.assertIn('PROGRAM_DESKTOP_PROFILES.filter(p => p.type !== "bible" && p.path !== "bible:")', program)
+        # The stop next to the verse keys: the step stop key, as a real button, to /bible/hide
+        sync = program[program.index("function syncProgramBibleChips"):program.index("function readProgramRow")]
+        self.assertIn('stop.className = "program-step-stop program-bible-stop"', sync)
+        self.assertIn('stop.type = "button"', sync)
+        self.assertIn('api("POST", "/bible/hide")', sync)
+        self.assertIn('event.target.closest("[data-bible-stop]")', program)
+        css = (STATIC / "css" / "app.css").read_text(encoding="utf-8")
+        self.assertRegex(css, r"\.program-step-stop \{[^}]*width: 44px; height: 44px")
 
     def test_keys_are_tall_enough(self):
         for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", CSS):
@@ -95,6 +108,9 @@ class OutputsMarkupTests(unittest.TestCase):
         self.assertNotIn("data-bd-layout", HTML)
         self.assertRegex(CSS, r"\.bd-outputs select \{ min-height: 44px;")
         self.assertRegex(CSS, r"\.bd-seg button \{ flex: 1; min-height: 44px;")
+
+    def test_a_short_crumb_is_wide_enough(self):   # the chapter "3" was 30 px wide
+        self.assertIn("button.bp-crumb { min-height: 44px; min-width: 44px;", CSS)
 
 
 @unittest.skipIf(quickjs is None, "needs quickjs")

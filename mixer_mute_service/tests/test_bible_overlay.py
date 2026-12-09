@@ -244,6 +244,21 @@ class OverlayKeyTests(unittest.TestCase):
             self.assertEqual(r.json().get("shown"), False, r.text)
             self.assertFalse(a.obs.shown("PC2", MIXER_SOURCE))
 
+    def test_obs_refusing_the_scene_on_air_leaves_the_projector(self):
+        with App(self) as a:
+            a.install()
+            a.setup_obs()
+            a.post("/bible/show", {"ref": "Joh 3,16"})
+            a.obs.refuse.add("SetSceneItemEnabled")
+            r = a.press()
+            self.assertEqual(r.status_code, 503, r.text)
+            self.assertIn("OBS rejected", r.json()["reason"])
+            a.beamer.assert_not_awaited()   # never dark without the text on the stream
+            self.assertFalse(a.get("/bible/live").json()["on_air"])
+            a.obs.refuse.clear()
+            self.assertTrue(a.press().json()["shown"])
+            self.assertEqual([call.args for call in a.beamer.await_args_list], [(True,)])
+
     def test_bibleshow_can_be_chosen_with_a_translation(self):
         with App(self) as a:
             a.install()

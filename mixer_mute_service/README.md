@@ -460,6 +460,7 @@ The connection closes when the service stops.
 | POST | `/bible/show` | `{"ref": "Joh 3,16-18"}`: live at its first page |
 | POST | `/bible/page` | `{"delta": 1}` / `{"delta": -1}` / `{"index": n}` |
 | POST | `/bible/clear` | no passage; off on every output and Bibeltext key |
+| POST | `/bible/hide` | off on every output, the passage stays ("Bibeltext live" off; the stop next to a row's verse keys) |
 | GET  | `/bible/live?after=<version>` | live page; with `after` waits (up to 8 s) for a change (the overlay page) |
 | GET  | `/bible/translations` | installed translations (by name; Schlachter 2000 is the default) |
 | POST | `/bible/translations/import?filename=[&id=&name=&abbreviation=&license=]` | the file as body: .json or a .zip of them (all installed), or .zip/.usfm/.xml/.txt text with `id`; only from the service PC (403 otherwise) |
@@ -467,7 +468,7 @@ The connection closes when the service stops.
 | GET  | `/bible/obs-setup` | what "OBS einrichten" would do (nothing changes) |
 | POST | `/bible/obs-setup` | create / repair the browser source "Bibel (Mixer)", hidden, in every scene |
 | GET  | `/bible/books` | the book picker: books of the translation in use (`code`, `name`, `short`, `genre`, `testament`, `verses` per chapter) |
-| POST | `/program/items/{item_id}/bible/show` | `{"reference": "Johannes 3,16"}`: live at once on every output ("Bibeltext live" on) and on the row's Bibeltext keys; `outputs` / `warning` say what did not follow |
+| POST | `/program/items/{item_id}/bible/show` | `{"reference": "Johannes 3,16"}`: live at once on every output ("Bibeltext live" on); `outputs` / `warning` say what did not follow |
 | POST | `/program/next` | Weiter: in the running row's song (on screen) its next slide, after the last one black; otherwise start the next row (409 `program finished` at the end). If no song window answers, the next row (`weiter.song_down`). `{"expected_step": key}` (from `/program/status` `weiter`) or `{"expected_next_id": id}`: 409 `program moved on` if that already happened |
 | POST | `/program/reset` | forget all start times and delays |
 | GET  | `/groups` | list all groups and their channels |
@@ -747,7 +748,10 @@ Weitere Profile erhalten eigene IDs und Ziel-IPs.
 **Art der Taste:** Oben im Profilfenster wird gewählt, was die Taste ist:
 **Datei / Link** (der Pfad wie unten), **Mission Spotlight**, **Uhr** oder
 **Bibeltext**. Die drei besonderen Arten haben kein Pfadfeld; es bleiben
-Ziel-PC, Monitor, Vollbild (und, außer beim Bibeltext, die Position). Gespeichert
+Ziel-PC, Monitor, Vollbild und Position (der Bibeltext: Ziel-PC und beliebig
+viele Monitore, ohne Vollbild-Schalter: jeder Monitor zeigt die Form, die er
+als Bibel-Ausgabe hat, sonst Vollbild; ein gespeichertes `fullscreen: false`
+wird ignoriert, Logzeile beim Start). Gespeichert
 werden sie in den Feldern, die `config.yaml` schon immer hatte
 (`app/profile_kind.py`, `type_of` / `type_fields`): Uhr als `path: "clock:"`,
 Bibeltext als `path: "bible:"` (beide `kind: image`), Mission Spotlight als
@@ -1301,12 +1305,11 @@ Fenster gezeichnet (kein Flackern). Ein Agent von vor dieser Version kennt
 einem Monitor (dem ersten Vollbild-Monitor), und die Meldung sagt, ihn über
 UPDATE zu aktualisieren. Der Agent nennt `bible` in `features` (`/info`).
 
-**Bibeltext-Tasten** (Desktop-Tasten der Art Bibeltext) bleiben zusätzliche
-Monitore für einen Punkt: Sie zeigen die Stelle auf ihrem PC und Monitor
-(in der Form, die dieser Monitor als Ausgabe hat, sonst Vollbild), auch wenn
-„Bibeltext live“ aus ist, folgen Blättern und neuen Stellen und gehen mit
-ihrem Stop oder beim Leeren weg. Die Ausgaben sind der normale Ort; eine
-Taste braucht man nur noch für einen Monitor, der nicht immer mitlaufen soll.
+**Bibeltext-Tasten** (Action Buttons der Art Bibeltext) zeigen die Stelle von
+Hand auf ihrem PC und ihren Monitoren (jeder in der Form, die er als Ausgabe
+hat, sonst Vollbild), auch wenn „Bibeltext live“ aus ist, folgen Blättern und
+neuen Stellen und gehen mit ihrem Stop oder beim Leeren weg. In Programmpunkten
+sind sie kein Schritt mehr (siehe „Im Programm“).
 
 **Bereich Bibel:** Stelle eintippen oder darunter auswählen; die Vorschau
 links zeigt sie genau so, wie OBS sie zeigt (oder den Grund, warum sie nicht
@@ -1361,22 +1364,25 @@ Versnummern.
 
 **Im Programm:** Ein Programmpunkt hat das Feld **Bibelverse** (eine Stelle
 pro Zeile oder mit `;`, höchstens 20, je höchstens 120 Zeichen). Beim Start
-des Punkts wird die Stelle live (erste Seite), und jede **Bibeltext**-Taste
-des Punkts (Art „Bibeltext“) zeigt dieselbe Seite in einem Bibel-Fenster des
-Agenten (Aussehen der Lieder) auf ihrem PC und Monitor; Blättern und Leeren
-folgen dort. Ist „Bibeltext live“ an, zeigen auch alle Ausgaben die neue
-Stelle sofort. Bild-, Datei- und Audio-Tasten zeigen bzw. spielen ihre eigene
-Datei. Eine Bibeltext-Taste in einem Punkt ohne Stelle, oder von Hand
-gedrückt, zeigt die Stelle, die gerade live ist (ohne: abgelehnt, „Erst eine
-Bibelstelle wählen“), und folgt dann Blättern, einer neuen Stelle aus dem
-Bibel-Bereich und Leeren; ihr Stop schließt ihr Fenster, danach folgt
-sie nicht mehr. Ein Punkt ohne Stelle beendet das Folgen der Bibeltext-Tasten
-des vorigen Punkts. Der Desktop-Schritt **Bibel einblenden**
-(`@bible`) blendet ein wie „Bibeltext live“: auf allen Ausgaben, OBS in der
-Szene, die gerade auf Sendung ist, egal welche, ohne Schnitt (hat sie keine
-Bibel-Quelle: dort abgelehnt, die Monitore zeigen den Text trotzdem). Unter
-dem Feld steht pro Stelle eine Taste, die sie sofort live schaltet: auf allen
-Ausgaben, ohne dass noch „Bibeltext live“ nötig ist. Ein daraus gespeicherter Shortcut übernimmt die Stellen nicht.
+des Punkts wird die Stelle live (erste Seite); ist „Bibeltext live“ an,
+zeigen alle Ausgaben sie sofort. Ein Punkt hat **einen** Bibel-Schritt,
+**Bibeltext** (`@bible`): er blendet ein wie „Bibeltext live“, auf allen
+Ausgaben, OBS in der Szene, die gerade auf Sendung ist, egal welche, ohne
+Schnitt (hat sie keine Bibel-Quelle: dort abgelehnt, die Monitore zeigen den
+Text trotzdem); in einem Punkt ohne Stelle zeigt er die Stelle, die gerade
+live ist. Bild-, Datei- und Audio-Tasten zeigen bzw. spielen ihre eigene
+Datei. Unter dem Feld steht pro Stelle eine Taste, die sie sofort live
+schaltet (auf allen Ausgaben), und daneben ein **Stop**, der den Bibeltext auf
+allen Ausgaben wieder ausblendet (OBS und die Monitore; die Stelle bleibt,
+`POST /bible/hide`). Ein daraus gespeicherter Shortcut übernimmt die Stellen
+nicht.
+
+Früher konnte ein Punkt auch Bibeltext-Tasten als Schritte haben. Beim Start,
+beim Speichern und beim Import wird ein solcher Schritt zum einen Schritt
+`@bible` (mit `@bible` daneben: nur einmal), mit Logzeile; die Monitore
+dieser Tasten werden dabei Bibel-Ausgaben (Vollbild, Logzeile), damit der
+Punkt dort weiter zeigt. Die Auswahl der Schritte bietet Bibeltext-Tasten
+nicht mehr an.
 
 Die frühere Lower-Third-Textquelle je Desktop-Taste ist entfallen: ein
 Schritt `lower-third:<id>` wird beim Start, beim Speichern und beim Import zu

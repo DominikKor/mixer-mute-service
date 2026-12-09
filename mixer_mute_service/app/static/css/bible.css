@@ -86,7 +86,7 @@ button.bible-page.current { border-color: #3ee07f; box-shadow: 0 0 0 1px #3ee07f
 .bp-bar button { min-height: 48px; }
 button.bp-back { flex: 0 0 auto; min-width: 48px; padding: 0 12px; font-size: 16px; }
 .bp-crumbs { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 2px 4px; }
-button.bp-crumb { min-height: 44px; padding: 0 10px; font-weight: 700; background: transparent; border-color: transparent; color: #8fc1ff; }
+button.bp-crumb { min-height: 44px; min-width: 44px; padding: 0 10px; font-weight: 700; background: transparent; border-color: transparent; color: #8fc1ff; }
 span.bp-crumb { padding: 0 6px; font-weight: 800; color: #fff; }
 .bp-sep { color: var(--muted); }
 button.bp-whole { flex: 0 0 auto; padding: 0 12px; font-weight: 700; }

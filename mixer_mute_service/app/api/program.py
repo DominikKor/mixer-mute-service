@@ -39,7 +39,7 @@ from ..row_files import (KEY_PREFIX, STEP_BIBLE, STEP_FREEZE, STEP_SONG, STEP_UN
 from ..models import ProgramItemRequest, ShortcutRequest
 from ..program_file import Names, annotate, resolve
 from ..native_controls import NativeControlError
-from .bible import send_screens, show_key
+from .bible import add_key_monitors, send_screens, show_key
 from ..fade_mutes import hold_for_row
 from ..profile_kind import is_bible
 from ..profile_stops import program_starts, running_steps, stop_previous, stop_started
@@ -68,7 +68,13 @@ _program_lock = asyncio.Lock()
 async def _folded(request: Request, item: dict) -> dict:
     """A row (or shortcut) as it came in, with any old Playback /
     Übersetzung / Liedtext moved into its Desktop steps (app/row_files.py)."""
-    fold_legacy(item, request.app.state.cfg.desktop_display.profiles, await streaming_pc_ips(request.app.state))
+    keys: list = []
+    notes = fold_legacy(item, request.app.state.cfg.desktop_display.profiles,
+                        await streaming_pc_ips(request.app.state), bible_keys=keys)
+    if keys:   # a page from before the one Bible step: its keys' monitors become outputs
+        for note in notes:
+            log.info("Desktop steps (from a page): %s", note)
+        add_key_monitors(request.app.state, keys)
     return item
 
 
@@ -369,10 +375,10 @@ def _bible_screens(request: Request, item: dict) -> list:
 
 
 async def _bible_on_air(request: Request):
-    """Row step "Bibel einblenden": the Bible overlay shown in the scene on
-    air, whatever it is, through the "Bibeltext live" key set to shown (so
-    the beamer hides as with the key). Never a cut; refused when that scene
-    has no Bible source or no passage is chosen."""
+    """Row step "Bibeltext" (the one Bible step of a row): the passage on
+    every Bible output at once through the "Bibeltext live" key set to shown
+    (OBS in the scene on air, never a cut; the monitors of Bibel →
+    Ausgaben). Best effort; refused only when no output shows it."""
     action = COMPANION_BUTTONS_BY_ID[BIBLE_LIVE_ID]["native_action"]
     return await press_native(request, BIBLE_LIVE_ID, {**action, "set": True})
 
@@ -654,7 +660,7 @@ async def _run_steps(request: Request, item: dict, summary: dict, started=None):
 # Pictures on other PCs do not wait for it.
 SETTLE_SECONDS = 2.0
 _PSEUDO_TITLES = {STEP_FREEZE: "Beamer einfrieren", STEP_UNFREEZE: "Beamer auftauen", STEP_SONG: "Liedtext",
-                  STEP_BIBLE: "Bibel einblenden"}
+                  STEP_BIBLE: "Bibeltext"}
 
 
 def _step_title(request: Request, step: str) -> str:

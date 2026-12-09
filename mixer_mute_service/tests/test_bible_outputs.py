@@ -17,6 +17,8 @@ row's passage follows while it is live. The agent takes only valid /bible
 requests (unknown fields 400, bad values 422), names "bible" in its
 features, lays a band out to fit and opens a window per monitor (the band
 at the bottom), keeps them for the next page and closes them on hide.
+Stored rows with a Bibeltext key step get the one Bible step at service
+start, and the key's monitors become outputs, once.
 
 The display agents, OBS and the projector are faked; nothing leaves the
 process.
@@ -132,6 +134,52 @@ class OutputsSettingTests(unittest.TestCase):
             moved = [dict(pc, ip=OTHER_PC) if pc["ip"] == BEAMER_PC else pc for pc in pcs]
             self.assertEqual(f.client.put("/target-pcs", json={"pcs": moved}).status_code, 200)
             self.assertEqual(f.client.get("/bible/status").json()["settings"]["outputs"][1]["ip"], OTHER_PC)
+
+
+class OneBibleStepTests(unittest.TestCase):
+    def test_stored_rows_at_service_start(self):
+        """Rows saved with a Bibeltext key step (and "@bible") get the one step;
+        the key's monitors become outputs (Vollbild); once only, logged."""
+        import asyncio
+        from types import SimpleNamespace
+
+        from app import row_files
+        from app.program_items import ProgramItemStore
+
+        key = SimpleNamespace(path="bible:", target_ip=BEAMER_PC, monitor=2, monitors=[2, 3])
+        picture = SimpleNamespace(path="C:\\Bilder\\logo.png", target_ip=BEAMER_PC, monitor=1, monitors=[])
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            store = ProgramItemStore(folder / "program_items.json")
+            asyncio.run(store.create({"time": "10:00", "title": "Lesung", "person": "", "group": "",
+                                      "bible": "Joh 3,16", "desktop": ["bibel", "monitor1", "@bible"]}))
+            state = SimpleNamespace(cfg=SimpleNamespace(desktop_display=SimpleNamespace(
+                profiles={"bibel": key, "monitor1": picture})), program_items=store, program_templates=None,
+                shortcuts=None, target_pcs=None, bible=BibleService(folder))
+            with self.assertLogs("mixer.row_files", "INFO") as logs, self.assertLogs("mixer.bible", "INFO"):
+                first = asyncio.run(row_files.migrate_stores(state))
+            self.assertEqual((first["program"], first["bible_outputs"]), (1, 2))
+            self.assertIn("'bibel' -> '@bible'", "\n".join(logs.output))
+            self.assertEqual(asyncio.run(store.list())[0]["desktop"], ["monitor1", "@bible"])
+            self.assertEqual(state.bible.outputs(), [
+                {"kind": "obs", "mode": "lower"},
+                {"kind": "screen", "ip": BEAMER_PC, "monitor": 2, "mode": "full"},
+                {"kind": "screen", "ip": BEAMER_PC, "monitor": 3, "mode": "full"}])
+            self.assertEqual(asyncio.run(row_files.migrate_stores(state))["program"], 0, "once")
+            self.assertEqual(len(BibleService(folder).outputs()), 3, "saved")
+
+
+    def test_the_stored_vollbild_of_a_key_is_ignored_and_logged(self):
+        from types import SimpleNamespace
+
+        from app.api.bible import log_key_fullscreen
+
+        profiles = {"bibel": SimpleNamespace(path="bible:", fullscreen=False),
+                    "bibel2": SimpleNamespace(path="bible:", fullscreen=True),
+                    "bild": SimpleNamespace(path="C:\\a.png", fullscreen=False)}
+        with self.assertLogs("mixer.bible", "INFO") as logs:
+            self.assertEqual(log_key_fullscreen(profiles), ["bibel"])
+        self.assertIn("Vollbild=off is ignored", logs.output[0])
 
 
 class LiveOnAllOutputsTests(unittest.TestCase):

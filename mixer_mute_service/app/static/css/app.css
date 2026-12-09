@@ -1051,6 +1051,9 @@ dialog.shortcut-dialog { width: min(1000px, calc(100vw - 32px)); }
 .program-bible-input-chip:focus-visible { outline: 2px solid #58bde8; outline-offset: 1px; }
 .program-bible-input-chip:disabled { opacity: .5; cursor: default; }
 .program-bible-input-chip[aria-busy="true"] { opacity: .7; cursor: progress; }
+/* Their stop: the step stop key (44 x 44 px tap area) as a real button */
+button.program-bible-stop { min-height: 44px; padding: 0; border: 0; background: transparent; box-shadow: none; }
+button.program-bible-stop[aria-busy="true"] { opacity: .6; cursor: progress; }
 .program-edit-cell textarea[data-program-field="bible"] { min-height: 72px; resize: vertical; line-height: 1.4; }
 .program-sum-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
 .program-chip {

@@ -88,7 +88,7 @@ def validate_profile(profile: DesktopProfileConfig) -> None:
             raise ProfileEditError("arguments are only used for programs")
         if profile.fade:
             raise ProfileEditError("fading is only used for audio profiles")
-        if fixed and profile.monitors:
+        if fixed and profile.monitors and not is_bible(profile.path):   # the Bible page: on as many as wanted
             raise ProfileEditError(f"{what} shows on one monitor")
         return
     if profile.mission_spotlight and not profile.path:
