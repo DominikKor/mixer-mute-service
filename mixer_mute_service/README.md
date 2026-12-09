@@ -1631,11 +1631,24 @@ der Name der Musikbegleitung. Der Import füllt die Vorschau, ändert das Progra
 aber erst beim Anwenden der Vorlage. Der PrivatePlanner muss vom Rechner des
 Mixer-Dienstes erreichbar sein und die Felder in der Tagesübersicht anzeigen.
 
+**Personen zuordnen**: Unter **Vorlagen → Anwenden → Personen zuordnen** lässt
+sich für jede Programmzeile ein Ablaufpunkt oder ein einzelner PrivatePlanner-Dienst
+auswählen. Die Dienste stehen nach dem Import des PrivatePlanner-Ablaufs zur
+Verfügung. **Automatisch** verwendet die bisherige Titelzuordnung, **Nicht ändern**
+lässt die Person der Zeile unverändert. Mehrere Zeilen dürfen dieselbe Quelle
+verwenden. Die Auswahl wird für die gewählte Vorlage gespeichert; die Vorschau
+zeigt das Ergebnis. Nach Änderungen an Zeit oder Titel einer zugeordneten Zeile
+muss die Zuordnung zurückgesetzt und neu gewählt werden. Fehlt ein zugeordneter
+PrivatePlanner-Dienst im importierten Ablauf, wird die Übernahme blockiert.
+
 | Methode | Pfad | |
 |---|---|---|
 | GET | `/program/templates` | Vorlagen |
 | POST | `/program/templates` `{"name", "slots", "replace"}` | aktuelles Programm speichern (`slots`: IDs der Liedplatz-Zeilen) |
 | DELETE | `/program/templates/{id}` | Vorlage löschen |
+| GET | `/program/templates/{id}/person-mapping` | Programmzeilen und verfügbare Personenquellen |
+| PUT | `/program/templates/{id}/person-mapping` `{"row", "point"}` | Quelle für eine Programmzeile festlegen (`null`: automatisch, `""`: nicht ändern) |
+| DELETE | `/program/templates/{id}/person-mapping` | alle Personenzuordnungen der Vorlage zurücksetzen |
 | POST | `/program/templates/{id}/apply` `{"songs": [{"song_id", "text"}], "persons": [{"id", "person"}], "dry_run"}` | anwenden (`dry_run`: nur Vorschau; `persons` aus dem PDF-Import) |
 | POST | `/songs/match` `{"lines"}` | Liedzeilen in der Bibliothek suchen |
 | POST | `/program/pdf?filename=` (Body: PDF, max. 5 MB) | Gottesdienstablauf-PDF einlesen und als letzten Import speichern |
