@@ -38,6 +38,14 @@ async function loadSongs() {
 const SLIDE = { padX: 0.06, padY: 0.07, titleH: 0.12, copyH: 0.08, line: 1.25 };
 // Next-slide preview: grey, the text colour mixed into the background.
 const PREVIEW = { mix: 0.45 };
+// The song's number under the title on the title slide ("GHS 440"): half the
+// title's size, a little muted, a gap of 0.4 of the title's size above it.
+const SUBTITLE = { scale: 0.5, gap: 0.4, mix: 0.7 };
+
+// Height of the number under the title for a title of size px (0 without one).
+function subtitleHeight(px, subtitle) {
+  return subtitle ? (SUBTITLE.gap + SUBTITLE.scale * SLIDE.line) * px : 0;
+}
 
 function mixColor(fg, bg, amount) {
   const a = parseInt(fg.slice(1), 16), b = parseInt(bg.slice(1), 16);
@@ -63,7 +71,7 @@ function songSlideFont(px, settings, bold = false) {
   return `${bold ? "700 " : ""}${px}px "${settings.font}", Verdana, sans-serif`;
 }
 
-// slide: {text, title, copyright, align, blank, draw, screen} from songSlide();
+// slide: {text, title, copyright, subtitle, align, blank, draw, screen} from songSlide();
 // draw: {px, lines, overflow, preview} as laid out for a screen [W, H]. Without
 // it (not laid out yet) the text is shown plainly at the set size.
 function renderSlide(box, slide, settings) {
@@ -101,10 +109,15 @@ function renderSlide(box, slide, settings) {
   };
   if (slide.draw) {
     const { px, lines, preview } = slide.draw;
-    // Centred in the box; text taller than the box starts at its top and is cut.
-    const top = padY + titleH + Math.max(0, (boxH - lines.length * px * SLIDE.line) / 2);
-    lines.slice(0, visibleSlideLines(lines.length, top, px, padY + titleH + boxH))
-      .forEach((text, i) => place(line(text, "slide-line"), top + i * px * SLIDE.line, px));
+    const under = subtitleHeight(px, !!slide.subtitle);
+    // Centred in the box (with the number under the title); text taller than the box starts at its top and is cut.
+    const top = padY + titleH + Math.max(0, (boxH - lines.length * px * SLIDE.line - under) / 2);
+    const shown = visibleSlideLines(lines.length, top, px, padY + titleH + boxH - under);
+    lines.slice(0, shown).forEach((text, i) => place(line(text, "slide-line"), top + i * px * SLIDE.line, px));
+    if (slide.subtitle) {
+      place(line(slide.subtitle, "slide-line slide-sub"), top + shown * px * SLIDE.line + SUBTITLE.gap * px,
+        SUBTITLE.scale * px, mixColor(settings.text_color, settings.background_color, SUBTITLE.mix));
+    }
     if (preview && preview.lines.length) {
       const grey = mixColor(settings.text_color, settings.background_color, PREVIEW.mix);
       const previewTop = padY + titleH + boxH - preview.lines.length * preview.px * SLIDE.line;
@@ -140,7 +153,9 @@ function songSlide(song, index, settings) {
   const drawn = layout && Array.isArray(layout.slides) && layout.slides.length === slides.length
     ? { draw: layout.slides[index], screen: [layout.width, layout.height] } : {};
   if (slide.title_slide) {
-    return { text: slide.text, title: "", copyright: settings.show_copyright ? song.copyright : "", align: "center", ...drawn };
+    // The song's number under the title: as the service sends it, else (not laid out yet) as the program shows it.
+    const subtitle = "subtitle" in slide || Array.isArray(song.shown) ? slide.subtitle || "" : songNumberText(song);
+    return { text: slide.text, title: "", copyright: settings.show_copyright ? song.copyright : "", subtitle, align: "center", ...drawn };
   }
   const first = "title_row" in slide ? null : index === 0;
   return {

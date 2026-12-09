@@ -6,8 +6,10 @@ with the song ("shown", "layout"). Checked here in quickjs with the page's
 own functions from app/static/js/songs.js: the drawing constants match the
 service and the agent, the text box and the cut at its bottom are the same,
 and for every slide of a song with a split verse the page shows the same
-slide (text, title, copyright rows, lines, size) as the service sends to the
-display agent. Skips without quickjs or tkinter; with REQUIRE_TK=1 (CI) a
+slide (text, title, copyright rows, lines, size, the song's number under the
+title) as the service sends to the display agent; and renderSlide() (with a
+small stand-in for the DOM) puts every line and the number at the same
+place, size and colour as the agent's _draw_slide() on its canvas. Skips without quickjs or tkinter; with REQUIRE_TK=1 (CI) a
 missing quickjs is an error, like a missing tkinter.
 """
 
@@ -41,11 +43,29 @@ if tkinter is not None:
     from desktop_agent import show_image_agent as agent
 
 SONGS_JS = Path(__file__).resolve().parent.parent / "app" / "static" / "js" / "songs.js"
-JS_NAMES = ("slideBox", "visibleSlideLines", "songDisplaySlides", "songSlide")
+JS_NAMES = ("mixColor", "slideBox", "visibleSlideLines", "songSlideFont", "subtitleHeight", "renderSlide",
+            "songDisplaySlides", "songSlide", "bookAbbr", "bookNumber", "isPreferredBook", "songBookList",
+            "songMainBook", "bookText", "songNumberText")
+# What renderSlide() needs of the DOM: elements with a style, a box that collects them.
+DOM = """
+const SONG_INDEX = new Map();
+const document = { createElement: () => ({ style: {}, className: "", textContent: "" }) };
+function fakeBox(W, H) {
+  return { clientWidth: W, clientHeight: H, style: {}, classList: { toggle() {} }, kids: [],
+           replaceChildren() { this.kids = []; }, appendChild(el) { this.kids.push(el); } };
+}
+function drawn(slide, settings) {
+  const box = fakeBox(1920, 1080);
+  renderSlide(box, slide, settings);
+  return box.kids.filter(el => el.className.startsWith("slide-line")).map(el =>
+    [el.textContent, parseFloat(el.style.top), parseFloat(el.style.font.replace(/^700 /, "")), el.style.color || null]);
+}
+"""
 
 LONG_VERSE = "\n".join([f"Erste Strophe, Zeile {i}." for i in range(1, 10)] + [""]
                        + [f"Zweite Strophe, Zeile {i}" for i in range(1, 10)])
-SONG = {"title": "Allein deine Gnade", "copyright": "Text: Test", "books": [],
+SONG = {"title": "Allein deine Gnade", "copyright": "Text: Test",
+        "books": [{"name": "Feiern & Loben", "number": "12"}, {"name": "Glauben Hoffen Singen", "number": "440"}],
         "slides": [{"key": "Ref", "text": "Refrain"}, {"key": "1", "text": LONG_VERSE},
                    {"key": "2", "text": "Zweite Strophe\nkurz"}]}
 
@@ -61,12 +81,14 @@ class SlideParityTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         source = SONGS_JS.read_text(encoding="utf-8")
-        parts = [re.search(r"const SLIDE = \{.*?\};", source, re.S).group(0),
-                 re.search(r"const PREVIEW = \{.*?\};", source, re.S).group(0)]
+        parts = [re.search(rf"const {name} = \{{.*?\}};", source, re.S).group(0) for name in ("SLIDE", "PREVIEW", "SUBTITLE")]
         for name in JS_NAMES:
-            parts.append(re.search(rf"function {name}\(.*?\n\}}\n", source, re.S).group(0))
+            # A one-line function, or one that ends with "}" alone on a line.
+            found = (re.search(rf"function {name}\([^\n]*\}}\n", source)
+                     or re.search(rf"function {name}\(.*?\n\}}\n", source, re.S))
+            parts.append(found.group(0))
         cls.js = quickjs.Context()
-        cls.js.eval("\n".join(parts))
+        cls.js.eval("\n".join(parts) + DOM)
 
     def call(self, expression):
         return json.loads(self.js.eval(f"JSON.stringify({expression})"))
@@ -79,6 +101,10 @@ class SlideParityTests(unittest.TestCase):
         self.assertEqual(expected, {"padX": agent.SLIDE_PAD_X, "padY": agent.SLIDE_PAD_Y, "titleH": agent.SLIDE_TITLE_H,
                                     "copyH": agent.SLIDE_COPY_H, "line": agent.SLIDE_LINE})
         self.assertEqual(preview, {"mix": agent.PREVIEW_MIX})
+        subtitle = self.call("SUBTITLE")
+        self.assertEqual(subtitle, {"scale": L.SUBTITLE_SCALE, "gap": L.SUBTITLE_GAP, "mix": L.SUBTITLE_MIX})
+        self.assertEqual((L.SUBTITLE_SCALE, L.SUBTITLE_GAP, L.SUBTITLE_MIX),
+                         (agent.SUBTITLE_SCALE, agent.SUBTITLE_GAP, agent.SUBTITLE_MIX))
         self.assertEqual((L.PREVIEW_SCALE, L.PREVIEW_MIN, L.PREVIEW_GAP, L.SLIDE_MIN_PX),
                          (agent.PREVIEW_SCALE, agent.PREVIEW_MIN, agent.PREVIEW_GAP, agent.SLIDE_MIN_PX))
 
@@ -119,6 +145,61 @@ class SlideParityTests(unittest.TestCase):
                         self.assertEqual(page["screen"], sent["layout"]["screen"])
                         self.assertEqual((page["draw"]["px"], page["draw"]["lines"], page["draw"]["preview"]),
                                          (sent["layout"]["px"], sent["layout"]["lines"], sent["layout"]["preview"]))
+                        self.assertEqual(page.get("subtitle", ""), sent.get("subtitle", ""), index)
+                    self.assertEqual(shown[0].get("subtitle") if title_slide else None,
+                                     "GHS 440" if title_slide else None)
+
+    def test_the_number_is_the_programs(self):
+        for books in ([], [{"name": "GHS", "number": 7}], [{"name": "Jubilate", "number": "3"}],
+                      [{"name": "Feiern  und  Loben", "number": "12"}, {"name": "ghs", "number": " 440 "}],
+                      [{"name": "GHS", "number": ""}, {"name": "Glauben hoffen singen Anhang", "number": "5"}]):
+            with self.subTest(books=books):
+                self.assertEqual(self.call(f"songNumberText({json.dumps({'books': books})})"),
+                                 songs.song_number_text({"books": books}))
+
+    def test_page_and_agent_draw_the_same_place_size_and_colour(self):
+        cfg = SimpleNamespace(desktop_display=SimpleNamespace(enabled=True, token_env="DESKTOP_AGENT_TOKEN"))
+        try:
+            root = tkinter.Tk()
+        except tkinter.TclError as exc:
+            self.skipTest(f"no display: {exc}")
+        self.addCleanup(root.destroy)
+        with tempfile.TemporaryDirectory() as d:
+            service = SongService(Path(d))
+            service.songs = {"a.foil": SONG}
+            request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(cfg=cfg, songs=service)))
+            with patch("app.display_agent.call", fake_agent):
+                asyncio.run(songs.ensure_layout(request, "a.foil"))
+            view = json.loads(json.dumps(songs._song_view("a.foil", SONG, service.layouts["a.foil"],
+                                                          service.slides("a.foil"))))
+            settings = json.dumps(service.settings.model_dump())
+            for index in (0, 1, 2):   # the title slide (with its number), the refrain, a verse
+                with self.subTest(index=index):
+                    sent = service.slide_payload("a.foil", index, 0)
+                    page = self.call(f"drawn(songSlide({json.dumps(view)}, {index}, {settings}), {settings})")
+                    canvas = tkinter.Canvas(root, width=1920, height=1080)
+                    fonts = {}
+                    original = agent.tkfont.Font
+
+                    def keep(*args, **kwargs):
+                        font = original(*args, **kwargs)
+                        fonts[font.name] = font
+                        return font
+
+                    with patch.object(agent.tkfont, "Font", keep):
+                        agent._draw_slide(canvas, 1920, 1080, sent)
+                    drawn = {canvas.itemcget(i, "text"): (canvas.coords(i)[1], -fonts[canvas.itemcget(i, "font")].cget("size"),
+                                                         canvas.itemcget(i, "fill"))
+                             for i in canvas.find_all()}
+                    self.assertTrue(page)
+                    if index == 0:
+                        self.assertEqual(page[-1][0], "GHS 440")
+                    for text, top, px, colour in page:
+                        agent_top, agent_px, agent_colour = drawn[text]
+                        self.assertAlmostEqual(top, agent_top, places=3, msg=text)
+                        self.assertEqual(round(px), agent_px, text)
+                        if colour is not None:
+                            self.assertEqual(colour, agent_colour, text)
 
 
 if __name__ == "__main__":

@@ -46,7 +46,9 @@ slides where needed) with the font widths and window size the screen's
 display agent measures (POST /song/metrics), and sends each agent the lines
 and size to draw ("layout"). Display agents from before refuse that; they
 get the plain slide (and, older still, without preview and alignment) and
-fit it themselves, still with the service's split. What an agent refuses
+fit it themselves, still with the service's split. The title slide carries
+the song's number ("subtitle", e.g. "GHS 440"); an agent from before it
+gets the title slide without it, still with the layout. What an agent refuses
 (400: a field it does not know) is remembered for AGENT_MEMORY_SECONDS, so
 it gets one request per slide, and forgotten as soon as the agent answers
 with another start time (updated or restarted). A current agent that
@@ -84,6 +86,33 @@ router = APIRouter()
 log = logging.getLogger("mixer.songs")
 
 TITLE_SLIDE_KEY = "Titel"
+# The preferred songbook: its number goes under the title when a song is in several.
+PREFERRED_BOOKS = ("ghs", "glauben hoffen singen")
+
+
+def _book_abbr(name: str) -> str:
+    """ "Glauben Hoffen Singen" -> "GHS"; a one-word name stays as it is."""
+    words = str(name or "").split()
+    return "".join(w[0] for w in words).upper() if len(words) > 1 else (words[0] if words else "")
+
+
+def _book_number(book: dict) -> str:
+    number = book.get("number")
+    return "" if number is None else str(number).strip()
+
+
+def song_number_text(song: dict) -> str:
+    """ "GHS 440": the song's number as the program shows it in front of the
+    title (songNumberText() in app/static/js/songs.js): the GHS number if it
+    has one, else the first numbered book; "" for a song without a number."""
+    numbered = [b for b in song.get("books") or [] if isinstance(b, dict) and _book_number(b)]
+    preferred = [b for b in numbered
+                 if any((n := " ".join(str(b.get("name") or "").lower().split())) == alias
+                        or n.startswith(alias + " ") for alias in PREFERRED_BOOKS)]
+    book = (preferred or numbered or [None])[0]
+    if book is None:
+        return ""
+    return " ".join(part for part in (_book_abbr(book.get("name")), _book_number(book)) if part)
 _COLOR_RE = re.compile(r"^#[0-9a-fA-F]{6}$")
 # C:\... or \\server\share\...
 _WINDOWS_PATH_RE = re.compile(r"^(?:[A-Za-z]:\\|\\\\[^\\]+\\[^\\]+)")
@@ -314,7 +343,9 @@ class SongService:
         song = song if song is not None else self.songs[song_id]
         settings = settings or self.settings
         if settings.title_slide:
-            return [{"key": TITLE_SLIDE_KEY, "text": song["title"], "title_slide": True}, *song["slides"]]
+            title = {"key": TITLE_SLIDE_KEY, "text": song["title"], "title_slide": True}
+            number = song_number_text(song)
+            return [{**title, "subtitle": number} if number else title, *song["slides"]]
         return song["slides"]
 
     def slides(self, song_id: str) -> list:
@@ -328,7 +359,7 @@ class SongService:
 
     @staticmethod
     def _inputs_key(song_id: str, song: dict, settings: "SongSettings") -> str:
-        return json.dumps([song_id, song.get("title"), song.get("copyright"),
+        return json.dumps([song_id, song.get("title"), song.get("copyright"), song_number_text(song),
                            [slide["text"] for slide in song.get("slides", [])],
                            settings.title_slide, settings.show_title, settings.show_copyright,
                            settings.show_next_preview, settings.font, settings.font_size, settings.fullscreen,
@@ -341,7 +372,8 @@ class SongService:
         for index, slide in enumerate(self.base_slides("", song, settings)):
             if slide.get("title_slide"):
                 inputs.append(layout_engine.SlideInput(song["title"], False, bool(settings.show_copyright and song["copyright"]),
-                                                       splittable=False, key=TITLE_SLIDE_KEY))
+                                                       splittable=False, key=TITLE_SLIDE_KEY,
+                                                       subtitle=slide.get("subtitle", "")))
                 continue
             first = index == 0
             inputs.append(layout_engine.SlideInput(
@@ -381,10 +413,13 @@ class SongService:
                                     "lines": drawn["lines"], "preview": drawn["preview"]}}
         if slides[slide].get("title_slide"):
             # Sent as an ordinary slide (the title as its text, always
-            # centred), so every display agent version can show it.
+            # centred), so every display agent version can show it; the
+            # song's number under it ("subtitle") only where the song has one
+            # (an agent from before it is sent the slide without it).
             base["style"]["align"] = "center"
+            number = slides[slide].get("subtitle")
             return {"action": "show", **base, "text": text, "title": title,
-                    "copyright": copyright, "next": "", **extra}
+                    "copyright": copyright, "next": "", **({"subtitle": number} if number else {}), **extra}
         # After the last slide "next" goes dark, so there is nothing to preview.
         upcoming = slides[slide + 1]["text"] if s.show_next_preview and slide + 1 < len(slides) else ""
         return {"action": "show", **base, "text": text, "title": title,
@@ -421,14 +456,22 @@ MAX_METRICS_CHARS = 4000
 
 def song_payload_levels(payload: dict) -> list:
     """The /song request in the forms the display agent versions take,
-    newest first: as it is; without "layout" (agents from before the
-    service's layout: they fit the slide themselves); also without the
-    next-slide preview and text alignment (the oldest). Each form appears once."""
-    without_layout = {k: v for k, v in payload.items() if k != "layout"}
+    newest first: as it is; without "subtitle" (the song's number on the
+    title slide: agents from before it show the title alone); also without
+    "layout" (agents from before the service's layout: they fit the slide
+    themselves); also without the next-slide preview and text alignment (the
+    oldest). A slide without a number has the same first two forms."""
+    without_subtitle = {k: v for k, v in payload.items() if k != "subtitle"}
+    without_layout = {k: v for k, v in without_subtitle.items() if k != "layout"}
     oldest = {k: v for k, v in without_layout.items() if k != "next"}
     if isinstance(oldest.get("style"), dict):
         oldest["style"] = {k: v for k, v in oldest["style"].items() if k != "align"}
-    return [payload, without_layout, oldest]
+    return [payload, without_subtitle, without_layout, oldest]
+
+
+# The forms of song_payload_levels(): what an agent that refused the one before gets.
+LEVEL_WITHOUT_LAYOUT = 2
+LEVEL_NAMES = {1: "without the song number", 2: "without the layout", 3: "without preview/alignment"}
 
 
 def _remembered(memory: dict, ip: str, what: str, seconds: float = AGENT_MEMORY_SECONDS):
@@ -713,7 +756,7 @@ async def _agent_call(cfg, target: str, path: str, payload: dict, timeout: float
                     # its own layout.
                     log.warning("Display agent %s refused the song request (%s); sending this slide without "
                                 "the layout", target, (exc.body or {}).get("reason") or exc.reason)
-                    level = 1
+                    level = LEVEL_WITHOUT_LAYOUT
                     continue
                 # 400: a field this agent does not know (an older version).
                 following = next((n for n in range(level + 1, len(levels)) if levels[n] != levels[level]), None)
@@ -722,7 +765,7 @@ async def _agent_call(cfg, target: str, path: str, payload: dict, timeout: float
                 level = following
                 memory[(target, "song_level")] = (level, time.monotonic())
                 log.warning("Display agent %s refused the song request (old version?); sending it %s", target,
-                            "without the layout" if level == 1 else "without preview/alignment")
+                            LEVEL_NAMES[level])
     except AgentError as exc:
         if exc.agent_status == 409 and path == "/songs/save":
             return {"ok": False, "reason": "a song file with this name already exists in the library"}, 409
@@ -917,7 +960,7 @@ def _song_view(song_id: str, song: dict, plan: Optional[dict], slides: list) -> 
 
 
 def _shown_entry(slide: dict) -> dict:
-    keep = ("key", "text", "title_slide", "part", "parts", "source", "title_row", "copyright_row")
+    keep = ("key", "text", "title_slide", "subtitle", "part", "parts", "source", "title_row", "copyright_row")
     return {k: slide[k] for k in keep if k in slide}
 
 
@@ -1179,7 +1222,7 @@ async def create_song(request: Request, body: dict = Body(...)):
 
 
 def _layout_song(body: dict) -> dict:
-    """An unsaved song for /songs/layout: {title, copyright, slides: [{key, text}]}, or ValueError."""
+    """An unsaved song for /songs/layout: {title, copyright, slides: [{key, text}], books?}, or ValueError."""
     song = body.get("song")
     if not isinstance(song, dict):
         raise ValueError("song or song_id required")
@@ -1190,7 +1233,14 @@ def _layout_song(body: dict) -> dict:
             or not all(isinstance(x, dict) and isinstance(x.get("text"), str) and len(x["text"]) <= 8000
                        and isinstance(x.get("key", ""), str) and len(x.get("key", "")) <= 20 for x in slides)):
         raise ValueError("slides must be up to 200 {key, text}")
-    return {"title": title, "copyright": copyright, "books": [],
+    books = song.get("books", [])
+    if (not isinstance(books, list) or len(books) > 10
+            or not all(isinstance(b, dict) and isinstance(b.get("name", ""), str) and len(b.get("name", "")) <= 100
+                       and isinstance(b.get("number", ""), (str, int)) and not isinstance(b.get("number"), bool)
+                       and len(str(b.get("number", ""))) <= 20 for b in books)):
+        raise ValueError("books must be up to 10 {name, number}")
+    return {"title": title, "copyright": copyright,
+            "books": [{"name": b.get("name", ""), "number": str(b.get("number", ""))} for b in books],
             "slides": [{"key": x.get("key", ""), "text": x["text"]} for x in slides]}
 
 

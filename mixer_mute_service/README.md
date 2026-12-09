@@ -1119,8 +1119,13 @@ Lieder zählt Strophen und Refrains (`slide_count`), nicht die geteilten Folien.
 der der Titel in der Mitte steht und das Copyright darunter (mit dem Schalter
 *Copyright*). Sie ist Folie 0, die Liedfolien zählen ab 1; ein Programmpunkt
 startet mit ihr. Der Schalter *Titel* (Titel oben auf der ersten Liedfolie) gilt
-nur ohne Titelfolie. Die Titelfolie wird als normale, zentrierte Folie geschickt,
-jeder Display-Agent zeigt sie also ohne Update.
+nur ohne Titelfolie. Unter dem Titel steht die Liednummer, wie das Programm sie
+vor den Titel setzt (z. B. „GHS 440“: GHS, sonst das erste Liederbuch mit
+Nummer), halb so groß und etwas gedämpft; ein Lied ohne Nummer zeigt nur den
+Titel. Die Titelfolie wird als normale, zentrierte Folie geschickt, die Nummer
+im eigenen Feld `subtitle`: Ein Display-Agent von davor lehnt das Feld ab (400)
+und bekommt die Titelfolie ohne Nummer (gemerkt wie bei `layout`), alle anderen
+Folien wie bisher.
 **Speichern und Bibliothek laden** liest die Bibliothek (neu) ein.
 **Mehrere Bildschirme**: Unter *Liedtext zeigen auf* wird je PC ein Schalter
 (und dann dessen Monitor) gewählt, z. B. der Beamer am Anzeige-PC und ein Monitor

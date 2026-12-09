@@ -38,7 +38,13 @@ by a quick greedy count before the search for nicer breaks, and results are
 kept per Metrics object (options_memo, lines_memo): 300 long verses on three
 screens take about half a second, and a second time a few milliseconds.
 
-Constants shared with the drawing code: keep SLIDE_* and PREVIEW_* in sync
+The title slide may carry the song's number under the title ("GHS 440",
+SlideInput.subtitle): one line at SUBTITLE_SCALE of the title's size, a
+little muted, SUBTITLE_GAP of the title's size below it; title and number
+are centred together, and the number's height counts when the title's size
+is chosen (subtitle_height()).
+
+Constants shared with the drawing code: keep SLIDE_* and PREVIEW_* (and SUBTITLE_*) in sync
 with desktop_agent/show_image_agent.py and SLIDE/PREVIEW in
 app/static/js/songs.js (tests/test_slide_parity.py compares them).
 """
@@ -66,6 +72,10 @@ SIZE_STEP = 0.94
 # Next-slide preview: half the text size, at least PREVIEW_MIN px on 1080
 # lines, under the text with a gap of half a line.
 PREVIEW_SCALE, PREVIEW_MIN, PREVIEW_GAP = 0.5, 20, 0.5
+# The song's number under the title on the title slide ("GHS 440"): half
+# the title's size, the text colour a little toward the background, a gap of
+# SUBTITLE_GAP of the title's size above it.
+SUBTITLE_SCALE, SUBTITLE_GAP, SUBTITLE_MIX = 0.5, 0.4, 0.7
 # At most this many slides from one verse (a whole song pasted into one
 # verse would otherwise become dozens of slides).
 MAX_PARTS = 12
@@ -167,6 +177,7 @@ class SlideInput:
     copyright: bool = False      # the copyright row is on this slide
     splittable: bool = True      # the title slide is never split
     key: str = ""
+    subtitle: str = ""           # the title slide: the song's number under the title
 
 
 @dataclass
@@ -181,6 +192,7 @@ class ShownSlide:
     parts: int = 1
     key: str = ""
     splittable: bool = True
+    subtitle: str = ""
 
 
 @dataclass
@@ -197,6 +209,12 @@ def slide_box(width: float, height: float, title: bool, copyright: bool):
     box_h = (height - 2 * SLIDE_PAD_Y * height - (SLIDE_TITLE_H * height if title else 0)
              - (SLIDE_COPY_H * height if copyright else 0))
     return box_w, box_h
+
+
+def subtitle_height(px: float, subtitle: bool = True) -> float:
+    """Height of the number under the title (gap and its line) for a title
+    of size px; 0 without one."""
+    return (SUBTITLE_GAP + SUBTITLE_SCALE * SLIDE_LINE) * px if subtitle else 0.0
 
 
 # ---- line breaks (rule 2) -----------------------------------------------------
@@ -434,9 +452,11 @@ def _ladder(max_px: float, floor_px: float, min_px: float) -> List[float]:
     return sizes
 
 
-def _best_size(metrics: Metrics, text: str, sizes: List[float], box_w: float, box_h: float) -> Optional[float]:
+def _best_size(metrics: Metrics, text: str, sizes: List[float], box_w: float, box_h: float,
+               subtitle: bool = False) -> Optional[float]:
     for px in sizes:
-        if _fits(slide_lines(metrics, text, px, box_w, box_h), px, box_h):
+        height = box_h - subtitle_height(px, subtitle)
+        if _fits(slide_lines(metrics, text, px, box_w, height), px, height):
             return px
     return None
 
@@ -659,7 +679,7 @@ def lay_out(screen: Screen, shown: List[ShownSlide], set_px: float, previews: Li
     max_px, min_px, floor_px = _limits(screen, set_px)
     sizes = _ladder(max_px, floor_px, min_px)
     boxes = [slide_box(screen.width, screen.height, s.title, s.copyright) for s in shown]
-    own = [_best_size(metrics, s.text, sizes, *box) for s, box in zip(shown, boxes)]
+    own = [_best_size(metrics, s.text, sizes, *box, subtitle=bool(s.subtitle)) for s, box in zip(shown, boxes)]
     core = [px for px, s in zip(own, shown) if px is not None and (s.splittable or px >= floor_px - 1e-9)]
     song_px = min(core) if core else None
     out = ScreenLayout(screen.width, screen.height, song_px)
@@ -670,7 +690,7 @@ def lay_out(screen: Screen, shown: List[ShownSlide], set_px: float, previews: Li
             px = best
         else:
             px = song_px
-        lines = slide_lines(metrics, slide.text, px, *box)
+        lines = slide_lines(metrics, slide.text, px, box[0], box[1] - subtitle_height(px, bool(slide.subtitle)))
         out.slides.append({
             "px": px, "lines": lines, "overflow": best is None,
             "preview": preview_layout(metrics, lines, upcoming, px, box[0], box[1], screen.height),
@@ -684,7 +704,7 @@ def plan_song(screens: List[Screen], slides: List[SlideInput], set_px: float, sh
     the other screens split further whatever still does not fit them at their
     shrink limit: all screens show the same slides (the verse keys stay in
     step) and none goes below its shrink limit for a slide that can be split."""
-    base = [ShownSlide(s.text, s.title, s.copyright, i, key=s.key, splittable=s.splittable)
+    base = [ShownSlide(s.text, s.title, s.copyright, i, key=s.key, splittable=s.splittable, subtitle=s.subtitle)
             for i, s in enumerate(slides)]
     alone = [split_song(screen, base, set_px) for screen in screens]
     order = sorted(range(len(screens)), key=lambda i: -len(alone[i]))

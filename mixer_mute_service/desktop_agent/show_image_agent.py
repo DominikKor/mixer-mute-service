@@ -2880,7 +2880,7 @@ def _valid_layout(layout) -> bool:
     )
 
 
-SONG_KEYS = {"action", "monitor", "fullscreen", "style", "text", "title", "copyright", "next", "layout"}
+SONG_KEYS = {"action", "monitor", "fullscreen", "style", "text", "title", "copyright", "next", "layout", "subtitle"}
 SONG_STYLE_KEYS = {"font", "font_size", "text_color", "background_color", "align"}
 
 
@@ -2901,10 +2901,12 @@ def _valid_song_request(body) -> bool:
     base = {"action", "monitor", "fullscreen", "style", "text", "title", "copyright"}
     style_base = {"font", "font_size", "text_color", "background_color"}
     # "next" (preview of the next slide), "layout" (lines and size laid out
-    # by the service) and style "align" are newer and optional, so an older
-    # service still works with this agent.
+    # by the service), "subtitle" (the song's number under the title) and
+    # style "align" are newer and optional, so an older service still works
+    # with this agent.
     return (
-        base <= set(body) <= base | {"next", "layout"}
+        base <= set(body) <= base | {"next", "layout", "subtitle"}
+        and (isinstance(body.get("subtitle", ""), str) and len(body.get("subtitle", "")) <= 200)
         and ("layout" not in body or _valid_layout(body["layout"]))
         and isinstance(body["monitor"], int) and not isinstance(body["monitor"], bool) and body["monitor"] >= 1
         and isinstance(body["fullscreen"], bool)
@@ -2932,6 +2934,15 @@ SLIDE_MIN_PX = 40
 # at most half the slide's text size and never below 20 px on 1080 lines; only
 # in the room left under the centred text, which never moves for it.
 PREVIEW_SCALE, PREVIEW_MIN, PREVIEW_GAP, PREVIEW_MIX = 0.5, 20, 0.5, 0.45
+# The song's number under the title on the title slide ("subtitle", e.g.
+# "GHS 440"): half the title's size, the text colour a little toward the
+# background, SUBTITLE_GAP of the title's size below it; centred together
+# with the title (app/slide_layout.py counts its height).
+SUBTITLE_SCALE, SUBTITLE_GAP, SUBTITLE_MIX = 0.5, 0.4, 0.7
+
+
+def _subtitle_height(px: float, subtitle: bool) -> float:
+    return (SUBTITLE_GAP + SUBTITLE_SCALE * SLIDE_LINE) * px if subtitle else 0.0
 
 
 # The file's own lines are kept only if that costs at most 15 % of the size
@@ -3070,8 +3081,10 @@ def _slide_layout(measure, body: dict, width: int, height: int, box_w: float, bo
         _LAYOUT_MISMATCH_LOGGED.add((tuple(layout["screen"]), width, height))
         logger.warning("Song layout made for %s, window is %sx%s: fitting the slide here",
                        layout["screen"], width, height)
-    px, lines = _fit_text(measure, body["text"], body["style"]["font_size"] * height / 1080,
-                          SLIDE_MIN_PX * height / 1080, box_w, box_h)
+    max_px = body["style"]["font_size"] * height / 1080
+    # Room for the song's number under the title (as for the largest size).
+    px, lines = _fit_text(measure, body["text"], max_px, SLIDE_MIN_PX * height / 1080, box_w,
+                          box_h - _subtitle_height(max_px, bool(body.get("subtitle"))))
     next_text = body.get("next", "")
     preview = _preview_layout(measure, lines, next_text.split("\n") if next_text else [], px, box_w, box_h, height)
     return px, lines, preview
@@ -3084,9 +3097,11 @@ def _visible_lines(count: int, top: float, px: float, bottom: float) -> int:
 
 
 def _mix_color(fg: str, bg: str, amount: float) -> str:
-    """fg mixed into bg: amount 0 = bg, 1 = fg (both #rrggbb)."""
+    """fg mixed into bg: amount 0 = bg, 1 = fg (both #rrggbb). Halves round
+    up, as Math.round() in the page's mixColor() (Python's round() would
+    round them to even: another grey)."""
     a, b = int(fg[1:], 16), int(bg[1:], 16)
-    parts = [round(((b >> s) & 255) + (((a >> s) & 255) - ((b >> s) & 255)) * amount) for s in (16, 8, 0)]
+    parts = [int(((b >> s) & 255) + (((a >> s) & 255) - ((b >> s) & 255)) * amount + 0.5) for s in (16, 8, 0)]
     return "#" + "".join(f"{p:02x}" for p in parts)
 
 
@@ -3142,10 +3157,17 @@ def _draw_slide_items(canvas: tk.Canvas, width: int, height: int, body: dict) ->
 
     px, lines, preview = _slide_layout(measure, body, width, height, box_w, box_h)
     font = tkfont.Font(family=style["font"], size=-max(1, round(px)))
-    # Centred in the box; text taller than the box starts at its top.
-    top = pad_y + title_h + max(0.0, (box_h - len(lines) * px * SLIDE_LINE) / 2)
-    # Text taller than its box is cut at the box's bottom edge.
-    shown = _visible_lines(len(lines), top, px, pad_y + title_h + box_h)
+    subtitle = body.get("subtitle", "")
+    under = _subtitle_height(px, bool(subtitle))
+    # Centred in the box (with the number under the title); text taller than the box starts at its top.
+    top = pad_y + title_h + max(0.0, (box_h - len(lines) * px * SLIDE_LINE - under) / 2)
+    # Text taller than its box is cut at the box's bottom edge (above the number).
+    shown = _visible_lines(len(lines), top, px, pad_y + title_h + box_h - under)
+    if subtitle:
+        sp = SUBTITLE_SCALE * px
+        canvas.create_text(x, top + shown * px * SLIDE_LINE + SUBTITLE_GAP * px, text=subtitle, anchor=top_anchor,
+                           fill=_mix_color(style["text_color"], style["background_color"], SUBTITLE_MIX),
+                           font=tkfont.Font(family=style["font"], size=-max(1, round(sp))), justify=align)
     for i, line in enumerate(lines[:shown]):
         canvas.create_text(x, top + i * px * SLIDE_LINE, text=line, anchor=top_anchor,
                            fill=style["text_color"], font=font, justify=align)
