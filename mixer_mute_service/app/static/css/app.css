@@ -1086,22 +1086,6 @@ dialog.shortcut-dialog { width: min(1000px, calc(100vw - 32px)); }
   box-shadow: inset 0 2px 4px rgba(0,0,0,.8), 0 0 0 1px rgba(231,76,60,.55);
 }
 .program-table td.pc-group select option { color: var(--lcd-text); }
-.program-group-box { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
-.program-group-box > select, .program-group-box > button.program-single { flex: 1 1 140px; min-width: 0; width: auto; }
-/* "Fader übernehmen": a check key, on by default (app/api/program.py) */
-.program-table button.program-group-faders {
-  flex: 0 0 auto; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; min-width: 44px;
-  padding: 0 12px; font-size: 12px; font-weight: 700; white-space: nowrap;
-}
-.program-group-faders .pgf-box {
-  width: 16px; height: 16px; border-radius: 4px; border: 2px solid currentColor; flex-shrink: 0;
-  display: grid; place-items: center; opacity: .7;
-}
-.program-group-faders[aria-pressed="true"] .pgf-box { opacity: 1; background: var(--accent); border-color: var(--accent); }
-.program-group-faders[aria-pressed="true"] .pgf-box::after {
-  content: ""; width: 4px; height: 8px; border: solid #0b1418; border-width: 0 2px 2px 0; transform: translateY(-1px) rotate(45deg);
-}
-.program-table button.program-group-faders:disabled { opacity: .45; }
 .program-sum-chevron { display: grid; place-items: center; color: #6f8a93; transition: transform .2s; }
 .program-open .program-sum-chevron { transform: rotate(180deg); color: #e6f4f8; }
 .program-draft-row .program-sum-chevron { visibility: hidden; }
@@ -1345,11 +1329,13 @@ dialog.template-dialog { width: min(980px, calc(100vw - 32px)); max-height: calc
 .tp-item button.tp-pick[aria-checked="true"] .tp-meta { color: #c9dcf5; }
 .tp-item .menu-btn { align-self: center; }
 .tp-empty { color: #8d96a3; font-size: 13px; padding: 6px 2px; }
-.tp-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 14px; align-items: start; }
+.tp-columns { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(320px, 100%), 1fr)); gap: 14px; align-items: start; }
 #tp-songs { min-height: 190px; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
 #tp-add-song { align-self: flex-start; min-height: 44px; }
 .tp-pdf { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tp-pdf[hidden] { display: none; }
 .tp-pdf button { min-height: 44px; padding: 0 14px; }
+#tp-planner-date { width: auto; max-width: 100%; min-height: 44px; }
 .tp-preview .tp-person { color: #8d96a3; font-weight: 400; }
 .tp-matches, .tp-preview { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .tp-match {
@@ -1423,11 +1409,21 @@ button.program-play:hover:not(:disabled) { color: #fff; }
 }
 .program-clock { font-size: 22px; font-weight: 700; letter-spacing: .04em; white-space: nowrap; }
 .program-cue-next { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.program-cue-label { font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--lcd-dim); text-shadow: none; }
+.program-cue-label { font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--lcd-dim); text-shadow: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The running row's song window does not answer: Weiter goes on to the next row (program.js) */
+.program-cue-label.warn { color: #ffbf4d; }
 .program-cue-title { font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .program-cue-count { margin-left: auto; font-size: 16px; font-weight: 700; white-space: nowrap; }
 .program-cue-count.late { color: #ff8576; text-shadow: 0 0 6px rgba(231,76,60,.45); }
-button.program-go { min-width: 132px; min-height: 52px; font-size: 15px; }
+button.program-go {
+  min-width: 132px; min-height: 52px; font-size: 15px;
+  display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+}
+/* In the running row's song: what the next press does, small under "Weiter" (program.js programWeiterText) */
+.program-go-text, .program-go-sub { line-height: 1.1; }   /* both lines fit the 52 px key: the cue bar never grows */
+.program-go-sub { font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; opacity: .85; white-space: nowrap; }
+.program-go-sub[hidden] { display: none; }
+button.program-go[data-step="row"] .program-go-sub { font-size: 10px; letter-spacing: .02em; }   /* "Nächster Punkt" in the 132 px key */
 /* Stopp: what the program started ends (app/api/program.py /program/stop) */
 button.program-stop { min-width: 88px; min-height: 52px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
 /* The beamer is frozen (a "Beamer auftauen" step or the key ends it): amber, so it is not forgotten */

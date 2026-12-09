@@ -67,7 +67,7 @@
       </div>
       <span id="program-freeze-badge" class="freeze-badge" role="status" aria-live="polite" hidden title="Der Beamer ist eingefroren: erst ein Schritt „Beamer auftauen“ oder die Taste „Beamer freeze“ zeigt wieder Neues">Beamer eingefroren</span>
       <button id="program-stop-btn" type="button" class="program-stop" disabled title="Stopp: was der Programmablauf gestartet hat, endet (Musik blendet aus, Fenster und Bilder gehen zu); von Hand Gestartetes läuft weiter">Stopp</button>
-      <button id="program-go-btn" class="program-play program-go" title="Nächsten Programmpunkt starten (Presenter: Bild ab, wenn kein Lied läuft)">Weiter</button>
+      <button id="program-go-btn" class="program-play program-go" title="Nächsten Programmpunkt starten (Presenter: Bild ab); im Lied des laufenden Punkts erst die nächste Folie, dann schwarz"><span class="program-go-text">Weiter</span><span id="program-go-sub" class="program-go-sub" hidden></span></button>
     </div>
     <div class="program-table-wrap">
       <table class="program-table">
@@ -474,12 +474,18 @@
     <div id="tp-apply" class="tp-panel" role="tabpanel" aria-labelledby="tp-tab-apply">
       <div class="pf-field"><span class="pf-label" id="tp-list-label">Vorlage</span>
         <div id="tp-list" class="tp-list" role="radiogroup" aria-labelledby="tp-list-label"></div></div>
-      <div class="pf-field"><span class="pf-label">Gottesdienstablauf (PDF) – Lieder und Personen übernehmen</span>
+      <div class="pf-field"><span class="pf-label">Gottesdienstablauf – Lieder und Personen übernehmen</span>
         <div class="tp-pdf">
           <button type="button" id="tp-pdf-btn">PDF importieren</button>
           <input id="tp-pdf-file" type="file" accept="application/pdf,.pdf" hidden />
+          <button type="button" id="tp-planner-load">PrivatePlanner: Termine laden</button>
           <button type="button" id="tp-pdf-last" hidden></button>
           <span id="tp-pdf-status" class="pf-hint" aria-live="polite"></span>
+        </div>
+        <div class="tp-pdf" id="tp-planner-controls" hidden>
+          <label for="tp-planner-date">Gottesdienst</label>
+          <select id="tp-planner-date" class="pf-input"></select>
+          <button type="button" id="tp-planner-import">Aus PrivatePlanner übernehmen</button>
         </div></div>
       <div class="tp-columns">
         <div class="pf-field">

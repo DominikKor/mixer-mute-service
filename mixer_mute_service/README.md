@@ -191,13 +191,15 @@ container queries).
   `mixer_channels` in config.yaml are checked at start: invalid entries
   and a non-audio key's channels are logged and ignored. Without
   channels: muted at once with the group, as before (app/fade_mutes.py).
-  **Fader übernehmen** (key under the
-  row's mute group, on unless switched off; the summary chip then says
-  "· ohne Fader"): before the group unmutes, the channels it opens (those
+  **Faders** (always, no switch per row):
+  before the group unmutes, the channels it opens (those
   observed **muted** now) with a stored fader value (Mute Gruppen, **Use**)
   are set to it, the same commands as the Use key, while they are still
   muted (so a video's channel never opens at −∞ or at an old level); then
-  the group unmutes at the new values. A channel that is already open keeps
+  the group unmutes at the new values. Rows, shortcuts and imported
+  programs from older versions may still carry the former switch
+  `group_faders`: it is ignored (one switched off is logged once and the
+  file saved without it), so those rows set the faders too. A channel that is already open keeps
   its fader (a level raised by hand during the sermon never jumps back), as
   does one that is opened by hand in between (checked again at sending);
   always-on channels and main L/R are never moved.
@@ -436,7 +438,7 @@ The connection closes when the service stops.
 | PUT/DELETE | `/shortcuts/{id}` | edit / delete (program rows keep what they loaded from it) |
 | POST | `/shortcuts/{id}/duplicate`, `/shortcuts/{id}/play` | copy ("… (Kopie)") / run now |
 | GET  | `/program/obs-scenes` | OBS's scenes for a row's OBS scene (503 if OBS is not reachable) |
-| GET  | `/program/status` | `current_id` (started last today), `next_id` (hidden rows skipped), `live_seconds` (how long the current row runs; `null` without a start today) |
+| GET  | `/program/status` | `current_id` (started last today), `next_id` (hidden rows skipped), `live_seconds` (how long the current row runs; `null` without a start today), `weiter` (what the next Weiter does: `step` `slide`/`blank`/`row`/`end` and `key`) |
 | GET  | `/bible/status` | translation, settings, overlay source in use, hint, live state |
 | PUT  | `/bible/settings` | `{translation, overlay: mixer\|bibleshow, layout: lower\|full, numbers}` |
 | GET  | `/bible/lookup?ref=...` | preview: the pages of a reference (nothing goes live) |
@@ -450,7 +452,7 @@ The connection closes when the service stops.
 | GET  | `/bible/obs-setup` | what "OBS einrichten" would do (nothing changes) |
 | POST | `/bible/obs-setup` | create / repair the browser source "Bibel (Mixer)" in Cam 1 and Cam 2 |
 | POST | `/program/items/{item_id}/bible/show` | `{"reference": "Johannes 3,16"}`: live, and on the row's Bibeltext keys |
-| POST | `/program/next` | start the next row (409 `program finished` at the end) |
+| POST | `/program/next` | Weiter: in the running row's song (on screen) its next slide, after the last one black; otherwise start the next row (409 `program finished` at the end). If no song window answers, the next row (`weiter.song_down`). `{"expected_step": key}` (from `/program/status` `weiter`) or `{"expected_next_id": id}`: 409 `program moved on` if that already happened |
 | POST | `/program/reset` | forget all start times and delays |
 | GET  | `/groups` | list all groups and their channels |
 | POST | `/groups` | create group `{name, channels}` |
@@ -1434,13 +1436,23 @@ Wird ein Programmpunkt hier mit PLAY gestartet, bleibt PLAY unter dem Finger
 deren Programm ganz hineinpasst), bleiben die Tasten der Leiste, die jetzt dort
 liegen, wo PLAY war, gelb markiert gesperrt, bis woanders getippt wird; ein
 zweites Tippen „auf PLAY“ löst nie Schwarz oder Weiter aus.
+**Weiter im Lied**: Solange das Lied des laufenden Programmpunkts auf dem
+Bildschirm ist, tun das große **Weiter** oben im Programm, das Weiter der Leiste,
+Bild ab und `POST /program/next` (Companion, Fernbedienung) dasselbe: erst jede
+Folie, nach der letzten schwarz (das Liedfenster bleibt), erst der Druck danach
+startet den nächsten Programmpunkt. Die Taste und die Zeile „Als Nächstes“ sagen,
+was der nächste Druck tut („Nächste Folie“ mit Folie und erster Zeile,
+„Schwarz“, sonst der nächste Programmpunkt). Wer das Lied nicht ganz zeigen
+will, drückt PLAY an einem anderen Punkt. Der Dienst entscheidet das (eine
+Stelle: `song_weiter` in `app/songs.py`); zwei Drücke gleichzeitig von zwei
+Geräten schalten nur einen Schritt weiter (`expected_step`).
 
 Tastatur und Presenter (immer, solange die Seite offen ist; nicht beim Tippen in
 einem Feld oder bei offenem Dialog):
 
 | Taste | Wirkung |
 |---|---|
-| Bild ab | nächste Folie des Lieds; ist das Lied durch (schwarz nach der letzten Folie) oder läuft keins: nächster Programmpunkt |
+| Bild ab | wie das große Weiter (im Lied des laufenden Programmpunkts: nächste Folie, dann schwarz, dann der nächste Punkt); ein von Hand gezeigtes Lied wird zuerst durchgeschaltet |
 | →, Leertaste | nur nächste Liedfolie, nie ein Programmpunkt (eine versehentlich gedrückte Taste schaltet so keine Mutegruppe) |
 | Bild auf, ← | vorige Folie (im Programm geht es nie zurück) |
 | B oder . | Bildschirm schwarz / wieder an (ohne Lied: Anzeige-PC schwarz / aus) |
@@ -1536,6 +1548,15 @@ und steht als **Zuletzt empfangen** bereit; so kann auch ein anderes Programm
 das PDF schicken, z. B.
 `curl -X POST --data-binary @Gottesdienstablauf-20261126.pdf -H "Content-Type: application/pdf" "http://192.168.188.20:8765/program/pdf?filename=Gottesdienstablauf-20261126.pdf"`.
 
+**PrivatePlanner**: Unter **Vorlagen → Anwenden → PrivatePlanner: Termine laden**
+einen Gottesdienst auswählen und **Aus PrivatePlanner übernehmen** drücken. Der
+kommende Samstag (einschließlich heute, wenn Samstag ist) ist vorausgewählt;
+fehlt er im Dienstplan, muss ein anderer Termin gewählt werden. Der Mixer-Dienst
+ruft das ausgefüllte Ablauf-PDF von `http://100.84.255.39:8000` ab. Der Import
+füllt die Vorschau, ändert das Programm aber erst beim Anwenden der Vorlage.
+Der PrivatePlanner muss vom Rechner des Mixer-Dienstes erreichbar sein und einen
+Dienstplan sowie eine Ablauf-PDF-Vorlage enthalten.
+
 | Methode | Pfad | |
 |---|---|---|
 | GET | `/program/templates` | Vorlagen |
@@ -1545,6 +1566,8 @@ das PDF schicken, z. B.
 | POST | `/songs/match` `{"lines"}` | Liedzeilen in der Bibliothek suchen |
 | POST | `/program/pdf?filename=` (Body: PDF, max. 5 MB) | Gottesdienstablauf-PDF einlesen und als letzten Import speichern |
 | GET | `/program/pdf` | letzter Import (`songs`, `points`, `date`) oder `null` |
+| GET | `/program/planner` | verfügbare Daten und kommender Samstag |
+| POST | `/program/planner?day=YYYY-MM-DD` | ausgewählten PrivatePlanner-Ablauf als letzten Import speichern |
 
 ## Licht
 

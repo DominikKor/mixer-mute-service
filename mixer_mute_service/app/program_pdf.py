@@ -21,9 +21,14 @@ import io
 import logging
 import re
 import unicodedata
-from datetime import datetime
+from http.cookiejar import CookieJar
+from datetime import date, datetime, timedelta
+from html.parser import HTMLParser
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
+from urllib.error import URLError
+from urllib.parse import urlencode
+from urllib.request import HTTPCookieProcessor, HTTPRedirectHandler, ProxyHandler, Request as UrlRequest, build_opener
 
 from fastapi import APIRouter, Request
 
@@ -35,6 +40,8 @@ log = logging.getLogger("mixer.program_pdf")
 
 MAX_PDF_BYTES = 5 * 1024 * 1024
 MAX_PERSON = 80
+PLANNER_URL = "http://100.84.255.39:8000"
+MAX_PLANNER_PAGE = 2 * 1024 * 1024
 
 # (id, title, PDF field names (normalized), keywords for the template row title).
 # The first keyword is the strong one; the order is the order of the service.
@@ -81,6 +88,111 @@ _DATE_RE = re.compile(r"(20\d\d)-?(\d\d)-?(\d\d)")
 
 class PdfImportError(ValueError):
     pass
+
+
+class PlannerPage(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.dates = []
+        self.csrf = ""
+        self.row = ""
+        self._date_select = False
+        self._option = None
+        self._pdf_form = False
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "select" and attrs.get("name") == "day":
+            self._date_select = True
+        elif tag == "option" and self._date_select:
+            self._option = [attrs.get("value", ""), ""]
+        elif tag == "form":
+            self._pdf_form = attrs.get("action") == "/werkzeuge/gottesdienst/pdf"
+        elif tag == "input" and self._pdf_form:
+            if attrs.get("name") == "csrf_token":
+                self.csrf = attrs.get("value", "")
+            elif attrs.get("name") == "row":
+                self.row = attrs.get("value", "")
+
+    def handle_data(self, data):
+        if self._option is not None:
+            self._option[1] += data
+
+    def handle_endtag(self, tag):
+        if tag == "option" and self._option is not None:
+            index, text = self._option
+            try:
+                day = datetime.strptime(text.strip(), "%d.%m.%Y").date()
+                if index.isdigit():
+                    self.dates.append({"date": day.isoformat(), "row": index})
+            except ValueError:
+                pass
+            self._option = None
+        elif tag == "select":
+            self._date_select = False
+        elif tag == "form":
+            self._pdf_form = False
+
+
+def next_saturday(today: date) -> date:
+    return today + timedelta(days=(5 - today.weekday()) % 7)
+
+
+class PlannerImportError(ValueError):
+    pass
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _planner_opener():
+    return build_opener(ProxyHandler({}), HTTPCookieProcessor(CookieJar()), _NoRedirect())
+
+
+def _planner_read(opener, path, data=None, limit=MAX_PLANNER_PAGE):
+    try:
+        request = UrlRequest(PLANNER_URL + path, data=data)
+        with opener.open(request, timeout=8) as response:
+            content = response.read(limit + 1)
+    except (OSError, URLError, TimeoutError) as exc:
+        raise PlannerImportError("PrivatePlanner nicht erreichbar oder Anfrage abgelehnt") from exc
+    if len(content) > limit:
+        raise PlannerImportError("Antwort des PrivatePlanner ist zu groß")
+    return content
+
+
+def _planner_page(opener, row=None):
+    path = "/werkzeuge?" + urlencode({"view": "service", **({"day": row} if row is not None else {})})
+    page = PlannerPage()
+    content = _planner_read(opener, path)
+    try:
+        page.feed(content.decode("utf-8"))
+    except (UnicodeError, ValueError) as exc:
+        raise PlannerImportError("PrivatePlanner-Seite konnte nicht gelesen werden") from exc
+    if not page.dates:
+        raise PlannerImportError("Keine Gottesdiensttermine im PrivatePlanner gefunden")
+    return page
+
+
+def planner_dates():
+    return _planner_page(_planner_opener()).dates
+
+
+def planner_pdf(day: date):
+    opener = _planner_opener()
+    dates = _planner_page(opener).dates
+    rows = [entry["row"] for entry in dates if entry["date"] == day.isoformat()]
+    if len(rows) != 1:
+        raise PlannerImportError("Das ausgewählte Datum ist im PrivatePlanner nicht eindeutig vorhanden")
+    page = _planner_page(opener, rows[0])
+    if page.row != rows[0] or not page.csrf or not any(
+        entry["date"] == day.isoformat() and entry["row"] == rows[0] for entry in page.dates
+    ):
+        raise PlannerImportError("Der gewählte Gottesdienst konnte im PrivatePlanner nicht geöffnet werden")
+    data = urlencode({"csrf_token": page.csrf, "row": rows[0]}).encode("ascii")
+    return _planner_read(opener, "/werkzeuge/gottesdienst/pdf", data, MAX_PDF_BYTES)
 
 
 def _key(text: str) -> str:
@@ -268,3 +380,29 @@ async def import_pdf(request: Request, filename: str = ""):
 async def last_pdf(request: Request):
     store = request.app.state.program_pdf
     return {"ablauf": await store.last() if store is not None else None}
+
+
+@router.get("/program/planner")
+async def get_planner_dates():
+    try:
+        dates = await asyncio.to_thread(planner_dates)
+    except PlannerImportError as exc:
+        return fail(str(exc), 502)
+    return {"dates": [entry["date"] for entry in dates], "next_saturday": next_saturday(date.today()).isoformat()}
+
+
+@router.post("/program/planner")
+async def import_planner(request: Request, day: date):
+    store = request.app.state.program_pdf
+    if store is None:
+        return fail("PDF import unavailable", 503)
+    try:
+        data = await asyncio.to_thread(planner_pdf, day)
+        fields = await asyncio.to_thread(read_form_fields, data)
+        ablauf = parse_ablauf(fields)
+    except (PlannerImportError, PdfImportError) as exc:
+        return fail(str(exc), 502)
+    ablauf.update(filename=f"PrivatePlanner-{day.isoformat()}.pdf", date=day.isoformat(),
+                  imported_at=datetime.now().astimezone().isoformat(timespec="seconds"))
+    await store.save(ablauf)
+    return {"ok": True, "ablauf": ablauf}

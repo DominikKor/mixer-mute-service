@@ -34,7 +34,7 @@ const PROGRAM_RESAVE = new Set();   // another edit arrived meanwhile
 const ICON_EYE = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg>`;
 const ICON_EYE_OFF = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7c2 0 3.8.7 5.2 1.6M22 12s-3.6 7-10 7c-2 0-3.8-.7-5.2-1.6"/><path d="M9.9 9.9a3 3 0 0 0 4.2 4.2M3 3l18 18"/></svg>`;
 const PROGRAM_FIELDS = [
-  "time", "title", "person", "group", "group_faders", "playback", "translation", "lyrics", "song", "light",
+  "time", "title", "person", "group", "playback", "translation", "lyrics", "song", "light",
   "cam1_preset", "cam2_preset", "camera_wait_seconds", "cam1_scene", "cam2_scene", "desktop", "beamer", "bible",
 ];
 const NO_PROGRAM_BEAMER = "Beamer bleibt";
@@ -118,53 +118,6 @@ function setSelectOptions(select, options, placeholder, value) {
     }));
   }
   select.value = value || "";
-}
-
-// "Fader übernehmen" (on unless switched off): when the row starts, the
-// group's stored fader values ("Use" in Mute Gruppen) are set for the
-// channels it opens (muted ones; open, always-on and main L/R never move)
-// before the group unmutes (app/api/program.py). A hidden field keeps
-// "true"/"false".
-function buildProgramGroup(item) {
-  const box = document.createElement("div");
-  box.className = "program-group-box";
-  box.appendChild(programSelect("group", "Mute Gruppe", item.group, programGroupOptions(), NO_PROGRAM_GROUP));
-  const flag = document.createElement("input");
-  flag.type = "hidden";
-  flag.dataset.programField = "group_faders";
-  flag.value = item.group_faders === false ? "false" : "true";
-  const key = document.createElement("button");
-  key.type = "button";
-  key.className = "program-group-faders";
-  key.innerHTML = `<span class="pgf-box" aria-hidden="true"></span><span>Fader übernehmen</span>`;
-  key.setAttribute("aria-label", "Fader übernehmen");
-  key.title = "Gespeicherte Fader (Use) für die Kanäle setzen, die diese Zeile öffnet; offene Kanäle bleiben, wie sie sind";
-  box.append(flag, key);
-  syncGroupFaders(box);
-  return box;
-}
-
-function syncGroupFaders(box) {
-  const flag = box.querySelector('[data-program-field="group_faders"]');
-  const key = box.querySelector(".program-group-faders");
-  const group = box.querySelector('[data-program-field="group"]');
-  if (!flag || !key) return;
-  const on = flag.value !== "false";
-  key.setAttribute("aria-pressed", String(on));
-  key.disabled = !(group && group.value);
-  key.title = !(group && group.value)
-    ? "Erst eine Mute Gruppe wählen"
-    : on ? "Beim Start die gespeicherten Faderwerte der Gruppe setzen (wie „Use“), dann entmuten – antippen: nur Mutes"
-      : "Nur die Mutes der Gruppe schalten – antippen: auch die gespeicherten Faderwerte setzen";
-}
-
-function toggleGroupFaders(key) {
-  const box = key.closest(".program-group-box");
-  const flag = box && box.querySelector('[data-program-field="group_faders"]');
-  if (!flag || key.disabled) return;
-  flag.value = flag.value === "false" ? "true" : "false";
-  syncGroupFaders(box);
-  flag.dispatchEvent(new Event("change", { bubbles: true }));
 }
 
 function programSelect(field, label, value, options, placeholder) {
@@ -628,7 +581,7 @@ function pickStepSong(button) {
 // file is left out (a song or a file, not both).
 
 const SHORTCUT_FIELDS = [
-  "group", "group_faders", "playback", "translation", "lyrics", "light", "cam1_preset", "cam2_preset",
+  "group", "playback", "translation", "lyrics", "light", "cam1_preset", "cam2_preset",
   "camera_wait_seconds", "desktop", "cam1_scene", "cam2_scene", "beamer",
 ];
 // The row the picker fills: its id, or "" for the new-row draft. Found again
@@ -769,7 +722,7 @@ function buildProgramRow(item, draft = false, kind = draft ? "draft" : "program"
   if (!shortcut) edit("Uhrzeit", programInput("time", "Uhrzeit", item.time, "text", 5), "time");
   edit(shortcut ? "Name" : "Titel", programInput("title", "Titel", item.title, "text", 120), "title");
   if (!shortcut) edit("Person", programInput("person", "Person", item.person, "text", 80), "person");
-  edit("Mute Gruppe", buildProgramGroup(item), "group");
+  edit("Mute Gruppe", programSelect("group", "Mute Gruppe", item.group, programGroupOptions(), NO_PROGRAM_GROUP), "group");
   edit("Licht", programSelect("light", "Licht-Preset", item.light, programLightOptions(item.light), NO_PROGRAM_LIGHT), "light");
 
   if (!shortcut) {
@@ -880,7 +833,7 @@ function programChips(item, running = null) {
     if (started) chip.stop = started.start;
     chips.push(chip);
   };
-  if (item.group) add("group", "Gruppe", item.group_faders === false ? `${item.group} · ohne Fader` : item.group);
+  if (item.group) add("group", "Gruppe", item.group);
   if (item.light) add("light", "Licht", (PROGRAM_LIGHT_SCENES.find(scene => scene.id === item.light) || {}).name || "Gelöschtes Preset");
   if (item.bible) {
     item.bible.replace(/\r/g, "").split("\n").flatMap(line => line.split(";")).map(reference => reference.trim()).filter(Boolean).forEach(reference => {
@@ -1028,7 +981,6 @@ function fillProgramFields(row, item, force = false) {
   row.querySelectorAll(".program-bible-box").forEach(syncProgramBibleChips);
   row.querySelectorAll(".program-desktop").forEach(syncProgramDesktop);
   row.querySelectorAll("select[data-program-field]").forEach(syncSingleChoice);
-  row.querySelectorAll(".program-group-box").forEach(syncGroupFaders);
 }
 
 // How long the running row has been live ("0:04:12"), counted on between
@@ -1389,7 +1341,23 @@ function updateProgramCue() {
   const next = PROGRAM_ITEMS.find(item => item.id === PROGRAM_STATUS.next_id);
   const go = $("program-go-btn");
   const count = $("program-cue-count");
-  go.disabled = !next || PROGRAM_BUSY.size > 0;
+  // In the running row's song Weiter steps the song first (programWeiter).
+  const weiter = programWeiter();
+  const said = programWeiterText(weiter, SONG_LIVE.song ? songDisplaySlides(SONG_LIVE.song, SONG_SETTINGS || {}) : [], next);
+  go.dataset.step = weiter.step;
+  $("program-cue-label").classList.toggle("warn", !!weiter.song_down);
+  $("program-go-sub").textContent = said.sub;
+  $("program-go-sub").hidden = !said.sub;
+  go.setAttribute("aria-label", said.sub ? `Weiter: ${said.title}` : "Weiter");
+  go.disabled = weiter.step === "end" || PROGRAM_BUSY.size > 0;
+  if (weiter.step === "slide" || weiter.step === "blank") {
+    $("program-cue-label").textContent = said.label;
+    $("program-cue-title").textContent = said.text;
+    count.textContent = "";
+    count.classList.remove("late");
+    go.title = said.title;
+    return;
+  }
   if (!next) {
     $("program-cue-label").textContent = PROGRAM_ITEMS.length ? "Programm" : "Als Nächstes";
     $("program-cue-title").textContent = PROGRAM_ITEMS.length ? "Ende – alle Punkte gestartet" : "Noch keine Programmpunkte";
@@ -1398,9 +1366,9 @@ function updateProgramCue() {
     go.title = "Kein weiterer Programmpunkt";
     return;
   }
-  $("program-cue-label").textContent = "Als Nächstes";
+  $("program-cue-label").textContent = weiter.song_down ? said.label : "Als Nächstes";
   $("program-cue-title").textContent = `${next.time} · ${programRowTitle(next)}${next.person ? " · " + next.person : ""}`;
-  go.title = `„${next.title}“ starten`;
+  go.title = weiter.song_down ? said.title : `„${next.title}“ starten`;
   if (!/^\d{2}:\d{2}$/.test(next.time || "")) {  // a row without a time has nothing to count down to
     count.textContent = "";
     count.classList.remove("late");
@@ -1454,7 +1422,6 @@ function readProgramRow(row) {
     result[`${cam}_preset`] = result[`${cam}_preset`] ? Number(result[`${cam}_preset`]) : null;
   }
   result.camera_wait_seconds ||= null;  // empty: the service's default
-  result.group_faders = result.group_faders !== "false";  // on unless switched off
   return result;
 }
 
@@ -1585,7 +1552,7 @@ function programReasonText(reason) {
 
 // "Desktop: Logo: keine Antwort" – the desktop area names its profiles.
 function programAreaText(area, entry) {
-  // "Fader übernehmen": the group's stored fader values were not set (the
+  // The group's stored fader values were not set before it unmuted (the
   // mutes have their own area, "Mischpult").
   if (area === "faders") {
     const channels = (entry.details || []).map(detail => detail.channel).filter(ch => ch !== undefined);
@@ -1640,19 +1607,119 @@ async function startProgram(key, path, button) {
   PROGRAM_BUSY.add(key);
   button.disabled = true;
   updateProgramCue();
+  if (key === "next") {
+    renderSongDock();   // its Weiter is the same key
+    SONG_LIVE_STEPS++;   // a song poll sent before this press is old
+  }
+  let songStep = false;
   try {
-    // "Weiter" names the row it means: if another device (or a double tap)
-    // already started it, the service refuses instead of skipping a row.
-    const body = key === "next" && PROGRAM_STATUS.next_id ? { expected_next_id: PROGRAM_STATUS.next_id } : undefined;
-    programPlayToast(await api("POST", path, body, { timeout: 30000 }));
-    await loadProgramItems();
-    await refreshSongLive();
+    // "Weiter" names what it means (the row, or the song's slide): if another
+    // device (or a double tap) already did it, the service refuses instead
+    // of skipping a row or a slide.
+    const body = key === "next"
+      ? { expected_step: programWeiter().key, ...(PROGRAM_STATUS.next_id ? { expected_next_id: PROGRAM_STATUS.next_id } : {}) }
+      : undefined;
+    const result = await api("POST", path, body, { timeout: 30000 });
+    songStep = key === "next" && programWeiterSongAnswer(result);
+    if (!songStep) {
+      programPlayToast(result);
+      await loadProgramItems();
+      await refreshSongLive();
+    }
   } finally {
     PROGRAM_BUSY.delete(key);
     button.disabled = false;
     updateProgramCue();
-    await refresh();
+    if (key === "next") renderSongDock();
+    if (!songStep) await refresh();
   }
+}
+
+// ---- Weiter in the running row's song -------------------------------------------
+// While the running row's song is on screen, Weiter (this key, the song
+// dock's, Bild ab, Companion) shows its next slide, after the last one black,
+// and only the press after black starts the next row; PLAY on a row still
+// jumps. The service decides (app/songs.py song_weiter, POST /program/next);
+// the page shows what the next press does. Same rules as song_weiter_state
+// and _weiter_view (app/api/program.py), also the "key" sent back as
+// "expected_step".
+function programWeiterState(rowSong, live, slideCount, nextId) {
+  // No song window answers (every screen failed its last request): Weiter
+  // goes on to the next row, as the service does (song_screens_down).
+  const screens = (live && live.screens) || [];
+  const down = !!(rowSong && live && live.song_id === rowSong && screens.length > 0 && screens.every(screen => screen.ok === false));
+  const said = down ? { song_down: PROGRAM_SONG_DOWN } : {};
+  if (rowSong && live && live.song_id === rowSong && slideCount > 0 && !down) {
+    const last = slideCount - 1, slide = live.slide, blank = !!live.blank;
+    if (!(blank && slide >= last)) {
+      const key = `song:${rowSong}:${slide}:${blank ? 1 : 0}`;
+      if (slide >= last) return { step: "blank", key, slide_count: slideCount };
+      return { step: "slide", key, slide: slide + (blank ? 0 : 1), slide_count: slideCount };
+    }
+  }
+  return nextId ? { step: "row", key: `row:${nextId}`, next_id: nextId, ...said } : { step: "end", key: "end", ...said };
+}
+const PROGRAM_SONG_DOWN = "Liedfenster nicht erreichbar – Weiter startet den nächsten Programmpunkt";
+
+function programWeiter() {
+  const current = PROGRAM_STATUS.current_id && PROGRAM_ITEMS.find(item => item.id === PROGRAM_STATUS.current_id);
+  const rowSong = current ? current.song : null;
+  const live = SONG_LIVE.song && SONG_LIVE.song_id === rowSong ? SONG_LIVE : null;
+  const count = live ? songDisplaySlides(live.song, SONG_SETTINGS || {}).length : 0;
+  return programWeiterState(rowSong, live, count, PROGRAM_STATUS.next_id);
+}
+
+// What the cue bar and the song dock say the next Weiter does:
+// {label, text, sub} ("sub": the small line on the key, only in a song).
+function programWeiterText(weiter, slides, nextItem) {
+  const row = nextItem ? `${nextItem.time ? nextItem.time + " · " : ""}${programRowTitle(nextItem)}` : "";
+  if (weiter.step === "slide") {
+    const line = typeof songDockFirstLine === "function" ? songDockFirstLine(slides[weiter.slide]) : "";
+    return { label: "Nächste Folie", text: `${weiter.slide + 1}/${weiter.slide_count}${line ? " · " + line : ""}`,
+      sub: `Folie ${weiter.slide + 1}/${weiter.slide_count}`, title: "Nächste Folie zeigen" };
+  }
+  if (weiter.step === "blank") {
+    return { label: "Schwarz", text: `Ende des Lieds${row ? " – danach: " + row : ""}`, sub: "Schwarz",
+      title: "Bildschirm schwarz (Ende des Lieds); das Liedfenster bleibt" };
+  }
+  if (weiter.step === "row" && weiter.song_down) {
+    return { label: "Liedfenster nicht erreichbar – weiter zum nächsten Punkt", text: row, sub: "Nächster Punkt",
+      title: `${weiter.song_down}: „${nextItem ? nextItem.title : ""}“` };
+  }
+  if (weiter.step === "row") return { label: "Als Nächstes", text: row, sub: "", title: `„${nextItem ? nextItem.title : ""}“ starten` };
+  return { label: "Programm", text: "Ende – alle Punkte gestartet", sub: "", title: "Kein weiterer Programmpunkt" };
+}
+
+function programWeiterGo() {
+  return startProgram("next", "/program/next", $("program-go-btn"));
+}
+
+// A song step's answer (POST /program/next in the song): the song's live
+// state, as songAction takes it; true if it was one (no row started).
+function programWeiterSongAnswer(result) {
+  const data = result.data || {};
+  if (result.ok && data.weiter_step) {
+    SONG_LIVE = data;
+    SONG_LIVE_STEPS++;
+    noteSongScreensFailed(data);
+    renderSongLive();
+    return true;
+  }
+  if (!result.ok && Array.isArray(data.screens) && !data.program_item_id) {
+    // No screen took the slide: said like the song keys say it. When none
+    // answers, the reason says the next Weiter starts the next row.
+    const screens = songScreensFailedText(data.screens);
+    toast(`Lied: ${data.reason || "HTTP " + result.status}${screens && screens !== data.reason ? " (" + screens + ")" : ""}`, false);
+    if (data.weiter_step && "song_id" in data) {
+      SONG_LIVE = { ...data, song: data.song || SONG_LIVE.song };
+      SONG_LIVE_STEPS++;
+      renderSongLive();
+    } else {
+      refreshSongLive();
+    }
+    return true;
+  }
+  return false;
 }
 
 function playProgramItem(itemId, button) {
@@ -1674,7 +1741,7 @@ $("program-stop-btn").addEventListener("click", async () => {
     updateProgramCue();
   }
 });
-$("program-go-btn").addEventListener("click", event => startProgram("next", "/program/next", event.currentTarget));
+$("program-go-btn").addEventListener("click", programWeiterGo);
 $("program-export-btn").addEventListener("click", () => {
   const link = document.createElement("a");
   link.href = "/program/export";
@@ -1830,8 +1897,6 @@ onProgramEditors("click", event => {
   }
   const single = event.target.closest(".program-single");
   if (single) return toggleSingleChoice(single);
-  const faders = event.target.closest(".program-group-faders");
-  if (faders) toggleGroupFaders(faders);
 });
 onProgramEditors("input", event => {
   const bible = event.target.closest('[data-program-field="bible"]');
@@ -1839,8 +1904,6 @@ onProgramEditors("input", event => {
 });
 
 onProgramEditors("change", event => {
-  const groupBox = event.target.closest(".program-group-box");
-  if (groupBox) syncGroupFaders(groupBox);
   const stepProfile = event.target.closest("[data-step-profile]");
   if (stepProfile) return chooseStepProfile(stepProfile);
 });

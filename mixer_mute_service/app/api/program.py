@@ -44,10 +44,10 @@ from .bible import send_screens, show_key
 from ..fade_mutes import hold_for_row
 from ..profile_kind import is_bible
 from ..profile_stops import program_starts, running_steps, stop_previous, stop_started
-from ..program_items import ProgramItemError, unlink_shortcut
+from ..program_items import ProgramItemError, retired_group_faders, unlink_shortcut
 from ..responses import fail, respond, unwrap
 from ..lights import apply_scene
-from ..songs import show_slide
+from ..songs import SONG_DOWN_REASON, show_slide, song_screens_down, song_weiter, song_weiter_state
 
 router = APIRouter()
 log = logging.getLogger("mixer.program")
@@ -56,7 +56,7 @@ _PROGRAM_FILE_FORMAT = "mixer-mute-service-program"
 _PROGRAM_FILE_VERSION = 1
 _MAX_PROGRAM_FILE_ITEMS = 100
 _PROGRAM_FILE_FIELDS = (
-    "time", "title", "person", "group", "group_faders", "playback", "translation", "lyrics",
+    "time", "title", "person", "group", "playback", "translation", "lyrics",
     "playback_description", "translation_description", "lyrics_description", "song", "light",
     "cam1_preset", "cam2_preset", "camera_wait_seconds", "desktop", "cam1_scene", "cam2_scene", "beamer", "bible",
 )
@@ -133,6 +133,7 @@ async def import_program(request: Request, body: dict = Body(...)):
         hidden = row.get("hidden", False)
         if type(hidden) is not bool:
             return fail(f"item {index + 1}: hidden must be true or false", 400)
+        retired_group_faders(f"Imported row {index + 1}", row)  # ignored, the faders are always set
         # A file from when rows referred to shortcuts: their fields are taken
         # in as the stored rows' are (app/program_items.py unlink_shortcut);
         # deleted ones are left out.
@@ -398,7 +399,9 @@ async def program_status(request: Request):
             # What program rows started and may still show or play ("Stopp").
             "started": len(shown.shown()) if shown is not None else 0,
             # The running row's steps among them (a stop key on their chips).
-            "running": running_steps(request.app.state, current)}
+            "running": running_steps(request.app.state, current),
+            # What Weiter does next: a slide or black in the running row's song, or the next row.
+            "weiter": _weiter_view(request, status, current)}
 
 
 @router.post("/program/stop")
@@ -438,17 +441,52 @@ async def reset_program(request: Request):
 
 @router.post("/program/next")
 async def play_next_program_item(request: Request, body: Optional[dict] = Body(None)):
-    """Start the next row. With {"expected_next_id": id} only if that row is
-    still the next one: a double tap, or a second device, then does not skip
-    a row."""
+    """Weiter. While the running row's song is on screen: its next slide,
+    after the last one black (the window stays); the press after that
+    starts the next row. With {"expected_next_id": id} a row is started
+    only if it is still the next one; with {"expected_step": key} (GET
+    /program/status "weiter") only if Weiter is still in that state: a
+    double tap, or a second device, then neither skips a row nor a slide."""
     expected = (body or {}).get("expected_next_id")
+    expected_step = (body or {}).get("expected_step")
+    if expected_step is not None and (not isinstance(expected_step, str) or len(expected_step) > 500):
+        return fail("expected_step must be the \"key\" of GET /program/status \"weiter\"", 400)
     async with _program_lock:
-        status = await request.app.state.program_items.status()
+        store = request.app.state.program_items
+        status = await store.status()
+        current = await store.get(status["current_id"]) if status["current_id"] else None
+        # The running row's song first: every slide, then black (app/songs.py song_weiter).
+        answer = await song_weiter(request, (current or {}).get("song"), expected_step)
+        if answer is not None:
+            return answer
         if status["next_id"] is None:
             return fail("program finished", 409)
         if expected is not None and expected != status["next_id"]:
             return fail("program moved on", 409, next_id=status["next_id"])
+        if expected_step is not None and expected_step != _row_key(status["next_id"]):
+            return fail("program moved on", 409, next_id=status["next_id"])
         return await _play(status["next_id"], request)
+
+
+def _row_key(next_id: Optional[str]) -> str:
+    return f"row:{next_id}" if next_id else "end"
+
+
+def _weiter_view(request: Request, status: dict, current: Optional[dict]) -> dict:
+    """What the next Weiter does: {"step": "slide"|"blank"|"row"|"end", "key"}
+    ("slide": the slide it shows; "row": next_id). The page and a remote send
+    "key" back as "expected_step" with POST /program/next."""
+    state = song_weiter_state(request.app.state.songs, (current or {}).get("song"))
+    if state is not None:
+        return state
+    songs = request.app.state.songs
+    song = (current or {}).get("song")
+    # The row's song is on screen but no song window answers: Weiter goes on (and says why).
+    down = ({"song_down": SONG_DOWN_REASON}
+            if song and songs.live["song_id"] == song and song_screens_down(songs) else {})
+    if status["next_id"] is None:
+        return {"step": "end", "key": "end", **down}
+    return {"step": "row", "key": _row_key(status["next_id"]), "next_id": status["next_id"], **down}
 
 
 @router.post("/program/items/{item_id}/play")
@@ -527,8 +565,8 @@ async def _run_steps(request: Request, item: dict, summary: dict, started=None):
             done(area, False, f"internal error: {exc}")
 
     # -- the mixer ------------------------------------------------------------
-    # First the group's stored fader values ("Use" in Mute Gruppen, unless the
-    # row says "Fader übernehmen" off) for the channels this row opens, i.e.
+    # First the group's stored fader values ("Use" in Mute Gruppen; always,
+    # there is no switch per row) for the channels this row opens, i.e.
     # those observed muted now, while they are still muted: nothing is heard
     # at an old level (e.g. a video's channel opened with its fader still at
     # -inf, or loud). A channel already open keeps its level (one raised by
@@ -538,7 +576,7 @@ async def _run_steps(request: Request, item: dict, summary: dict, started=None):
     # without stored values: mutes only.
     group_result = None
     fader_result = None
-    if item.get("group") and item.get("group_faders") is not False and "mixer" not in problems:
+    if item.get("group") and "mixer" not in problems:
         async def faders():
             nonlocal fader_result
             stored = await _stored_faders(state, item["group"])

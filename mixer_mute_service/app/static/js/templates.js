@@ -302,8 +302,68 @@ async function importAblaufPdf(file) {
   useAblauf(data.ablauf);
 }
 
+async function loadPlannerDates() {
+  const button = $("tp-planner-load");
+  button.disabled = true;
+  $("tp-planner-controls").hidden = true;
+  templateError("tp-apply-error", "");
+  $("tp-pdf-status").textContent = "PrivatePlanner wird geladen …";
+  try {
+    const result = await api("GET", "/program/planner");
+    if (!result.ok) {
+      templateError("tp-apply-error", `PrivatePlanner: ${result.data.reason || `HTTP ${result.status}`}`);
+      return;
+    }
+    const select = $("tp-planner-date");
+    select.replaceChildren();
+    const dates = result.data.dates;
+    if (!dates.includes(result.data.next_saturday)) {
+      const option = document.createElement("option");
+      option.value = "";
+      option.textContent = "Kommender Samstag nicht im Dienstplan";
+      option.disabled = true;
+      option.selected = true;
+      select.appendChild(option);
+    }
+    for (const day of dates) {
+      const option = document.createElement("option");
+      option.value = day;
+      option.textContent = new Date(`${day}T12:00:00`).toLocaleDateString("de-DE");
+      if (day === result.data.next_saturday) option.selected = true;
+      select.appendChild(option);
+    }
+    $("tp-planner-controls").hidden = false;
+    $("tp-planner-import").disabled = !select.value;
+  } finally {
+    button.disabled = false;
+    $("tp-pdf-status").textContent = "";
+  }
+}
+
+async function importPlanner() {
+  const button = $("tp-planner-import");
+  const day = $("tp-planner-date").value;
+  if (!day) return;
+  button.disabled = true;
+  templateError("tp-apply-error", "");
+  $("tp-pdf-status").textContent = "PrivatePlanner-Ablauf wird geladen …";
+  try {
+    const result = await api("POST", `/program/planner?day=${encodeURIComponent(day)}`, undefined, { timeout: 30000 });
+    if (!result.ok || !result.data.ablauf) {
+      templateError("tp-apply-error", `PrivatePlanner: ${result.data.reason || `HTTP ${result.status}`}`);
+      $("tp-pdf-status").textContent = "";
+      return;
+    }
+    showLastAblauf(result.data.ablauf);
+    useAblauf(result.data.ablauf);
+  } finally {
+    button.disabled = false;
+  }
+}
+
 async function openTemplateDialog() {
   closeSongSearch();
+  $("tp-planner-controls").hidden = true;
   templateError("tp-apply-error", "");
   templateError("tp-save-error", "");
   $("tp-songs").value = "";
@@ -321,6 +381,11 @@ async function openTemplateDialog() {
 }
 
 $("program-template-btn").addEventListener("click", openTemplateDialog);
+$("tp-planner-load").addEventListener("click", loadPlannerDates);
+$("tp-planner-import").addEventListener("click", importPlanner);
+$("tp-planner-date").addEventListener("change", event => {
+  $("tp-planner-import").disabled = !event.currentTarget.value;
+});
 $("tp-pdf-btn").addEventListener("click", () => $("tp-pdf-file").click());
 $("tp-pdf-file").addEventListener("change", event => {
   const file = event.currentTarget.files[0];

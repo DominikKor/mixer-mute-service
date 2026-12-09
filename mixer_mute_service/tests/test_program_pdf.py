@@ -12,6 +12,9 @@ import io
 import os
 import pathlib
 import tempfile
+from datetime import date
+from unittest.mock import patch
+from urllib.parse import parse_qs
 
 _tmp = pathlib.Path(tempfile.mkdtemp(prefix="mixer_program_pdf_"))
 (_tmp / "config.yaml").write_text("mixer:\n  ip: 127.0.0.1\n  port: 9\n  max_channels: 8\n")
@@ -22,7 +25,8 @@ from pypdf import PdfWriter  # noqa: E402
 from pypdf.generic import ArrayObject, DictionaryObject, NameObject, TextStringObject  # noqa: E402
 
 from app.main import app  # noqa: E402
-from app.program_pdf import assign_persons, parse_ablauf, read_form_fields  # noqa: E402
+from app.program_pdf import (PlannerImportError, PlannerPage, assign_persons, next_saturday,  # noqa: E402
+                             parse_ablauf, planner_pdf, read_form_fields)
 from app.program_templates import match_lines  # noqa: E402
 
 PASS = 0
@@ -83,6 +87,17 @@ FORM = {
 
 def parsing():
     print("== reading the form ==")
+    page = PlannerPage()
+    page.feed('<select name="day"><option value="">Datum auswählen</option>'
+              '<option value="2">12.12.2026</option><option value="3">19.12.2026</option></select>'
+              '<form action="/werkzeuge/gottesdienst/pdf"><input name="csrf_token" value="token">'
+              '<input name="row" value="2"></form>')
+    check("planner dates and form", page.dates == [{"date": "2026-12-12", "row": "2"},
+                                                   {"date": "2026-12-19", "row": "3"}]
+          and page.csrf == "token" and page.row == "2")
+    check("next Saturday includes today", next_saturday(date(2026, 12, 12)) == date(2026, 12, 12)
+          and next_saturday(date(2026, 12, 13)) == date(2026, 12, 19)
+          and next_saturday(date(2026, 12, 9)) == date(2026, 12, 12))
     fields = read_form_fields(make_pdf(FORM))
     check("nested and umlaut names normalized", fields.get("begruessung1stunde") == "Anna Leiterin"
           and fields.get("bibelgespraechjugend") == "Jan Jung")
@@ -149,6 +164,37 @@ def assigning():
     check("number in two books left open", m["102"]["song_id"] is None and len(m["102"]["candidates"]) == 2)
 
 
+def planner():
+    print("== PrivatePlanner form exchange ==")
+    calls = []
+    page = ('<select name="day"><option value="0">12.12.2026</option>'
+            '<option value="1">19.12.2026</option></select>'
+            '<form action="/werkzeuge/gottesdienst/pdf"><input name="csrf_token" value="token">'
+            '<input name="row" value="1"></form>').encode()
+
+    def fake_read(opener, path, data=None, limit=None):
+        calls.append((path, data))
+        return make_pdf(FORM) if data else page
+
+    with patch("app.program_pdf._planner_read", side_effect=fake_read):
+        data = planner_pdf(date(2026, 12, 19))
+        check("selected row and CSRF sent", calls[1][0].endswith("day=1")
+              and parse_qs(calls[2][1].decode()) == {"row": ["1"], "csrf_token": ["token"]}
+              and parse_ablauf(read_form_fields(data))["songs"] == ["101", "102", "Dir sei Ehre"])
+        calls.clear()
+        try:
+            planner_pdf(date(2026, 12, 26))
+            check("missing date refused", False)
+        except PlannerImportError:
+            check("missing date refused without PDF request", len(calls) == 1)
+        calls.clear()
+        try:
+            planner_pdf(date(2026, 12, 12))
+            check("changed row refused", False)
+        except PlannerImportError:
+            check("changed row refused without PDF request", len(calls) == 2)
+
+
 def api():
     with TestClient(app) as client:
         print("== HTTP ==")
@@ -160,6 +206,21 @@ def api():
               and ablauf["date"] == "2026-11-26" and ablauf["filename"] == "Gottesdienstablauf-20261126.pdf")
         check("not a PDF refused", client.post("/program/pdf", content=b"nope").status_code == 400)
         check("too large refused", client.post("/program/pdf", content=b"%PDF" + b"0" * (5 * 1024 * 1024)).status_code == 413)
+
+        with patch("app.program_pdf.planner_dates", return_value=[{"date": "2026-12-19", "row": "1"}]):
+            result = client.get("/program/planner")
+            check("planner dates exposed", result.status_code == 200 and result.json()["dates"] == ["2026-12-19"])
+        with patch("app.program_pdf.planner_pdf", return_value=make_pdf(FORM)) as fetch:
+            result = client.post("/program/planner?day=2026-12-19")
+            imported = result.json().get("ablauf", {})
+            check("planner import stored with selected date", result.status_code == 200
+                  and imported["date"] == "2026-12-19" and imported["songs"] == ablauf["songs"]
+                  and client.get("/program/pdf").json()["ablauf"]["date"] == "2026-12-19"
+                  and fetch.call_args.args == (date(2026, 12, 19),))
+        with patch("app.program_pdf.planner_pdf", side_effect=PlannerImportError("offline")):
+            result = client.post("/program/planner?day=2026-12-12")
+            check("planner failure preserves last import", result.status_code == 502
+                  and client.get("/program/pdf").json()["ablauf"]["date"] == "2026-12-19")
 
         ids = [client.post("/program/items", json={"time": t, "title": title, "person": "", "group": ""}).json()["item"]["id"]
                for t, title in [("09:30", "Begrüßung"), ("09:35", "Lied"), ("10:30", "Predigt")]]
@@ -180,6 +241,7 @@ def api():
 def main():
     parsing()
     assigning()
+    planner()
     api()
     print(f"\n{PASS} passed, {FAIL} failed")
     raise SystemExit(1 if FAIL else 0)
