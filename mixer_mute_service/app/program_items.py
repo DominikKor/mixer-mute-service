@@ -57,7 +57,14 @@ def validated_actions(data: dict) -> dict:
     group = str(data.get("group") or "").strip()
     if len(group) > 64:
         raise ProgramItemError("group must be at most 64 characters")
-    result = {"group": group}
+    # "Fader übernehmen": the group's stored fader values are set first
+    # (app/api/program.py). On unless switched off; older rows have it on.
+    group_faders = data.get("group_faders", True)
+    if group_faders is None:
+        group_faders = True
+    if not isinstance(group_faders, bool):
+        raise ProgramItemError("group_faders must be true or false")
+    result = {"group": group, "group_faders": group_faders}
     for field in _ACTION_FIELDS:
         value = data.get(field)
         if is_via(value):

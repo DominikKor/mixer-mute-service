@@ -155,6 +155,12 @@ class DesktopProfileConfig(BaseModel):
     # a leftover ``fade_db`` key in an old config.yaml is ignored.
     fade: bool = False
     fade_seconds: float = Field(default=5.0, ge=0.5, le=30.0)
+    # Audio only: the mixer channel(s) this source's sound comes in on (e.g.
+    # the streaming PC's channel). Set by hand, never guessed. When the program
+    # moves on while this music fades out and the next row's mute group would
+    # mute these channels, they are muted only after the fade
+    # (app/fade_mutes.py). Empty: muted at once with the group, as before.
+    mixer_channels: List[int] = Field(default_factory=list, max_length=8)
     # Mission Spotlight: ``path`` is a folder; in its "<year>_<Q>.Quartal"
     # subfolder the file of the current quarter week (calendar weeks from
     # Monday 00:00, week 01 holds the quarter's first day) is picked when the
@@ -172,6 +178,13 @@ class DesktopProfileConfig(BaseModel):
     def _valid_target_ip(cls, value: str) -> str:
         IPv4Address(value)
         return value
+
+    @field_validator("mixer_channels")
+    @classmethod
+    def _valid_mixer_channels(cls, value: List[int]) -> List[int]:
+        if any(type(ch) is not int or not 1 <= ch <= 999 for ch in value):
+            raise ValueError("mixer channels must be channel numbers")
+        return sorted(set(value))
 
     @field_validator("monitors")
     @classmethod
@@ -201,6 +214,32 @@ class Config(BaseModel):
     server: ServerConfig = Field(default_factory=ServerConfig)
     desktop_display: DesktopDisplayConfig = Field(default_factory=DesktopDisplayConfig)
     groups: Dict[str, GroupConfig] = Field(default_factory=dict)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _clean_mixer_channels(cls, data: Any) -> Any:
+        # A hand-edited config.yaml with a bad mixer_channels entry must not
+        # stop the service: invalid entries are logged and left out (the
+        # profile editor's API rejects them instead, DesktopProfileConfig).
+        display = data.get("desktop_display") if isinstance(data, dict) else None
+        profiles = display.get("profiles") if isinstance(display, dict) else None
+        if not isinstance(profiles, dict):
+            return data
+        for key, profile in profiles.items():
+            if not isinstance(profile, dict) or "mixer_channels" not in profile:
+                continue
+            raw = profile["mixer_channels"]
+            if raw is None:
+                raw = []
+            items = raw if isinstance(raw, list) else [raw]
+            ok = [type(ch) is int and 1 <= ch <= 999 for ch in items]
+            good = [ch for ch, fine in zip(items, ok) if fine]
+            bad = [ch for ch, fine in zip(items, ok) if not fine] + good[8:]
+            good = good[:8]
+            if bad or not isinstance(raw, list):
+                log.warning("config.yaml: desktop key %r: invalid mixer_channels %r ignored", key, bad)
+                profile["mixer_channels"] = good
+        return data
 
     @model_validator(mode="before")
     @classmethod
@@ -242,6 +281,26 @@ class Config(BaseModel):
                 if ch not in valid:
                     log.info("seed group %r uses channel %s, not known yet (a bus?)", name, ch)
 
+    def check_mixer_channels(self) -> None:
+        """mixer_channels of the Desktop keys in config.yaml (set by hand or
+        by the profile editor): only an audio key's, and only channels on
+        the mixer. Others are logged; a non-audio key's are dropped (they
+        would never be used), an unknown channel is never held at runtime
+        (Controller._hold_seconds) but kept, as it may be a bus found later."""
+        valid = self.valid_channels()
+        for key, profile in self.desktop_display.profiles.items():
+            if not profile.mixer_channels:
+                continue
+            if profile.kind != "audio":
+                log.warning("config.yaml: desktop key %r is not audio; its mixer_channels %s are ignored",
+                            key, profile.mixer_channels)
+                profile.mixer_channels = []
+                continue
+            unknown = sorted(set(profile.mixer_channels) - valid)
+            if unknown:
+                log.warning("config.yaml: desktop key %r: mixer_channels %s are not on the mixer (yet); "
+                            "they are never held", key, unknown)
+
     def warn_about_settings(self) -> None:
         """Log settings that are valid but very likely not what was meant."""
         caps = [c for c in (self.safety.max_fader_age_seconds, self.safety.max_mute_age_seconds) if c]
@@ -271,5 +330,6 @@ def load_config(path: Optional[Path] = None) -> Config:
     else:
         cfg = Config()
     cfg.validate_groups()
+    cfg.check_mixer_channels()
     cfg.warn_about_settings()
     return cfg
