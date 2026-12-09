@@ -228,12 +228,11 @@ function fillMediaDock(body, lines) {
 // A dock changing above the view keeps what is on screen: its scroller
 // scrolls by exactly as much as the content at the top of the view moved, in
 // the same frame, with the browser's own scroll anchoring off (song-dock.js;
-// Safari has none). Measured on that content, not on the dock, after the
-// sections' grid has been repacked. The
+// Safari has none). Measured on that content, not on the dock. The
 // scroller: the program list's own scroll box for the row dock
-// (song-dock.js songDockScroller), the page for #desktop-media; "above the
-// view" is above that scroller's visible top (the page's: under the fixed
-// header).
+// (song-dock.js songDockScroller), the right column for #desktop-media;
+// "above the view" is above that scroller's visible top (the page's: under
+// the fixed header).
 function mediaScroller(anchor) {
   return songDockScroller(anchor);
 }
@@ -269,9 +268,6 @@ function mediaDockKeep(anchor, change) {
   songDockNoAnchoring(scroller, () => {
     const before = ref.getBoundingClientRect().top;
     change();
-    // The section grid repacks on its own a frame later (its ResizeObserver),
-    // which would move the view after this measure: repack now.
-    if (typeof packSections === "function") packSections();
     const moved = ref.getBoundingClientRect().top - before;
     if (Math.abs(moved) >= 1) songDockScrollBy(scroller, moved);
   });

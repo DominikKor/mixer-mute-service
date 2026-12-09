@@ -234,14 +234,12 @@ class ProgramListLayoutTest(unittest.TestCase):
         self.assertIn("overflow-x: hidden", rule)   # never sideways
         self.assertRegex(rule, r"max-height: var\(--program-list-max, calc\(100dvh")
         self.assertIn("-webkit-overflow-scrolling: touch", rule)
-        # The box reaches out of its section by less than the gallery's
-        # tolerance (js/app.js SECTION_OVERFLOW_PX), with any scroll bar: else
-        # the section would be widened (a classic bar used to push ½ to ⅔).
-        app = (JS / "app.js").read_text(encoding="utf-8")
-        tolerance = int(re.search(r"const SECTION_OVERFLOW_PX = (\d+);", app).group(1))
+        # In the left column the box takes the room left below the cue bar
+        # (flex), the limit above only holds where it is not in a column.
+        self.assertRegex(self.css, r"\.col-program \.program-table-wrap \{[^}]*flex: 1 1 auto")
         margin = re.search(r"margin: 0 (-?\d+)px;", rule)
         self.assertIsNotNone(margin, "the box's side margins are plain pixels")
-        self.assertLess(-int(margin.group(1)), tolerance)
+        self.assertLessEqual(-int(margin.group(1)), 2)
         self.assertNotIn("--program-list-bar", self.css)
         stage = re.search(r"body\.stage-on \.program-table-wrap \{([^}]*)\}", self.css).group(1)
         self.assertIn("var(--program-list-max-stage", stage)

@@ -51,26 +51,21 @@ makes one miss a share of the calls (a Shelly on poor Wi-Fi).
 ## Web UI
 
 The service serves a single-page control panel at `/`, built for a 13-inch
-iPad in Safari (both orientations) and desktop browsers alike. Every section
-head (Desktop, Channels, Mute Gruppen, Programm, Liedanzeige, Steuerung) folds its section
-in and out; the choice is remembered per device. **Anordnen** (switch in the
-header) turns the page into an editable gallery: you set only the order of the
-sections and a width for each (⅓, ½, ⅔ or whole); every section then drops
-into the place of its width where it can start highest (masonry), so short
-sections stack under each other next to a tall one. Every section head shows
-⠿ (drag it to another place, finger or mouse), ◀ ▶ (earlier / later in the
-order, as many steps as it takes for the page to change) and the width key
-(⅓ → ½ → ⅔ → whole). Below 1100 px page width (iPad upright) ⅓ and ½ show as
-half, ⅔ and whole as whole; below 900 px everything is one column. Outside
-"Anordnen" a change of contents (program rows, song text, the Channels view,
-opening or closing a section) never moves a section to other columns, so the
-page stays calm during a service; only an arrange action, "Anordnen" itself
-and the first full load of a view (places are saved once it has settled)
-place sections anew. What is inside a section follows the section's own
-width (CSS container queries), so ⅓ and ½ sections lay out their contents
-like a narrow screen. The
-arrangement is remembered per device, also sets the order of the Stage
-miniatures, and **Standard** restores the original one.
+iPad in Safari (both orientations) and desktop browsers alike. The page has
+two columns, each scrolling on its own (the page itself never scrolls): on the
+left only the **Programm**, always open, its rows in their own scroll box
+under the cue bar; on the right every other section (Desktop, Kameras,
+Channels, Liedanzeige, Bibel, Licht, Mute Gruppen, Steuerung) one under the
+other. Below 1100 px width (iPad upright) the two areas sit one above the
+other. Above the right column a **jump bar** has a key per section (icon and
+name): a tap scrolls the column to that section (and opens it if it was
+folded); the key of the section in view is lit. Every section head of the
+right column folds its section in and out; the choice is remembered per
+device. **Anordnen** (switch in the header) shows ▲ ▼ in those heads to move a
+section up or down; the order is remembered per device, also sets the order
+of the jump bar and of the Stage miniatures, and **Standard** restores the
+original one. What is inside a section follows the section's own width (CSS
+container queries).
 
 - **Status bar**: mixer connection, send-enabled state, last-update age, the
   **Panic** button (disable/re-enable all sends) and **UPDATE**. Update does
@@ -1420,7 +1415,7 @@ Lieder mit genau dieser Nummer zuerst); beim Start zeigt er die erste Folie.
 Die Steuerung dafür ist der eigene Bereich **Liedanzeige**: eine 16:9-Vorschau,
 alle Folien als Miniaturen (antippen = anzeigen), **Zurück / Weiter / Schwarz /
 Aus** sowie *Lied zeigen…*, *Neues Lied…* und *Einstellungen…*. Er wird wie
-alle anderen Bereiche auf- und zugeklappt und mit *Anordnen* platziert.
+alle anderen Bereiche der rechten Spalte auf- und zugeklappt und mit *Anordnen* verschoben.
 Im Stage-Modus ist er ein eigener Bereich wie alle anderen. Nach
 der letzten Folie schaltet *Weiter* auf schwarz.
 **Am laufenden Programmpunkt**: Hat der laufende Programmpunkt ein Lied, fährt

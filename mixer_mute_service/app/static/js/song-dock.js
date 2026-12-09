@@ -151,9 +151,11 @@ function songDockAboveView(y) {
   return y < $("program-items").closest(".program-table-wrap").getBoundingClientRect().top;
 }
 
-// What scrolls the program: its list's own box (also on the stage).
+// What scrolls the program: its list's own box (also on the stage); for an
+// element in the right column (the Desktop media dock) that column.
 function songDockScroller(el) {
-  return el.closest(".program-table-wrap") || el.closest("#stage-main") || document.scrollingElement || document.documentElement;
+  return el.closest(".program-table-wrap") || el.closest("#stage-main") || el.closest("#sections-scroll")
+    || document.scrollingElement || document.documentElement;
 }
 
 // The page always scrolls; the stage only when its section is taller than it
@@ -169,8 +171,8 @@ function songDockScrollBy(scroller, px) {
   if (!songDockCanScroll(scroller)) return;
   if (px > 0) {
     const free = scroller.scrollHeight - scroller.clientHeight - scroller.scrollTop;
-    if (free < px) {
-      const wrap = $("program-items").closest(".program-table-wrap");
+    const wrap = $("program-items").closest(".program-table-wrap");
+    if (free < px && scroller.contains(wrap)) {
       wrap.style.paddingBottom = `${(parseFloat(wrap.style.paddingBottom) || 0) + Math.ceil(px - free)}px`;
     }
   }
