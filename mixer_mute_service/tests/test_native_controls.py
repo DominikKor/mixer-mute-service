@@ -82,31 +82,38 @@ class NativeControlTests(unittest.IsolatedAsyncioTestCase):
                          "the circuits after the silent one are still switched")
         self.assertIn("light-front", str(caught.exception))
 
-    async def test_overlay_toggle_shows_text_hides_beamer_and_goes_live(self):
+    async def test_overlay_toggle_shows_text_in_the_scene_on_air_and_hides_beamer(self):
         requests = []
         enabled = {"value": False}
 
-        def obs(host, port, request_type, data=None):
-            requests.append((request_type, data))
-            if request_type == "GetSceneItemList":
-                return {"sceneItems": [{"sourceName": "BibleShow", "sceneItemId": 7,
-                                        "sceneItemEnabled": enabled["value"]}]}
-            if request_type == "SetSceneItemEnabled":
-                enabled["value"] = data["sceneItemEnabled"]
-            return {}
+        def obs(host, port, batch):
+            answers = []
+            for request_type, data in batch:
+                requests.append((request_type, data))
+                if request_type == "GetCurrentProgramScene":
+                    answers.append({"currentProgramSceneName": "Cam 1"})
+                elif request_type == "GetSceneList":
+                    answers.append({"scenes": [{"sceneName": "Cam 1", "sceneIndex": 0}]})
+                elif request_type == "GetSceneItemList":
+                    answers.append({"sceneItems": [{"sourceName": "BibleShow", "sceneItemId": 7,
+                                                    "sceneItemEnabled": enabled["value"]}]})
+                else:
+                    if request_type == "SetSceneItemEnabled":
+                        enabled["value"] = data["sceneItemEnabled"]
+                    answers.append({})
+            return answers
 
-        action = {"type": "obs-overlay-toggle", "scene": "Cam 1", "source": "BibleShow",
+        action = {"type": "obs-overlay-toggle", "scene": "@live", "source": "BibleShow",
                   "hide_beamer_while_shown": True}
         await self.controls.set_beamer_state(False)
-        with patch("app.native_controls._obs_request", side_effect=obs), \
+        with patch("app.native_controls._obs_batch", side_effect=obs), \
                 patch.object(self.controls, "_toggle_beamer", new_callable=AsyncMock) as beamer:
             shown = await self.controls.press(action)
             hidden = await self.controls.press(action)
         self.assertEqual((shown["shown"], hidden["shown"]), (True, False))
         self.assertEqual(beamer.await_count, 2)
         self.assertFalse(await self.controls.get_beamer_state())
-        self.assertEqual([r for r, _ in requests if r == "SetCurrentProgramScene"], ["SetCurrentProgramScene"] * 2)
-        self.assertEqual(requests[2], ("SetCurrentProgramScene", {"sceneName": "Cam 1"}))
+        self.assertNotIn("SetCurrentProgramScene", [r for r, _ in requests], "never a cut")
 
     async def test_live_key_switches_even_if_the_scene_lacks_the_source(self):
         requests = []
@@ -127,18 +134,29 @@ class NativeControlTests(unittest.IsolatedAsyncioTestCase):
         self.assertIn(("SetCurrentProgramScene", {"sceneName": "Cam 1"}), requests)
         self.assertNotIn("SetSceneItemEnabled", [r for r, _ in requests])
 
-    async def test_overlay_toggle_still_goes_live_when_the_beamer_state_is_unknown(self):
-        def obs(host, port, request_type, data=None):
-            if request_type == "GetSceneItemList":
-                return {"sceneItems": [{"sourceName": "BibleShow", "sceneItemId": 7, "sceneItemEnabled": False}]}
-            return {}
+    async def test_overlay_toggle_still_switches_when_the_beamer_state_is_unknown(self):
+        sets = []
 
-        with patch("app.native_controls._obs_request", side_effect=obs) as calls:
+        def obs(host, port, batch):
+            answers = []
+            for request_type, data in batch:
+                if request_type == "GetCurrentProgramScene":
+                    answers.append({"currentProgramSceneName": "Cam 2"})
+                elif request_type == "GetSceneList":
+                    answers.append({"scenes": [{"sceneName": "Cam 2", "sceneIndex": 0}]})
+                elif request_type == "GetSceneItemList":
+                    answers.append({"sceneItems": [{"sourceName": "BibleShow", "sceneItemId": 7, "sceneItemEnabled": False}]})
+                else:
+                    sets.append((request_type, data))
+                    answers.append({})
+            return answers
+
+        with patch("app.native_controls._obs_batch", side_effect=obs):
             with self.assertRaises(NativeControlError) as caught:
-                await self.controls.press({"type": "obs-overlay-toggle", "scene": "Cam 2",
+                await self.controls.press({"type": "obs-overlay-toggle", "scene": "@live",
                                            "source": "BibleShow", "hide_beamer_while_shown": True})
         self.assertIn("beamer", str(caught.exception))
-        self.assertEqual(calls.call_args.args[2:], ("SetCurrentProgramScene", {"sceneName": "Cam 2"}))
+        self.assertEqual(sets, [("SetSceneItemEnabled", {"sceneName": "Cam 2", "sceneItemId": 7, "sceneItemEnabled": True})])
 
     async def test_socket_error_becomes_native_control_error(self):
         with patch("app.native_controls._send_artnet_frame", side_effect=OSError("network down")):

@@ -57,7 +57,7 @@ button.bible-ref.current { box-shadow: inset 0 0 0 2px #3ee07f; color: #fff; }
 .bible-controls button { min-height: 52px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; font-size: 12px; }
 .bible-pos { min-width: 54px; text-align: center; font: 700 13px/1 var(--mono); color: #8d96a3; }
 
-.bible-onair { display: grid; grid-template-columns: 1fr 1fr minmax(96px, auto); gap: 8px; }
+.bible-onair { display: grid; grid-template-columns: 1fr minmax(96px, auto); gap: 8px; }
 .bible-onair button.companion-key { min-height: 64px; font-size: 13px; }
 .bible-cam-state { display: block; margin-top: 3px; font-size: 11px; font-weight: 600; letter-spacing: .04em; text-transform: none; opacity: .8; }
 .bible-onair #bible-clear { min-height: 64px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; font-size: 12px; }
@@ -72,9 +72,64 @@ button.bible-page.current { border-color: #3ee07f; box-shadow: 0 0 0 1px #3ee07f
   .bible-entry input { flex: 1 1 100%; }
   .bible-entry select.bible-translation { flex: 1 1 0; width: auto; }
   .bible-entry button { flex: 1 1 0; }
-  .bible-onair { grid-template-columns: 1fr 1fr; }
-  .bible-onair #bible-clear { grid-column: 1 / -1; min-height: 48px; }
   .bible-controls { grid-template-columns: 1fr auto 1.4fr; }
+}
+
+/* Book picker (BibleShow-like): books by genre colour, AT and NT apart,
+   then chapter and verse numbers; the choice fills the field above. */
+.bible-picker {
+  margin-top: 12px; padding: 10px 12px 12px; border-radius: 8px; border: 1px solid #08090b;
+  background: var(--panel-bg); box-shadow: var(--panel-shadow);
+}
+.bible-picker[hidden] { display: none; }
+.bp-bar { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.bp-bar button { min-height: 48px; }
+button.bp-back { flex: 0 0 auto; min-width: 48px; padding: 0 12px; font-size: 16px; }
+.bp-crumbs { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 2px 4px; }
+button.bp-crumb { min-height: 44px; padding: 0 10px; font-weight: 700; background: transparent; border-color: transparent; color: #8fc1ff; }
+span.bp-crumb { padding: 0 6px; font-weight: 800; color: #fff; }
+.bp-sep { color: var(--muted); }
+button.bp-whole { flex: 0 0 auto; padding: 0 12px; font-weight: 700; }
+button.bp-whole[aria-pressed="true"] { border-color: var(--sel-border); background: var(--sel-bg); box-shadow: var(--sel-glow); color: #fff; }
+button.bp-live { flex: 0 0 auto; min-width: 88px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; }
+.bp-bar [hidden] { display: none; }
+.bp-hint { min-height: 18px; margin: 4px 0 8px; font-size: 12px; color: var(--muted); }
+
+.bp-books { display: flex; flex-direction: column; gap: 12px; }
+.bp-testament[hidden] { display: none; }
+.bp-testament-title { margin-bottom: 6px; font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--label); }
+.bp-nt { padding-top: 12px; border-top: 1px solid rgba(255,255,255,.08); }
+.bp-keys, .bp-numbers { display: grid; grid-template-columns: repeat(auto-fill, minmax(58px, 1fr)); gap: 5px; }
+.bp-numbers { grid-template-columns: repeat(auto-fill, minmax(52px, 1fr)); }
+.bp-grid button { min-width: 0; min-height: 46px; padding: 0 2px; font-weight: 700; font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Genre colours: a tint and a coloured edge (rgb triples). */
+[data-genre="law"]             { --g: 74, 128, 226; }
+[data-genre="history"]         { --g: 46, 164, 148; }
+[data-genre="poetry"]          { --g: 206, 160, 64; }
+[data-genre="major-prophets"]  { --g: 214, 96, 72; }
+[data-genre="minor-prophets"]  { --g: 226, 140, 108; }
+[data-genre="gospels"]         { --g: 66, 178, 96; }
+[data-genre="acts"]            { --g: 140, 112, 222; }
+[data-genre="paul"]            { --g: 64, 150, 206; }
+[data-genre="general-letters"] { --g: 170, 128, 210; }
+[data-genre="revelation"]      { --g: 214, 84, 140; }
+.bp-grid button.bp-book {
+  background: linear-gradient(to bottom, rgba(var(--g), .30), rgba(var(--g), .16));
+  border-color: rgba(var(--g), .55); box-shadow: inset 3px 0 0 rgba(var(--g), .95); color: #f2f4f7;
+}
+.bp-grid button.bp-num.chosen { border-color: var(--sel-border); background: var(--sel-bg); color: #fff; }
+.bp-grid button.bp-num.edge { box-shadow: var(--sel-glow); }
+.bp-legend { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11px; color: var(--muted); }
+.bp-genre::before {
+  content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 5px; border-radius: 2px;
+  background: rgba(var(--g), .9); vertical-align: -1px;
+}
+
+@container section (max-width: 559px) {
+  .bp-bar { flex-wrap: wrap; }
+  .bp-crumbs { flex: 1 1 calc(100% - 60px); }
+  button.bp-whole, button.bp-live { flex: 1 1 0; }
 }
 
 /* Settings dialog */

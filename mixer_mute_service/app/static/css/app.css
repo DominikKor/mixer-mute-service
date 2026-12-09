@@ -496,23 +496,24 @@ button.camera-recall-go { min-height: 44px; padding: 0 14px; font-size: 12px; }
 .pf-grid.camera-preset-fields { grid-template-columns: 120px minmax(0, 1fr); }
 .pf-hint.warn { color: var(--amber); }
 /* The pad like a keyboard's arrow keys, two rows: Zoom − / ↑ / Zoom + over
-   ← / ↓ / →. To its right the camera's Live key, its Bibel key below
-   (js/cameras.js). In a narrow card those two go under the pad. */
+   ← / ↓ / →. To its right the camera's Live key over both rows
+   (js/cameras.js); in a narrow card it goes under the pad. The one
+   "Bibeltext live" key (the scene on air) sits under the cameras. */
 .camera-controls { container-type: inline-size; }
 .camera-ptz {
   display: grid; gap: 6px;
   grid-template-columns: repeat(3, minmax(48px, 1fr)) minmax(116px, 1.5fr);
   grid-template-rows: repeat(2, minmax(56px, auto));
-  grid-template-areas: "zout up zin live" "left down right bible";
+  grid-template-areas: "zout up zin live" "left down right live";
 }
 .camera-ptz.no-obs { grid-template-columns: repeat(3, minmax(48px, 1fr)); grid-template-areas: "zout up zin" "left down right"; }
 /* A narrow card (two cameras in the right column): the pad over the whole
-   width, "Cam N Live" and its Bibel key side by side under it; presets two
-   or three per row; a little less padding. */
+   width, "Cam N Live" under it; presets two or three per row; a little
+   less padding. */
 @container (max-width: 440px) {
   .camera-ptz {
     grid-template-columns: repeat(6, minmax(0, 1fr)); grid-template-rows: repeat(3, minmax(52px, auto));
-    grid-template-areas: "zout zout up up zin zin" "left left down down right right" "live live live bible bible bible";
+    grid-template-areas: "zout zout up up zin zin" "left left down down right right" "live live live live live live";
   }
   .camera-ptz.no-obs { grid-template-columns: repeat(3, minmax(44px, 1fr)); grid-template-rows: repeat(2, minmax(52px, auto)); }
   .camera-ptz button.camera-move-key { min-height: 52px; }
@@ -539,7 +540,9 @@ button.camera-zoom-key svg { width: 24px; height: 24px; }
 .camera-ptz [data-direction="out"] { grid-area: zout; }
 .camera-ptz button.camera-obs-key { min-height: 56px; height: 100%; font-size: 13px; }
 .camera-ptz .camera-obs-live { grid-area: live; font-size: 14px; }
-.camera-ptz .camera-obs-bible { grid-area: bible; }
+.camera-bible { margin-top: 10px; display: flex; }
+.camera-bible[hidden] { display: none; }
+.camera-bible button.camera-obs-key { flex: 1; min-height: 56px; font-size: 14px; }
 button.camera-move-key.active { transform: translateY(1px); }
 button.display-key {
   display: inline-grid; grid-template-columns: auto 1fr; align-items: center; gap: 4px 10px;

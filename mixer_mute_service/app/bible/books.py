@@ -138,3 +138,35 @@ def find_book(name: str) -> BookMatch:
     if len(codes) == 1:
         return BookMatch(BY_CODE[codes[0]], ())
     return BookMatch(None, tuple(BY_CODE[code] for code in codes))
+
+
+# The book picker of the Bibel panel (BibleShow-like): genre (its colour)
+# and testament of each book, in canon order; the last code of each genre.
+GENRES = (
+    ("law", "Gesetz", "DEU"),
+    ("history", "Geschichte", "EST"),
+    ("poetry", "Poesie", "SNG"),
+    ("major-prophets", "Große Propheten", "DAN"),
+    ("minor-prophets", "Kleine Propheten", "MAL"),
+    ("gospels", "Evangelien", "JHN"),
+    ("acts", "Apostelgeschichte", "ACT"),
+    ("paul", "Paulusbriefe", "PHM"),
+    ("general-letters", "Allgemeine Briefe", "JUD"),
+    ("revelation", "Offenbarung", "REV"),
+)
+NEW_TESTAMENT_FROM = "MAT"
+
+
+def genre_of(code: str) -> str:
+    index = ORDER[code]
+    return next(key for key, _name, last in GENRES if index <= ORDER[last])
+
+
+def testament_of(code: str) -> str:
+    return "nt" if ORDER[code] >= ORDER[NEW_TESTAMENT_FROM] else "at"
+
+
+def grid_label(book: Book) -> str:
+    """The short name on a picker key: Luther's abbreviation without the
+    space ("1. Kor" -> "1Kor", "1. Mose" -> "1Mo")."""
+    return re.sub(r"^(\d)\.\s*", r"\1", book.short).replace("Mose", "Mo")

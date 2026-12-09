@@ -264,13 +264,14 @@ function applyObsStatus() {
     else if (preview) key.setAttribute("aria-description", "in der OBS-Vorschau");
     else key.removeAttribute("aria-description");
   }
-  // Bibel keys: red while the text shows in the scene on air, green while it
-  // shows in a scene that is not on air; no colour while hidden or unknown.
+  // Bibel keys: red while the text shows in the scene on air ("@live": the
+  // "Bibeltext live" key, always the scene on air), green while it shows in
+  // a named scene that is not on air; no colour while hidden or unknown.
   const overlays = status && Array.isArray(status.overlays) ? status.overlays : [];
   for (const key of document.querySelectorAll("button.companion-key[data-obs-overlay-scene]")) {
     const entry = overlays.find(o => o.scene === key.dataset.obsOverlayScene && o.source === key.dataset.obsOverlaySource);
     const shown = !!entry && entry.shown === true;
-    const onAir = shown && status.program === entry.scene;
+    const onAir = shown && (entry.scene === "@live" || status.program === entry.scene);
     key.classList.toggle("obs-program", onAir);
     key.classList.toggle("obs-preview", shown && !onAir);
     if (onAir) key.setAttribute("aria-description", "Bibeltext live");

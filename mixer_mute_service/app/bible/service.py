@@ -3,13 +3,13 @@
 One passage is live at a time (chosen in the Bibel panel or by a program
 row). The OBS overlay page (static/overlay/bible.html) and the display
 agent screens show its current page; ◀ ▶ page through it. Whether the
-overlay is visible is OBS's business (the "Bibel Cam N" keys switch it in
-the camera scene, app/native_controls.py), so the live state never
+overlay is visible is OBS's business (the "Bibeltext live" key switches it in
+the scene on air, app/native_controls.py), so the live state never
 touches OBS.
 
 Text source: a translation installed on the service (offline, app/bible/
 store.py); without one, the web API of app/bible/online.py if BIBLE_API_URL
-is set. Without either the "Bibel Cam N" keys keep switching BibleShow.
+is set. Without either the "Bibeltext live" key keeps switching BibleShow.
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ from typing import List, Optional
 
 from ..jsonstore import read_json, write_json_atomic
 from . import online
+from .books import BOOKS, GENRES, genre_of, grid_label, testament_of
 from .errors import BibleError
 from .pages import BUDGETS, paginate
 from .parse import Reference, parse
@@ -28,7 +29,7 @@ from .store import Library, Translation, Verse
 
 log = logging.getLogger("mixer.bible")
 
-# The OBS source names the "Bibel Cam N" keys switch (catalog source "@bibel").
+# The OBS source names the "Bibeltext live" key switches (catalog source "@bibel").
 OVERLAY_TOKEN = "@bibel"
 MIXER_SOURCE = "Bibel (Mixer)"
 LEGACY_SOURCE = "BibleShow"
@@ -180,6 +181,24 @@ class BibleService:
     def current(self) -> Optional[dict]:
         return self.pages[self.page] if self.pages else None
 
+    def books(self) -> dict:
+        """The book picker's data from the translation in use: its books in
+        canon order with genre, testament and the verse count of each
+        chapter (only books the translation has)."""
+        translation = self.translation()
+        if translation is None:
+            raise BibleError("Keine Übersetzung installiert (Bibel → Übersetzung importieren)")
+        books = []
+        for book in BOOKS:
+            chapters = translation.books.get(book.code)
+            if not chapters:
+                continue
+            books.append({"code": book.code, "name": book.name, "short": grid_label(book),
+                          "genre": genre_of(book.code), "testament": testament_of(book.code),
+                          "verses": [len(chapter) for chapter in chapters]})
+        return {"translation": translation.id, "books": books,
+                "genres": [{"key": key, "name": name} for key, name, _last in GENRES]}
+
     def live(self) -> dict:
         page = self.current()
         return {
@@ -221,7 +240,7 @@ async def _online_passages(references: List[Reference]) -> List[tuple]:
     return out
 
 
-# The service the "Bibel Cam N" keys ask for their source (set at start, app/main.py).
+# The service the "Bibeltext live" key asks for its source (set at start, app/main.py).
 _SERVICE: Optional[BibleService] = None
 
 

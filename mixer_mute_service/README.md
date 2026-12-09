@@ -377,14 +377,24 @@ OBS is red, one in the preview (studio mode) green. The page asks
 second, and while OBS does not answer no key is coloured and OBS is asked
 only every 5 s.
 
-"Bibel Cam1 Beamer" / "Bibel Cam2 Beamer" (Companion page 7) show or hide
-the Bible text (`@bibel`: our overlay "Bibel (Mixer)", or "BibleShow" while
-no translation is installed, see "Bibel") in the camera's scene and put that
-camera on air, then the other camera in the preview (studio mode). While the
-text shows, the projector is hidden; hiding the text brings the projector
-back (Companion ran its "Beamer hide" script on every press). The key is red
-while the text shows in the scene on air, green while it shows in a scene
-not on air (`overlays` in `GET /obs/status`).
+"Bibeltext live" (`native-obs-bible-live`, catalog v14) shows or hides the
+Bible text (`@bibel`: our overlay "Bibel (Mixer)", or "BibleShow" while no
+translation is installed, see "Bibel") in whatever OBS scene is on air; it
+never cuts. The text follows the scene: the key switches the source in
+every scene that holds it, so a cut while it shows keeps it on air, and
+hiding clears it everywhere. Showing is refused with a reason when the
+scene on air has no such source ("„PC2“ hat keine Quelle „Bibel (Mixer)“
+(Bibel → OBS einrichten)"). While the text shows, the projector is hidden;
+hiding the text brings the projector back (Companion ran its "Beamer hide"
+script on every press). The key is red while the text shows in the scene
+on air (`overlays` in `GET /obs/status`: scene `@live`, with `live_scene`).
+It replaces "Bibel Cam1 Beamer" / "Bibel Cam2 Beamer" (Companion page 7):
+their IDs `native-obs-bible-cam1` / `-cam2` stay as aliases
+(`BUTTON_ALIASES`), so Companion buttons, program rows and shortcuts that
+press them run the one key. The v14 migration puts the one key where the
+first old key was (with the label the user gave it); an old key the user
+renamed or moved stays as an own key running it; old keys the user deleted
+bring nothing back.
 
 The service keeps ONE WebSocket connection to OBS open (`app/obs_client.py`)
 for every key, program row, camera sequence and status query; OBS no longer
@@ -450,7 +460,8 @@ The connection closes when the service stops.
 | POST | `/bible/translations/import?filename=[&id=&name=&abbreviation=&license=]` | the file as body: .json or a .zip of them (all installed), or .zip/.usfm/.xml/.txt text with `id`; only from the service PC (403 otherwise) |
 | DELETE | `/bible/translations/{id}` | remove a translation (only from the service PC) |
 | GET  | `/bible/obs-setup` | what "OBS einrichten" would do (nothing changes) |
-| POST | `/bible/obs-setup` | create / repair the browser source "Bibel (Mixer)" in Cam 1 and Cam 2 |
+| POST | `/bible/obs-setup` | create / repair the browser source "Bibel (Mixer)", hidden, in every scene |
+| GET  | `/bible/books` | the book picker: books of the translation in use (`code`, `name`, `short`, `genre`, `testament`, `verses` per chapter) |
 | POST | `/program/items/{item_id}/bible/show` | `{"reference": "Johannes 3,16"}`: live, and on the row's Bibeltext keys |
 | POST | `/program/next` | Weiter: in the running row's song (on screen) its next slide, after the last one black; otherwise start the next row (409 `program finished` at the end). If no song window answers, the next row (`weiter.song_down`). `{"expected_step": key}` (from `/program/status` `weiter`) or `{"expected_next_id": id}`: 409 `program moved on` if that already happened |
 | POST | `/program/reset` | forget all start times and delays |
@@ -656,12 +667,13 @@ Eine gehaltene Pfeiltaste wiederholt ihre Richtung jede Sekunde; kommt 3 s
 lang weder Wiederholung noch Stop an (z. B. WLAN weg), stoppt der Dienst die
 Kamera selbst.
 
-Rechts daneben steht **Cam N Live**, darunter **Bibel CamN**: dieselben
-Tasten wie in der Steuerung (`native-obs-camN-live`, `native-obs-bible-camN`,
+Rechts daneben steht **Cam N Live**, unter den Kameras einmal **Bibeltext
+live** (der Bibeltext in der Szene, die gerade live ist): dieselben Tasten
+wie in der Steuerung (`native-obs-camN-live`, `native-obs-bible-live`,
 gedrückt über `POST /companion/buttons/{id}/press`) mit denselben Farben aus
-`GET /obs/status` (rot = live, grün = in der Vorschau bzw. Bibeltext in einer
-Szene, die nicht live ist). Eine Taste, die aus der Steuerung entfernt wurde,
-fehlt auch hier. In einer schmalen Kachel stehen beide unter den Pfeiltasten.
+`GET /obs/status` (rot = live bzw. Bibeltext in der Live-Szene, grün = in
+der Vorschau). Eine Taste, die aus der Steuerung entfernt wurde, fehlt auch
+hier. In einer schmalen Kachel steht Cam N Live unter den Pfeiltasten.
 
 Jede Preset-Taste zeigt ihre Nummer vor dem Namen („3 · Kanzel“), ebenso die
 Preset-Auswahl der Programmzeilen. Rechts neben „Presets“ fährt
@@ -1255,21 +1267,52 @@ Varianten (Umlaute auch als ae/oe/ue). Unklares wird mit Grund abgelehnt
 gleich lang; geteilt wird zwischen Versen, ein zu langer Vers nach einem Satz.
 Jede Seite trägt ihre Verse als Titel („Psalm 23,3–4 · 2/4“).
 
-**Bereich Bibel:** Stelle eintippen; die Vorschau links zeigt sie genau so, wie
-OBS sie zeigt (oder den Grund, warum sie nicht geht). **Live** (oder Enter)
-schaltet sie live, **◀ Zurück / Weiter ▶** und die Seitentasten blättern,
-**Cam 1 / Cam 2** sind die Tasten „Bibel Cam N“ (einblenden / ausblenden,
-mit Live-Farben), **Leeren** nimmt die Stelle weg. Darüber die Stellen des
-laufenden Programmpunkts und die zuletzt gezeigten. Mehrere iPads und PCs
-sehen dasselbe sofort (Long-Poll auf `GET /bible/live`).
+**Bereich Bibel:** Stelle eintippen oder darunter auswählen; die Vorschau
+links zeigt sie genau so, wie OBS sie zeigt (oder den Grund, warum sie nicht
+geht). **Live** (oder Enter) schaltet sie live, **◀ Zurück / Weiter ▶** und
+die Seitentasten blättern, **Bibeltext live** blendet sie in der Szene ein,
+die gerade live ist (und wieder aus; rot, solange sie dort zu sehen ist),
+**Leeren** nimmt die Stelle weg. Darüber die Stellen des laufenden
+Programmpunkts und die zuletzt gezeigten. Mehrere iPads und PCs sehen
+dasselbe sofort (Long-Poll auf `GET /bible/live`).
+
+**Auswahl wie in BibleShow** (unter der Eingabe): erst alle Bücher der
+gewählten Übersetzung als Tasten mit Lutherkürzel (1Mo, Joh, 1Kor …; der
+volle Name steht im Tooltip und für Screenreader), farbig nach Art (Gesetz,
+Geschichte, Poesie, große und kleine Propheten, Evangelien,
+Apostelgeschichte, Paulusbriefe, allgemeine Briefe, Offenbarung), Altes und
+Neues Testament getrennt; dann die Kapitel, dann die Verse (Zahlen aus der
+Übersetzung, `GET /bible/books`). Ein Vers antippen wählt ihn, ein zweiter
+Vers macht den Bereich dazwischen (in beliebiger Reihenfolge), der nächste
+Tipp fängt neu an; **Ganzes Kapitel** nimmt das Kapitel. Die Wahl steht
+sofort im Eingabefeld („Johannes 3,16-18“) mit Vorschau; **Live** daneben
+schaltet sie live. Zurück-Taste und Pfad („Bücher › Johannes › 3 › 16–18“)
+führen zurück; ein Buch mit einem Kapitel (Judas …) geht gleich zu den
+Versen. Ohne Übersetzung (BibleShow) fehlt die Auswahl.
 
 **OBS:** **Einstellungen… → OBS einrichten…** zeigt zuerst, was angelegt
 wird, und legt es erst nach **Jetzt einrichten** an: die Browserquelle
 „Bibel (Mixer)“ (`http://127.0.0.1:<port>/overlay/bible.html`, 1920 × 1080),
-ausgeblendet in Cam 1 und Cam 2. Eine Quelle mit falscher Adresse wird
-korrigiert. Die Tasten „Bibel Cam N“ blenden dann diese Quelle ein; ohne
-gewählte Stelle lehnen sie ab („Erst eine Bibelstelle wählen“), damit nie eine
-leere Bauchbinde auf Sendung geht. In den Einstellungen lässt sich auch
+ausgeblendet in **jeder Szene** (eine neue Szene bietet die nächste Prüfung
+an). Eine Quelle mit falscher Adresse wird korrigiert. Jede Szene bekommt
+ihre eigene Zeile derselben Quelle (keine verschachtelte „Bibel“-Szene): so
+bleibt der Aufbau der Szenen unverändert, eine Szene lässt sich in OBS von
+Hand ausnehmen, und eine bestehende Einrichtung (Cam 1, Cam 2) bekommt nur
+die übrigen Szenen dazu. Ausgelassen (im Plan als Hinweis) werden
+Hilfsszenen, die nur in anderen Szenen stecken und von keiner Taste live
+geschaltet werden (z. B. „Preview Scene“), und Szenen, die den Text schon
+über eine verschachtelte Szene zeigen, damit er nie doppelt oder verkleinert
+erscheint. „Bibeltext live“ blendet dann diese Quelle in der Live-Szene und
+allen anderen ein, so bleibt der Text bei jedem Schnitt (auch in OBS von
+Hand) stehen, bis er ausgeblendet wird; ohne gewählte Stelle lehnt die Taste
+ab („Erst eine Bibelstelle wählen“), damit nie eine leere Bauchbinde auf
+Sendung geht. Steckt eine Kamera-Szene verkleinert in einer anderen
+(Bild-in-Bild), zeigt sie den Text dort verkleinert mit: dann die Quelle in
+dieser Szene in OBS von Hand entfernen. Mit BibleShow (ohne Übersetzung oder in den
+Einstellungen gewählt) arbeitet die Taste genauso mit der Quelle
+„BibleShow“; die steckt meist nur in Cam 1 und Cam 2, in einer anderen
+Live-Szene lehnt die Taste deshalb mit Grund ab (OBS einrichten legt nur
+„Bibel (Mixer)“ an). In den Einstellungen lässt sich auch
 BibleShow wieder wählen, die Form (Bauchbinde / ganzes Bild) und die
 Versnummern.
 
@@ -1285,9 +1328,9 @@ Bibelstelle wählen“), und folgt dann Blättern, einer neuen Stelle aus dem
 Bibel-Bereich und Leeren; ihr Stop blendet das Liedfenster aus, danach folgt
 sie nicht mehr. Ein Punkt ohne Stelle beendet das Folgen der Bibeltext-Tasten
 des vorigen Punkts. Der Desktop-Schritt **Bibel einblenden**
-(`@bible`) blendet die Einblendung in der Kamera-Szene ein, die gerade auf
-Sendung ist (eine andere Szene: abgelehnt, es wird nie auf eine Kamera
-geschnitten). Unter dem Feld steht pro Stelle eine Taste, die sie sofort live
+(`@bible`) blendet die Einblendung ein wie „Bibeltext live“: in der Szene,
+die gerade auf Sendung ist, egal welche, ohne Schnitt (hat sie keine
+Bibel-Quelle: abgelehnt). Unter dem Feld steht pro Stelle eine Taste, die sie sofort live
 schaltet. Ein daraus gespeicherter Shortcut übernimmt die Stellen nicht.
 
 Die frühere Lower-Third-Textquelle je Desktop-Taste ist entfallen: ein

@@ -397,29 +397,65 @@ def close_obs_clients() -> None:
 OBS_TRANSITION_MS = (50, 20000)
 
 
+# The overlay keys' scene: the scene on air, whatever it is ("Bibeltext live").
+LIVE_SCENE = "@live"
+
+
+def _scene_item(listed: Optional[dict], source: str) -> Optional[dict]:
+    return next((i for i in (listed or {}).get("sceneItems") or [] if i.get("sourceName") == source), None)
+
+
+def overlay_items(source: str):
+    """(scene on air, {scene: its item of the source}) for every OBS scene
+    that holds the source directly. Raises NativeControlError."""
+    program, scene_list = _obs_batch(OBS_HOST, OBS_PORT, [("GetCurrentProgramScene", None), ("GetSceneList", None)])
+    if program is None or not isinstance(program.get("currentProgramSceneName"), str):
+        raise NativeControlError("OBS did not name its program scene")
+    scenes = [entry.get("sceneName") for entry in (scene_list or {}).get("scenes") or []
+              if isinstance(entry.get("sceneName"), str)]
+    program = program["currentProgramSceneName"]
+    if program not in scenes:
+        scenes.append(program)
+    listed = _obs_batch(OBS_HOST, OBS_PORT, [("GetSceneItemList", {"sceneName": scene}) for scene in scenes])
+    items = {}
+    for scene, answer in zip(scenes, listed):
+        item = _scene_item(answer, source)
+        if item is not None and isinstance(item.get("sceneItemId"), int):
+            items[scene] = item
+    return program, items
+
+
 def obs_status_blocking(overlays=()) -> dict:
     """What OBS has on air, in the preview (studio mode only), its
-    transition and whether each overlay source ((scene, source) pairs, e.g.
-    the Bible text in "Cam 1") is visible, over the one connection. Raises
-    NativeControlError."""
-    scenes = sorted({scene for scene, _source in overlays})
+    transition and whether each overlay source ((scene, source) pairs; the
+    scene "@live" is the one on air, e.g. the Bible text) is visible, over
+    the one connection. Raises NativeControlError."""
+    scenes = sorted({scene for scene, _source in overlays if scene != LIVE_SCENE})
     program, studio, preview, transition, *items = _obs_batch(OBS_HOST, OBS_PORT, [
         ("GetCurrentProgramScene", None), ("GetStudioModeEnabled", None),
         ("GetCurrentPreviewScene", None), ("GetCurrentSceneTransition", None),
         *(("GetSceneItemList", {"sceneName": scene}) for scene in scenes),
     ])
-    by_scene = dict(zip(scenes, items))
-
-    def shown(scene, source):
-        listed = (by_scene.get(scene) or {}).get("sceneItems")
-        item = next((i for i in listed or [] if i.get("sourceName") == source), None)
-        return None if item is None else bool(item.get("sceneItemEnabled"))
     if program is None or not isinstance(program.get("currentProgramSceneName"), str):
         raise NativeControlError("OBS did not name its program scene")
+    program = program["currentProgramSceneName"]
+    by_scene = dict(zip(scenes, items))
+    if any(scene == LIVE_SCENE for scene, _source in overlays) and program not in by_scene:
+        (by_scene[program],) = _obs_batch(OBS_HOST, OBS_PORT, [("GetSceneItemList", {"sceneName": program})])
+
+    def shown(scene, source):
+        item = _scene_item(by_scene.get(program if scene == LIVE_SCENE else scene), source)
+        return None if item is None else bool(item.get("sceneItemEnabled"))
+
+    def entry(scene, source):
+        found = {"scene": scene, "source": source, "shown": shown(scene, source)}
+        if scene == LIVE_SCENE:
+            found["live_scene"] = program
+        return found
     studio_mode = bool(studio and studio.get("studioModeEnabled"))
     duration = (transition or {}).get("transitionDuration")
     return {
-        "program": program["currentProgramSceneName"],
+        "program": program,
         "preview": (preview or {}).get("currentPreviewSceneName") if studio_mode else None,
         "studio_mode": studio_mode,
         "transition": {
@@ -427,9 +463,8 @@ def obs_status_blocking(overlays=()) -> dict:
             "duration_ms": None if (transition or {}).get("transitionFixed") or not isinstance(duration, (int, float))
             else int(duration),
         },
-        # None: scene or source not found.
-        "overlays": [{"scene": scene, "source": source, "shown": shown(scene, source)}
-                     for scene, source in overlays],
+        # shown None: scene or source not found.
+        "overlays": [entry(scene, source) for scene, source in overlays],
     }
 
 
@@ -1086,45 +1121,57 @@ class NativeControlService:
         raise NativeControlError("unsupported native action")
 
     async def _overlay_toggle(self, action: dict) -> dict:
-        """Companion's "Bibel Cam N Beamer": show or hide an overlay source
-        (the Bible text) in a camera scene and put that scene on air, then
-        the other camera in the preview (studio mode). While the overlay
-        shows, the projector is hidden (the stream shows the text); hiding the
-        overlay shows the projector again. The scene is switched even if the
-        projector fails; the failure is reported."""
-        scene, source = action.get("scene"), action.get("source")
-        if not isinstance(scene, str) or not scene or not isinstance(source, str) or not source:
+        """"Bibeltext live": show or hide an overlay source (the Bible text)
+        in the scene that is on air, whatever it is; never a cut. The text
+        follows the scene: it is switched in every scene that holds the
+        source (OBS einrichten puts it, hidden, in all of them), so a cut
+        while it shows keeps it on air, and hiding clears it everywhere.
+        Showing is refused when the scene on air has no such source, and
+        for our overlay while no passage is chosen (never an empty lower
+        third on air). While the text shows, the projector is hidden;
+        hiding the text shows the projector again (Companion's "Beamer
+        hide"). The text is switched even if the projector fails; the
+        failure is reported."""
+        source = action.get("source")
+        if not isinstance(source, str) or not source:
             raise NativeControlError("invalid OBS overlay action")
         # "@bibel": our Bible overlay, or BibleShow before a translation is
         # installed / when chosen in the Bibel panel (app/bible/service.py).
         source = bible_service.resolve_source(source)
-        data = await asyncio.to_thread(_obs_request, OBS_HOST, OBS_PORT, "GetSceneItemList", {"sceneName": scene})
-        item = next((entry for entry in data.get("sceneItems", []) if entry.get("sourceName") == source), None)
-        if item is None:
-            hint = " (Bibel → OBS einrichten)" if source == bible_service.MIXER_SOURCE else ""
-            raise NativeControlError(f"OBS source not found: {source}{hint}")
-        # "set": show / hide (a program step); without it the key toggles.
+        program, items = await asyncio.to_thread(overlay_items, source)
+        live = items.get(program)
+        # "set": show / hide (a program step); without it the key toggles:
+        # hidden when it shows on air, or anywhere while the scene on air has none.
         wanted = action.get("set")
-        shown = wanted if isinstance(wanted, bool) else not bool(item.get("sceneItemEnabled"))
+        if isinstance(wanted, bool):
+            shown = wanted
+        elif live is not None:
+            shown = not bool(live.get("sceneItemEnabled"))
+        else:
+            shown = not any(item.get("sceneItemEnabled") for item in items.values())
+        if shown and live is None:
+            hint = " (Bibel → OBS einrichten)" if source == bible_service.MIXER_SOURCE else ""
+            raise NativeControlError(f"„{program}“ hat keine Quelle „{source}“{hint}")
         if shown and source == bible_service.MIXER_SOURCE and bible_service.overlay_empty():
             raise NativeControlError("Erst eine Bibelstelle wählen (Bibel)")
-        if shown != bool(item.get("sceneItemEnabled")):
-            await asyncio.to_thread(_obs_request, OBS_HOST, OBS_PORT, "SetSceneItemEnabled", {
-                "sceneName": scene, "sceneItemId": item["sceneItemId"], "sceneItemEnabled": shown,
-            })
+        # The scene on air first, so the text is there at once.
+        changes = sorted((scene for scene, item in items.items() if bool(item.get("sceneItemEnabled")) != shown),
+                         key=lambda scene: scene != program)
+        answers = await asyncio.to_thread(_obs_batch, OBS_HOST, OBS_PORT, [
+            ("SetSceneItemEnabled", {"sceneName": scene, "sceneItemId": items[scene]["sceneItemId"],
+                                     "sceneItemEnabled": shown}) for scene in changes])
+        refused = [scene for scene, answer in zip(changes, answers) if answer is None]
         beamer_error = None
         if action.get("hide_beamer_while_shown"):
             try:
                 await self._set_beamer_mode(shown)
             except NativeControlError as exc:
                 beamer_error = str(exc)
-        await asyncio.to_thread(_obs_request, OBS_HOST, OBS_PORT, "SetCurrentProgramScene", {"sceneName": scene})
-        preview = action.get("preview_after")
-        if isinstance(preview, str) and preview:
-            # As Companion: the other camera ready in the preview. OBS refuses
-            # this outside studio mode; that is fine (the answer is None).
-            await asyncio.to_thread(_obs_batch, OBS_HOST, OBS_PORT,
-                                    [("SetCurrentPreviewScene", {"sceneName": preview})])
+        if program in refused:
+            raise NativeControlError(f"OBS rejected {source} in „{program}“")
         if beamer_error:
             raise NativeControlError(f"{source} {'shown' if shown else 'hidden'}, but beamer: {beamer_error}")
-        return {"ok": True, "shown": shown}
+        result = {"ok": True, "shown": shown, "scene": program}
+        if refused:
+            result["warning"] = f"OBS rejected {source} in: {', '.join(refused)}"
+        return result

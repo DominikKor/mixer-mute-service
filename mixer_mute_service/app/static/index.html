@@ -121,6 +121,8 @@
   <div id="cameras-body" class="panel-body">
     <div id="camera-stream-status" class="camera-stream-status" role="status" aria-live="polite"></div>
     <div id="camera-grid" class="camera-grid"></div>
+    <!-- One "Bibeltext live" key for the scene on air, whatever camera (js/cameras.js) -->
+    <div id="camera-bible" class="camera-bible" hidden></div>
     <div id="camera-empty" class="empty-state camera-empty" hidden>Noch keine Kamera. Mit „+ Kamera“ eine RTSP-Kamera hinzufügen.</div>
   </div>
 </section>
@@ -178,7 +180,7 @@
     </div>
   </div>
 </section>
-<!-- Bibel: our own Bible overlay (OBS) and the Bibel Cam keys (js/bible.js) -->
+<!-- Bibel: our own Bible overlay (OBS), the "Bibeltext live" key and the book picker (js/bible.js) -->
 <section id="bible-panel" class="panel bible-panel" data-section="bible">
   <div class="panel-head">
     <button class="section-toggle" aria-expanded="true" aria-controls="bible-body">Bibel</button>
@@ -203,7 +205,7 @@
           <input id="bible-ref" class="pf-input" type="text" maxlength="1000" autocomplete="off" autocapitalize="off" spellcheck="false" enterkeyhint="go"
                  placeholder="Bibelstelle, z. B. Joh 3,16-18; Röm 8,28" aria-label="Bibelstelle" aria-describedby="bible-status" />
           <select id="bible-translation" class="pf-input bible-translation" aria-label="Übersetzung" title="Übersetzung" hidden></select>
-          <button id="bible-go" type="submit" class="program-play" title="Diese Stelle live schalten (die Einblendung zeigt sie, sobald Cam 1 / Cam 2 eingeblendet ist)">Live</button>
+          <button id="bible-go" type="submit" class="program-play" title="Diese Stelle live schalten (die Einblendung zeigt sie, sobald „Bibeltext live“ eingeblendet ist)">Live</button>
         </form>
         <div id="bible-status" class="bible-status" aria-live="polite"></div>
         <div id="bible-refs" class="bible-refs"></div>
@@ -213,12 +215,22 @@
           <button id="bible-next" type="button" class="program-play" title="Nächste Seite">Weiter ▶</button>
         </div>
         <div class="bible-onair">
-          <button type="button" class="companion-key bible-cam" data-bible-cam="native-obs-bible-cam1" data-obs-overlay-scene="Cam 1" data-obs-overlay-source="@bibel">Cam 1<span class="bible-cam-state">einblenden</span></button>
-          <button type="button" class="companion-key bible-cam" data-bible-cam="native-obs-bible-cam2" data-obs-overlay-scene="Cam 2" data-obs-overlay-source="@bibel">Cam 2<span class="bible-cam-state">einblenden</span></button>
+          <button type="button" class="companion-key bible-cam" data-bible-cam="native-obs-bible-live" data-obs-overlay-scene="@live" data-obs-overlay-source="@bibel">Bibeltext live<span class="bible-cam-state">einblenden</span></button>
           <button id="bible-clear" type="button" class="danger" title="Stelle entfernen (eine eingeblendete Einblendung wird leer)">Leeren</button>
         </div>
         <div id="bible-pages" class="bible-pages"></div>
       </div>
+    </div>
+    <!-- BibleShow-like picker: book, chapter, verse(s) fill the field above (js/bible.js) -->
+    <div id="bible-picker" class="bible-picker" role="group" aria-label="Bibelstelle auswählen" hidden>
+      <div class="bp-bar">
+        <button id="bp-back" type="button" class="bp-back" aria-label="Zurück" title="Zurück">◀</button>
+        <nav id="bp-crumbs" class="bp-crumbs" aria-label="Auswahl"></nav>
+        <button id="bp-whole" type="button" class="bp-whole" hidden>Ganzes Kapitel</button>
+        <button id="bp-live" type="button" class="program-play bp-live" hidden title="Die gewählte Stelle live schalten">Live</button>
+      </div>
+      <div id="bp-hint" class="bp-hint"></div>
+      <div id="bp-grid" class="bp-grid"></div>
     </div>
   </div>
 </section>
@@ -649,7 +661,7 @@
         </div></div>
     </div>
     <div class="pc-config-head">OBS</div>
-    <div class="pf-hint">Die Einblendung ist eine Browserquelle „Bibel (Mixer)“ in den Szenen Cam 1 und Cam 2: <span id="bd-url" class="mono"></span></div>
+    <div class="pf-hint">Die Einblendung ist eine Browserquelle „Bibel (Mixer)“, ausgeblendet in jeder Szene; „Bibeltext live“ zeigt sie in der Szene, die gerade live ist, und sie bleibt bei jedem Schnitt: <span id="bd-url" class="mono"></span></div>
     <div id="bd-plan" class="update-lcd" hidden></div>
     <div class="update-actions">
       <button id="bd-obs-check" type="button">OBS einrichten…</button>

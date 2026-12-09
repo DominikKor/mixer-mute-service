@@ -14,9 +14,8 @@ from .. import display_agent
 from ..bible import obs_setup
 from ..bible.errors import BibleError
 from ..bible.pages import page_text
-from ..bible.service import OVERLAY_TOKEN
 from ..bible.store import MAX_IMPORT_BYTES, TRANSLATION_ID_RE, import_file, import_translations
-from ..companion_buttons import OVERLAY_SOURCES
+from ..companion_buttons import COMPANION_BUTTONS
 from ..file_actions import _from_this_pc
 from .. import native_controls
 from ..native_controls import NativeControlError
@@ -77,6 +76,19 @@ async def bible_lookup(request: Request, ref: str = "", layout: Optional[str] = 
         return {"ok": True, **await service.lookup(ref, layout)}
     except BibleError as exc:
         return fail(str(exc), 400)
+
+
+@router.get("/bible/books")
+async def bible_books(request: Request):
+    """The book picker: the books of the translation in use, each with its
+    genre, testament and verse counts per chapter."""
+    service = _service(request)
+    if service is None:
+        return _unavailable()
+    try:
+        return {"ok": True, **await asyncio.to_thread(service.books)}
+    except BibleError as exc:
+        return fail(str(exc), 404)
 
 
 @router.post("/bible/show")
@@ -218,15 +230,18 @@ def _obs(request_type: str, data: Optional[dict]):
     return native_controls._obs_batch(native_controls.OBS_HOST, native_controls.OBS_PORT, [(request_type, data)])[0]
 
 
-def _overlay_scenes() -> List[str]:
-    return [scene for scene, source in OVERLAY_SOURCES if source == OVERLAY_TOKEN]
+def _on_air_scenes() -> List[str]:
+    """The scenes the catalog keys put on air: never left out by "OBS
+    einrichten" as helper scenes, even when nested in another scene."""
+    return sorted({button["native_action"]["scene"] for button in COMPANION_BUTTONS
+                   if button.get("native_action", {}).get("type") in ("obs-live", "obs-scene")})
 
 
 @router.get("/bible/obs-setup")
 async def bible_obs_plan(request: Request):
     """What "OBS einrichten" would do (nothing is changed)."""
     try:
-        plan = await asyncio.to_thread(obs_setup.plan, _obs, _overlay_scenes(), request.app.state.cfg.server.port)
+        plan = await asyncio.to_thread(obs_setup.plan, _obs, request.app.state.cfg.server.port, _on_air_scenes())
     except NativeControlError as exc:
         return fail(f"OBS nicht erreichbar: {exc}", 503)
     return {"ok": True, **plan}
@@ -234,15 +249,16 @@ async def bible_obs_plan(request: Request):
 
 @router.post("/bible/obs-setup")
 async def bible_obs_apply(request: Request, body: dict = Body(default_factory=dict)):
-    """Carry out the plan GET showed ({"plan": its "id"}), only on this PC."""
+    """Carry out the plan GET showed ({"plan": its "id"}), only on this PC: the
+    browser source "Bibel (Mixer)", hidden, in every scene (app/bible/obs_setup.py)."""
     if not _from_this_pc(request):
         return fail("OBS nur am Dienst-PC selbst einrichten (Browser dort öffnen)", 403)
     confirmed = body.get("plan") if isinstance(body, dict) else None
     if not isinstance(confirmed, str) or not confirmed:
         return fail("Erst „OBS einrichten…“ prüfen, dann bestätigen", 400)
     try:
-        done = await asyncio.to_thread(obs_setup.apply, _obs, _overlay_scenes(), request.app.state.cfg.server.port,
-                                       confirmed)
+        done = await asyncio.to_thread(obs_setup.apply, _obs, request.app.state.cfg.server.port,
+                                       confirmed, _on_air_scenes())
     except NativeControlError as exc:
         return fail(f"OBS nicht erreichbar: {exc}", 503)
     except obs_setup.PlanChanged as exc:

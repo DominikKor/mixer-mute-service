@@ -9,7 +9,8 @@ turning the page or clearing follows on those screens; a row without a
 passage no longer drives them. A Bibeltext key pressed by hand shows the
 live page (refused when nothing is live), follows paging, a new passage
 from the Bibel panel and clearing, and its stop hides it. The step "@bible" shows the overlay in the
-camera scene on air (refused for any other scene). The keys under an open
+scene on air, whatever it is, without a cut (refused when that scene has no
+Bible source). The keys under an open
 row's field put one reference live. Rows check their references, shortcuts
 carry none. The old Lower Third path is gone: its steps become "@bible"
 (stored, from the API, from a program file) and the OBS fields of a Desktop
@@ -198,25 +199,28 @@ class BibleRowTests(unittest.TestCase):
             self.assertEqual(f.sent("/song"), [])
             self.assertEqual(len(f.sent("/audio")), 1)
 
-    def test_bible_step_shows_the_overlay_in_the_camera_on_air(self):
+    def test_bible_step_shows_the_overlay_in_the_scene_on_air(self):
         with Fixture(self) as f:
             with patch("app.api.bible._from_this_pc", return_value=True):
                 plan = f.client.get("/bible/obs-setup").json()["id"]
                 self.assertEqual(f.client.post("/bible/obs-setup", json={"plan": plan}).status_code, 200)
-            f.obs.program = "Cam 2"
+            # Whatever scene is on air (not just a camera), never a cut
+            f.obs.program = "PC2"
             answer = f.play(f.create(bible="Joh 3,16", desktop=["@bible"]))
             self.assertTrue(answer["ok"], answer)
-            self.assertEqual((f.obs.shown("Cam 2", MIXER_SOURCE), f.obs.shown("Cam 1", MIXER_SOURCE)), (True, False))
+            self.assertEqual((f.obs.shown("PC2", MIXER_SOURCE), f.obs.shown("Cam 1", MIXER_SOURCE)), (True, True))
+            self.assertEqual((f.obs.program, f.obs.sent("SetCurrentProgramScene")), ("PC2", []))
             self.assertEqual(f.live()["current"]["label"], "Johannes 3,16")
             # Shown already: stays shown (a step never hides it)
             self.assertTrue(f.play(f.create(bible="Röm 8,28", desktop=["@bible"]))["ok"])
-            self.assertTrue(f.obs.shown("Cam 2", MIXER_SOURCE))
-            # Another scene on air: no cut to a camera nobody chose
-            f.obs.program = "PC2"
+            self.assertTrue(f.obs.shown("PC2", MIXER_SOURCE))
+            # A scene on air without the source: refused, nothing changes
+            f.obs.items["Ende"] = []
+            f.obs.program = "Ende"
             answer = f.play(f.create(bible="Joh 3,16", desktop=["@bible"]))
             self.assertFalse(answer["ok"])
-            self.assertIn("keine Kamera-Szene", answer["reason"])
-            self.assertEqual(f.obs.program, "PC2")
+            self.assertIn("„Ende“ hat keine Quelle „Bibel (Mixer)“", answer["reason"])
+            self.assertEqual(f.obs.program, "Ende")
 
     def test_key_under_an_open_rows_field(self):
         with Fixture(self) as f:
