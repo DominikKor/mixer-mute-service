@@ -251,7 +251,7 @@ def fold_legacy(row: dict, profiles: dict, this_pc: Iterable[str] = (), song_slo
         fades = (profile is not None and getattr(profile, "fade", False)
                  and path_kind(step.split("|", 1)[-1]) == "audio" and is_via(step))
         notes.append(f"{field} {value!r} -> step {step!r}"
-                     + (" (Desktop-Taste wählen)" if is_file_action(step) else "")
+                     + (" (Action-Taste wählen)" if is_file_action(step) else "")
                      + (" (no Desktop key without fade on that PC: it fades in like that key)" if fades else ""))
     if front:
         steps = front + steps

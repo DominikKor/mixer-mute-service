@@ -456,8 +456,14 @@ button.jump-key.active::after {
 .desktop-launch-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .desktop-launch-status { font: 600 11px/1 var(--mono); color: var(--lcd-dim); }
 /* Program rows saved as keys ("⋮" of a row in Programm) */
-.desktop-shortcuts { margin-top: 10px; }
-.desktop-shortcuts[hidden] { display: none; }
+/* Programmpunkt-Vorlagen: a folding block of its own below the Action-Tasten,
+   set off by room and a thin line; its head (as a Licht block's) is the
+   whole row and 52 px high. */
+.desktop-shortcuts { margin-top: 20px; padding-top: 6px; border-top: 1px solid #262b33; }
+.desktop-shortcuts[hidden], #desktop-shortcut-keys[hidden] { display: none; }
+.desktop-shortcuts .shortcuts-toggle { width: 100%; }
+.desktop-shortcuts:not(.folded) .shortcuts-toggle { margin-bottom: 8px; }
+.desktop-shortcuts.folded .light-block-summary { display: block; }
 .display-tile.program-shortcut button.display-key { padding-right: 14px; }
 .camera-stream-status { min-height: 18px; margin: 0 0 8px; color: var(--lcd-dim); font: 600 11px/1.4 var(--mono); }
 .camera-stream-status.bad { color: #ff8576; }

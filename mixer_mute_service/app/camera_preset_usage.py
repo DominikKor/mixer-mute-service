@@ -49,7 +49,7 @@ def _add(used: Dict[int, List[str]], numbers: Iterable[int], label: str) -> None
 
 async def camera_preset_usage(state, camera: str) -> Dict[int, List[str]]:
     """Number -> readable list of what uses it ("Programm: 10:00 Predigt",
-    "Shortcut: Abendmahl", "Vorlage „Sonntag“: Predigt", "Taste: Kanzel"). Numbers nothing uses are left out."""
+    "Programmpunkt-Vorlage: Abendmahl", "Vorlage „Sonntag“: Predigt", "Taste: Kanzel"). Numbers nothing uses are left out."""
     key_ids = _preset_key_ids(camera)
     used: Dict[int, List[str]] = {}
     program = getattr(state, "program_items", None)
@@ -59,7 +59,7 @@ async def camera_preset_usage(state, camera: str) -> Dict[int, List[str]]:
     shortcuts = getattr(state, "shortcuts", None)
     if shortcuts is not None:
         for shortcut in await shortcuts.list():
-            _add(used, _row_numbers(shortcut, camera, key_ids), f"Shortcut: {shortcut.get('title', '')}")
+            _add(used, _row_numbers(shortcut, camera, key_ids), f"Programmpunkt-Vorlage: {shortcut.get('title', '')}")
     templates = getattr(state, "program_templates", None)
     if templates is not None:
         for template in await templates.list():
