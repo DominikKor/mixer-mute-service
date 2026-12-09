@@ -8,17 +8,23 @@ are not affected.
 
 "Alle" (id "all") is built in: all channels, never stored, never deleted.
 
-  {"version": 1, "views": [{"id": "v1a2b3c", "name": "Band", "channels": [3, 4, 17]}]}
+  {"version": 1, "revision": 7, "views": [{"id": "v1a2b3c", "name": "Band", "channels": [3, 4, 17]}]}
 
-GET    /channel-views                 -> {"views": [{"id": "all", ...}, {...}]}
+GET    /channel-views                 -> {"revision": 7, "views": [{"id": "all", ...}, {...}]}
 POST   /channel-views                 {"name": "Band", "channels": [3, 4]}
-PUT    /channel-views/{id}            {"name": "..."} and/or {"channels": [...]}
-DELETE /channel-views/{id}
-POST   /channel-views/order           {"ids": ["v...", ...]} (every saved view once)
+PUT    /channel-views/{id}            {"name": "..."} and/or {"channels": [...]}, "revision": 7
+DELETE /channel-views/{id}            ?revision=7
+POST   /channel-views/order           {"ids": ["v...", ...], "revision": 7} (every saved view once)
+
+Two devices editing at once: every change raises the revision; a change
+that names an older revision than the current one is refused with 409, so
+the page reloads the views instead of overwriting the other device's edit.
+(Without "revision" a change is applied as it is.)
 
 Channels must be ones the service knows (inputs and configured buses). On
 reading, channels the configuration no longer has are left out; the file
-keeps them, so they come back when the configuration does.
+keeps them (also when the view's channels are set anew), so they come back
+when the configuration does.
 """
 
 from __future__ import annotations
@@ -92,6 +98,8 @@ class ChannelViewStore:
         data = read_json(path, dict, default={})
         views = data.get("views", []) if isinstance(data, dict) else []
         self._views: List[dict] = []
+        revision = data.get("revision", 0) if isinstance(data, dict) else 0
+        self.revision = revision if isinstance(revision, int) and not isinstance(revision, bool) and revision >= 0 else 0
         ids, names = set(), set()
         for entry in views if isinstance(views, list) else []:
             view = _clean_view(entry)
@@ -102,8 +110,17 @@ class ChannelViewStore:
 
     def _commit(self, views: List[dict]) -> None:
         """Write first, then switch: a failed write leaves memory unchanged."""
-        write_json_atomic(self._path, {"version": FORMAT_VERSION, "views": views}, ensure_ascii=False)
+        revision = self.revision + 1
+        write_json_atomic(self._path, {"version": FORMAT_VERSION, "revision": revision, "views": views},
+                          ensure_ascii=False)
         self._views = views
+        self.revision = revision
+
+    def _check_revision(self, revision) -> None:
+        if revision is None or revision is ...:
+            return
+        if not isinstance(revision, int) or isinstance(revision, bool) or revision != self.revision:
+            raise ViewError("the views were changed on another device: reload them", 409)
 
     @staticmethod
     def _channels(channels, valid: Iterable[int]) -> List[int]:
@@ -153,16 +170,18 @@ class ChannelViewStore:
             self._commit(views)
             return dict(view)
 
-    async def update(self, view_id: str, valid: Iterable[int], name=..., channels=...) -> dict:
+    async def update(self, view_id: str, valid: Iterable[int], name=..., channels=..., revision=None) -> dict:
         if view_id == ALL_ID:
             raise ViewError(f'"{ALL_NAME}" cannot be changed', 409)
         if name is ... and channels is ...:
             raise ViewError("nothing to change: give name and/or channels")
         if name is not ...:
             name = _clean_name(name)
+        valid = set(valid)
         if channels is not ...:
             channels = self._channels(channels, valid)
         async with self._lock:
+            self._check_revision(revision)
             views = deepcopy(self._views)
             view = next((v for v in views if v["id"] == view_id), None)
             if view is None:
@@ -171,23 +190,26 @@ class ChannelViewStore:
                 self._check_name(views, name, view_id)
                 view["name"] = name
             if channels is not ...:
-                view["channels"] = channels
+                # Channels the configuration does not have now stay in the file.
+                view["channels"] = channels + [ch for ch in view["channels"] if ch not in valid]
             self._commit(views)
             return dict(view)
 
-    async def delete(self, view_id: str) -> None:
+    async def delete(self, view_id: str, revision=None) -> None:
         if view_id == ALL_ID:
             raise ViewError(f'"{ALL_NAME}" cannot be deleted', 409)
         async with self._lock:
+            self._check_revision(revision)
             if not any(v["id"] == view_id for v in self._views):
                 raise ViewError("no such view", 404)
             self._commit([v for v in self._views if v["id"] != view_id])
 
-    async def reorder(self, ids) -> None:
+    async def reorder(self, ids, revision=None) -> None:
         if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
             raise ViewError("ids must be a list of view ids")
         ids = [i for i in ids if i != ALL_ID]  # "Alle" always comes first
         async with self._lock:
+            self._check_revision(revision)
             by_id = {v["id"]: v for v in self._views}
             if sorted(ids) != sorted(by_id) or len(set(ids)) != len(ids):
                 raise ViewError("ids must name every saved view once")
@@ -213,7 +235,7 @@ async def list_channel_views(request: Request):
     store = _store(request)
     if store is None:
         return _unavailable()
-    return {"views": await store.listing(request.app.state.cfg.valid_channels())}
+    return {"revision": store.revision, "views": await store.listing(request.app.state.cfg.valid_channels())}
 
 
 @router.post("/channel-views")
@@ -225,7 +247,7 @@ async def create_channel_view(request: Request, body: dict = Body(...)):
         view = await store.create(body.get("name"), body.get("channels"), request.app.state.cfg.valid_channels())
     except ViewError as exc:
         return _error(exc)
-    return {"ok": True, "view": view}
+    return {"ok": True, "view": view, "revision": store.revision}
 
 
 @router.post("/channel-views/order")
@@ -234,10 +256,11 @@ async def order_channel_views(request: Request, body: dict = Body(...)):
     if store is None:
         return _unavailable()
     try:
-        await store.reorder(body.get("ids"))
+        await store.reorder(body.get("ids"), body.get("revision"))
     except ViewError as exc:
         return _error(exc)
-    return {"ok": True, "views": await store.listing(request.app.state.cfg.valid_channels())}
+    return {"ok": True, "revision": store.revision,
+            "views": await store.listing(request.app.state.cfg.valid_channels())}
 
 
 @router.put("/channel-views/{view_id}")
@@ -247,19 +270,20 @@ async def update_channel_view(view_id: str, request: Request, body: dict = Body(
         return _unavailable()
     try:
         view = await store.update(view_id, request.app.state.cfg.valid_channels(),
-                                  name=body.get("name", ...), channels=body.get("channels", ...))
+                                  name=body.get("name", ...), channels=body.get("channels", ...),
+                                  revision=body.get("revision"))
     except ViewError as exc:
         return _error(exc)
-    return {"ok": True, "view": view}
+    return {"ok": True, "view": view, "revision": store.revision}
 
 
 @router.delete("/channel-views/{view_id}")
-async def delete_channel_view(view_id: str, request: Request):
+async def delete_channel_view(view_id: str, request: Request, revision: Optional[int] = None):
     store = _store(request)
     if store is None:
         return _unavailable()
     try:
-        await store.delete(view_id)
+        await store.delete(view_id, revision)
     except ViewError as exc:
         return _error(exc)
-    return {"ok": True}
+    return {"ok": True, "revision": store.revision}

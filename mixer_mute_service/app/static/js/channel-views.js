@@ -13,6 +13,7 @@ const CHANNEL_VIEW_ALL = "all";
 let CHANNEL_VIEW_LIST = [{ id: CHANNEL_VIEW_ALL, name: "Alle", builtin: true, channels: null }];
 let CHANNEL_VIEW_ID = storeGet(CHANNEL_VIEW_KEY) || CHANNEL_VIEW_ALL;
 let CHANNEL_VIEW_SIGNATURE = "";
+let CHANNEL_VIEW_REVISION = null;  // the store's revision these views are from (edits send it back)
 
 // The channels to draw, in order: all of the state's channels for "Alle",
 // else the view's channels that the state has. Pure (tests/test_channel_views_ui.py).
@@ -35,6 +36,7 @@ function currentChannelView() {
 async function loadChannelViews() {
   const r = await api("GET", "/channel-views");
   if (!r.ok || !r.data || !Array.isArray(r.data.views)) return;
+  CHANNEL_VIEW_REVISION = Number.isInteger(r.data.revision) ? r.data.revision : null;
   const signature = JSON.stringify(r.data.views);
   if (signature === CHANNEL_VIEW_SIGNATURE) return;
   CHANNEL_VIEW_SIGNATURE = signature;
@@ -50,11 +52,27 @@ function selectChannelView(id) {
   renderChannels(LAST_STATE);
 }
 
+// The new scrollLeft of a sideways row (scrollLeft, its visible width) that
+// shows a tab (its left edge and width in the row) whole; the row alone
+// scrolls, never the page. Pure (tests/test_channel_views_ui.py).
+function channelTabScroll(scrollLeft, width, tabLeft, tabWidth) {
+  if (tabLeft < scrollLeft) return Math.max(0, tabLeft);
+  if (tabLeft + tabWidth > scrollLeft + width) return Math.max(0, tabLeft + tabWidth - width);
+  return scrollLeft;
+}
+
+// Fades at the ends of the tab row show that there is more to scroll to.
+function syncChannelTabFades(row) {
+  row.classList.toggle("more-left", row.scrollLeft > 1);
+  row.classList.toggle("more-right", row.scrollLeft + row.clientWidth < row.scrollWidth - 1);
+}
+
 // The views as a row of tabs in the section head (it scrolls sideways when
-// the section is narrow); the selected one stays in sight.
+// the section is narrow); the selected one stays in sight. Not while a tab is
+// being renamed: a poll must not take the field away.
 function renderChannelViewTabs() {
   const row = $("channel-view-tabs");
-  if (!row) return;
+  if (!row || row.querySelector("input.inline-rename")) return;
   row.replaceChildren();
   for (const view of CHANNEL_VIEW_LIST) {
     const slot = document.createElement("span");
@@ -75,11 +93,16 @@ function renderChannelViewTabs() {
     row.appendChild(slot);
   }
   const active = row.querySelector('[aria-selected="true"]');
-  if (active) active.scrollIntoView({ block: "nearest", inline: "nearest" });
+  if (active) {
+    const slot = active.parentElement;  // the row is the slots' offsetParent (position: relative)
+    row.scrollLeft = channelTabScroll(row.scrollLeft, row.clientWidth, slot.offsetLeft, slot.offsetWidth);
+  }
+  syncChannelTabFades(row);
 }
 
 // ---- the "⋮" menu --------------------------------------------------------------
 
+// All views first (the tab row may not show them all), then the actions.
 function channelViewMenuItems() {
   const view = currentChannelView();
   const own = view && view.id !== CHANNEL_VIEW_ALL;
@@ -87,6 +110,11 @@ function channelViewMenuItems() {
   const at = own ? saved.findIndex(v => v.id === view.id) : -1;
   const ownTitle = own ? "" : "„Alle“ ist fest";
   return [
+    ...CHANNEL_VIEW_LIST.map(v => ({
+      label: v.name, icon: v.id === view?.id ? ICON_CHECK : ICON_NONE, checked: v.id === view?.id,
+      run: () => selectChannelView(v.id),
+    })),
+    "-",
     { label: "Neue Ansicht…", icon: ICON_EDIT_LIST, run: () => openChannelViewDialog(null) },
     { label: "Bearbeiten…", icon: ICON_SLIDERS, disabled: !own, title: ownTitle, run: () => openChannelViewDialog(view) },
     { label: "Umbenennen", icon: ICON_PENCIL, disabled: !own, title: ownTitle, run: () => renameChannelView(view) },
@@ -97,8 +125,15 @@ function channelViewMenuItems() {
   ];
 }
 
+// A change of the views; on 409 another device changed them meanwhile: the
+// views are loaded again and the change is not made.
 async function channelViewRequest(method, path, body, what) {
   const r = await api(method, path, body);
+  if (r.status === 409 && /another device/.test(r.data.reason || "")) {
+    toast(`${what}: auf einem anderen Gerät geändert – Ansichten neu geladen, bitte noch einmal.`, false);
+    await reloadChannelViews();
+    return null;
+  }
   if (!r.ok || r.data.ok === false) {
     toast(`${what}: ${r.data.reason || "HTTP " + r.status}`, false);
     return null;
@@ -106,12 +141,18 @@ async function channelViewRequest(method, path, body, what) {
   return r.data;
 }
 
+async function reloadChannelViews() {
+  CHANNEL_VIEW_SIGNATURE = "";
+  await loadChannelViews();
+}
+
 function renameChannelView(view) {
   const slot = document.querySelector(`#channel-view-tabs .channel-view-slot[data-view-id="${CSS.escape(view.id)}"]`);
   if (!slot) return;
   startInlineRename(slot, view.name, {
     save: async name => {
-      if (await channelViewRequest("PUT", `/channel-views/${encodeURIComponent(view.id)}`, { name }, "Umbenennen")) {
+      const body = { name, revision: CHANNEL_VIEW_REVISION };
+      if (await channelViewRequest("PUT", `/channel-views/${encodeURIComponent(view.id)}`, body, "Umbenennen")) {
         await loadChannelViews();
       }
     },
@@ -123,13 +164,15 @@ async function moveChannelView(view, step) {
   const at = ids.indexOf(view.id), to = at + step;
   if (at < 0 || to < 0 || to >= ids.length) return;
   [ids[at], ids[to]] = [ids[to], ids[at]];
-  if (await channelViewRequest("POST", "/channel-views/order", { ids }, "Reihenfolge")) await loadChannelViews();
+  const body = { ids, revision: CHANNEL_VIEW_REVISION };
+  if (await channelViewRequest("POST", "/channel-views/order", body, "Reihenfolge")) await loadChannelViews();
 }
 
 async function deleteChannelView(view, trigger) {
   const ok = await confirmDelete(trigger, `Ansicht „${view.name}“ löschen? Am Pult ändert sich nichts.`);
   if (!ok) return;
-  if (await channelViewRequest("DELETE", `/channel-views/${encodeURIComponent(view.id)}`, undefined, "Löschen")) {
+  const path = `/channel-views/${encodeURIComponent(view.id)}?revision=${CHANNEL_VIEW_REVISION ?? ""}`;
+  if (await channelViewRequest("DELETE", path, undefined, "Löschen")) {
     if (CHANNEL_VIEW_ID === view.id) selectChannelView(CHANNEL_VIEW_ALL);
     await loadChannelViews();
   }
@@ -175,6 +218,19 @@ function openChannelViewDialog(view) {
   if (!view) $("cv-name").focus();
 }
 
+// Move the row of a ▲ / ▼ key one place; false when it is at the end.
+function moveChannelViewRow(button) {
+  const row = button.closest(".cv-row"), list = $("cv-list");
+  const up = Number(button.dataset.step) < 0;
+  const other = up ? row.previousElementSibling : row.nextElementSibling;
+  if (!other) return false;
+  if (up) other.before(row); else other.after(row);
+  syncChannelViewMoves();
+  list.scrollTop = channelTabScroll(list.scrollTop, list.clientHeight, row.offsetTop, row.offsetHeight);
+  if (!button.disabled) button.focus({ preventScroll: true });
+  return !button.disabled;
+}
+
 function syncChannelViewMoves() {
   const rows = [...$("cv-list").children];
   rows.forEach((row, i) => {
@@ -191,10 +247,16 @@ async function saveChannelViewDialog(event) {
   const fail = text => { $("cv-error").textContent = text; $("cv-error").hidden = false; };
   if (!name) return fail("Bitte einen Namen eingeben.");
   const view = CHANNEL_VIEW_EDIT;
-  const body = { name, channels };
+  // An edit sends the name only when it changed, and the revision it started from.
+  const body = view ? { channels, revision: CHANNEL_VIEW_REVISION } : { name, channels };
+  if (view && name !== view.name) body.name = name;
   const r = view
     ? await api("PUT", `/channel-views/${encodeURIComponent(view.id)}`, body)
     : await api("POST", "/channel-views", body);
+  if (r.status === 409 && /another device/.test(r.data.reason || "")) {
+    await reloadChannelViews();
+    return fail("Diese Ansicht wurde inzwischen auf einem anderen Gerät geändert. Bitte schließen und neu öffnen.");
+  }
   if (!r.ok || r.data.ok === false) return fail("Nicht gespeichert: " + (r.data.reason || `HTTP ${r.status}`));
   $("channel-view-dialog").close();
   await loadChannelViews();
@@ -202,18 +264,37 @@ async function saveChannelViewDialog(event) {
 }
 
 function initChannelViews() {
+  const row = $("channel-view-tabs");
+  row.addEventListener("scroll", () => syncChannelTabFades(row), { passive: true });
+  new ResizeObserver(() => syncChannelTabFades(row)).observe(row);
   renderChannelViewTabs();
   $("channel-view-menu-btn").addEventListener("click", event => toggleActionMenu(event.currentTarget, channelViewMenuItems));
   $("cv-form").addEventListener("submit", saveChannelViewDialog);
   $("cv-cancel").addEventListener("click", () => $("channel-view-dialog").close());
-  $("cv-list").addEventListener("click", event => {
+  // ▲ ▼ move a channel one place; held down they keep moving it (after
+  // 0.4 s, every 90 ms) until let go. The list scrolls along, the page not.
+  const list = $("cv-list");
+  list.addEventListener("click", event => {
     const button = event.target.closest(".cv-move");
     if (!button) return;
-    const row = button.closest(".cv-row");
-    const other = Number(button.dataset.step) < 0 ? row.previousElementSibling : row.nextElementSibling;
-    if (!other) return;
-    if (Number(button.dataset.step) < 0) other.before(row); else other.after(row);
-    syncChannelViewMoves();
-    button.focus();
+    if (button.dataset.held) { delete button.dataset.held; return; }  // the hold moved it already
+    moveChannelViewRow(button);
+  });
+  list.addEventListener("pointerdown", event => {
+    const button = event.target.closest(".cv-move");
+    if (!button || button.disabled) return;
+    delete button.dataset.held;  // a hold that ended at the end of the list left no click
+    try { button.setPointerCapture(event.pointerId); } catch (_) { /* the events still come */ }
+    let repeat = 0;
+    const wait = setTimeout(() => {
+      button.dataset.held = "1";
+      repeat = setInterval(() => { if (!moveChannelViewRow(button)) stop(); }, 90);
+    }, 400);
+    const stop = () => {
+      clearTimeout(wait);
+      clearInterval(repeat);
+      for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) button.removeEventListener(type, stop);
+    };
+    for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) button.addEventListener(type, stop);
   });
 }

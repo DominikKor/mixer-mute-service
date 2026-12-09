@@ -97,6 +97,36 @@ class StoreTests(unittest.TestCase):
         self.assertTrue(self.path.with_name(self.path.name + ".corrupt").exists())
 
 
+class RevisionAndHiddenChannelTests(unittest.TestCase):
+    def setUp(self):
+        self.path = temp_dir("channel_views_") / "channel_views.json"
+
+    def test_an_edit_from_an_older_revision_is_refused(self):
+        store = ChannelViewStore(self.path)
+        view = run(store.create("Band", [1], VALID))
+        seen = store.revision                                   # device A and B both loaded this
+        run(store.update(view["id"], VALID, channels=[2], revision=seen))           # A saves
+        for late in (lambda: store.update(view["id"], VALID, channels=[3], revision=seen),
+                     lambda: store.delete(view["id"], revision=seen),
+                     lambda: store.reorder([view["id"]], revision=seen)):
+            with self.assertRaises(Exception) as caught:                            # B is told to reload
+                run(late())
+            self.assertEqual(caught.exception.status, 409)
+        self.assertEqual(run(store.listing(VALID))[1]["channels"], [2])
+        run(store.update(view["id"], VALID, channels=[3], revision=store.revision))  # after reloading
+        self.assertEqual(ChannelViewStore(self.path).revision, store.revision)      # kept on disk
+
+    def test_setting_channels_keeps_those_the_configuration_lacks_now(self):
+        self.path.write_text(json.dumps({"version": 1, "views": [{"id": "v1", "name": "Band", "channels": [2, 12, 3]}]}),
+                             encoding="utf-8")
+        store = ChannelViewStore(self.path)
+        self.assertEqual(run(store.listing(VALID))[1]["channels"], [2, 3])
+        run(store.update("v1", VALID, channels=[4, 2]))
+        self.assertEqual(run(store.listing(VALID))[1]["channels"], [4, 2])
+        self.assertEqual(json.loads(self.path.read_text(encoding="utf-8"))["views"][0]["channels"], [4, 2, 12])
+        self.assertEqual(run(store.listing(VALID | {12}))[1]["channels"], [4, 2, 12])   # back with the bus
+
+
 class ApiTests(unittest.TestCase):
     def test_api_round_trip_sends_nothing_to_the_mixer(self):
         with mock.patch.object(MixerClient, "send") as send, app_client() as (client, folder):
@@ -111,6 +141,11 @@ class ApiTests(unittest.TestCase):
                              [5, 6, 7])
             self.assertEqual(client.put(f"/channel-views/{band}", json={"name": "Lobpreis"}).json()["view"]["name"],
                              "Lobpreis")
+            stale = client.get("/channel-views").json()["revision"] - 1
+            r = client.put(f"/channel-views/{band}", json={"name": "Alt", "revision": stale})
+            self.assertEqual(r.status_code, 409)
+            self.assertIn("reload", r.json()["reason"])
+            self.assertEqual(client.delete(f"/channel-views/{band}?revision={stale}").status_code, 409)
             r = client.post("/channel-views/order", json={"ids": ["all", talk, band]})
             self.assertEqual([v["name"] for v in r.json()["views"]], ["Alle", "Predigt", "Lobpreis"])
             self.assertEqual(client.post("/channel-views", json={"name": "X", "channels": [99]}).status_code, 400)

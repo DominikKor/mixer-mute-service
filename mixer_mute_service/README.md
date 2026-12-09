@@ -120,8 +120,11 @@ miniatures, and **Standard** restores the original one.
   Umbenennen, Nach vorne / Nach hinten and Löschen. Views are stored on the
   service (`channel_views.json`), so every device shows the same ones; the
   selected view is remembered per device and falls back to "Alle" when it is
-  gone. A view only filters what is drawn: it sends nothing to the mixer, and
-  hidden channels keep their fader, mute and solo; groups are not affected.
+  gone. All views are also listed in the "⋮" (the tab row may be too narrow to
+  show them all; faded edges show there is more). A view only filters what is
+  drawn: it sends nothing to the mixer, and hidden channels keep their fader,
+  mute and solo; groups are not affected. Voll / Kompakt / Ultra is the
+  **Darstellung** of the strips, independent of the view.
 - **Mute Gruppen**: per-group mute / unmute, **create / edit / delete**, and
   per-channel fader presets (**Use** / **Use All**). **Aus Pult-Status…**
   creates a group from the channels currently unmuted, with their observed
@@ -365,7 +368,7 @@ The connection closes when the service stops.
 | POST | `/channels/{channel}/color` | `{color}` from the palette, or `null` |
 | GET  | `/channel-views` | views of the Channels section ("Alle" first) |
 | POST | `/channel-views` | `{name, channels}`: new view |
-| PUT  | `/channel-views/{id}` | `{name}` and/or `{channels}` (ordered) |
+| PUT  | `/channel-views/{id}` | `{name}` and/or `{channels}` (ordered); with `revision` (from GET) 409 when another device changed the views meanwhile, also for DELETE and order |
 | DELETE | `/channel-views/{id}` | delete a view ("Alle" cannot be deleted) |
 | POST | `/channel-views/order` | `{ids}`: order of the saved views |
 | POST | `/groups/{group}/mute` | mute group (all-or-nothing) |

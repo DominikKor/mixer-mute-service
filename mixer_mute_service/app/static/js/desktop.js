@@ -424,6 +424,11 @@ async function saveProfile(event) {
 // is being dragged is never replaced by the once-per-second refresh.
 const CARDS = {};
 let CARD_KEYS = "";
+let CARD_REBUILD_PENDING = false;
+
+function channelCardsAfterDrag() {
+  if (CARD_REBUILD_PENDING) renderChannels(LAST_STATE);
+}
 
 function buildChannelCard(ch) {
   const card = document.createElement("div");
@@ -505,6 +510,13 @@ function renderChannels(state) {
   wrap.classList.toggle("stale", STATE_STALE);
   const empty = !keys.length && view && view.id !== CHANNEL_VIEW_ALL && Object.keys(chans).length > 0;
   const signature = empty ? `empty:${view.id}:${view.name}` : keys.join(",");
+  // A fader being dragged keeps its strip: the cards are rebuilt (another
+  // view, other channels) only when it is let go (channelCardsAfterDrag).
+  CARD_REBUILD_PENDING = signature !== CARD_KEYS && Object.values(FADERS).some(f => f.dragging);
+  if (CARD_REBUILD_PENDING) {
+    for (const ch of Object.keys(CARDS)) if (chans[ch]) updateChannelCard(Number(ch), chans[ch]);
+    return;
+  }
   if (signature !== CARD_KEYS) {
     CARD_KEYS = signature;
     wrap.innerHTML = "";

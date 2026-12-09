@@ -26,7 +26,10 @@ JS = Path(__file__).resolve().parent.parent / "app" / "static" / "js"
 # Stand-ins for the page around channel-views.js: every request is recorded.
 PRELUDE = """
 const CALLS = [];
-function api(method, path, body) { CALLS.push([method, path]); return Promise.resolve({ ok: true, data: { views: [] } }); }
+function api(method, path, body) { CALLS.push([method, path, body === undefined ? null : body]); return Promise.resolve({ ok: true, status: 200, data: { ok: true, views: [] } }); }
+const ICON_CHECK = "check", ICON_NONE = "none", ICON_EDIT_LIST = "", ICON_SLIDERS = "", ICON_PENCIL = "",
+  ICON_LEFT = "", ICON_RIGHT = "", ICON_TRASH = "";
+function toast() {}
 const STORED = {};
 function storeGet(key) { return key in STORED ? STORED[key] : null; }
 function storeSet(key, value) { STORED[key] = value; }
@@ -78,6 +81,29 @@ class ChannelViewUiTests(unittest.TestCase):
         self.assertEqual(got, [{"ch": 4, "on": True}, {"ch": 1, "on": True}, {"ch": 2, "on": False},
                                {"ch": 3, "on": False}, {"ch": 17, "on": False}])
         self.assertEqual([c["on"] for c in self.call("channelViewChoices(LAST_STATE.channels, null)")], [False] * 5)
+
+    def test_the_tab_row_scrolls_itself_never_the_page(self):
+        # Row 300 px wide, scrolled to 0: a tab at 350..450 brings the row to 150.
+        self.assertEqual(self.call("channelTabScroll(0, 300, 350, 100)"), 150)
+        self.assertEqual(self.call("channelTabScroll(200, 300, 50, 80)"), 50)     # left of the view
+        self.assertEqual(self.call("channelTabScroll(100, 300, 150, 80)"), 100)   # already in sight
+        source = (JS / "channel-views.js").read_text(encoding="utf-8")
+        self.assertNotIn("scrollIntoView", source)                               # would scroll the page
+
+    def test_a_tab_being_renamed_is_not_redrawn(self):
+        self.js.eval("""$ = id => id === "channel-view-tabs"
+            ? { querySelector: sel => sel === "input.inline-rename" ? {} : null,
+                replaceChildren() { throw new Error("redrawn during a rename"); } } : null;""")
+        self.js.eval("renderChannelViewTabs()")                                    # no error: left alone
+
+    def test_the_menu_lists_every_view_with_the_selected_one_checked(self):
+        self.js.eval("selectChannelView('v1')")
+        items = self.call("channelViewMenuItems().slice(0, 3).map(i => [i.label, i.checked])")
+        self.assertEqual(items, [["Alle", False], ["Band", True], ["Leer", False]])
+
+    def test_changes_carry_the_revision_they_started_from(self):
+        self.js.eval("CHANNEL_VIEW_REVISION = 7; moveChannelView(CHANNEL_VIEW_LIST[1], 1)")
+        self.assertEqual(self.call("CALLS"), [["POST", "/channel-views/order", {"ids": ["v2", "v1"], "revision": 7}]])
 
     def test_view_code_only_talks_to_its_own_store(self):
         source = (JS / "channel-views.js").read_text(encoding="utf-8")

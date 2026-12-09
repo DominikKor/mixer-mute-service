@@ -13,6 +13,7 @@ const ICON_TRASH = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" 
 const ICON_PENCIL = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg>`;
 const ICON_COPY = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>`;
 const ICON_EDIT_LIST = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M4 6h10M4 12h10M4 18h6"/><path d="M17 4v8M13 8h8"/></svg>`;
+const ICON_NONE = `<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"></svg>`;  // keeps labels in line
 const ICON_CHECK = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>`;
 const ICON_LEFT = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg>`;
 const ICON_RIGHT = `<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg>`;
@@ -99,8 +100,9 @@ function openTileMenu(trigger, menu) {
   placeMenu(menu, trigger);
 }
 
-// items: [{ label, icon, run(trigger), danger, disabled, title }] and "-" for
-// a dividing line. run gets the menu's key (it anchors a delete question).
+// items: [{ label, icon, run(trigger), danger, disabled, title, checked }] and
+// "-" for a dividing line. run gets the menu's key (it anchors a delete
+// question). `checked` (true/false) makes it one of a choice (menuitemradio).
 function openActionMenu(trigger, items) {
   const menu = actionMenuElement();
   menu.replaceChildren();
@@ -115,7 +117,8 @@ function openActionMenu(trigger, items) {
     }
     const button = document.createElement("button");
     button.type = "button";
-    button.setAttribute("role", "menuitem");
+    button.setAttribute("role", item.checked === undefined ? "menuitem" : "menuitemradio");
+    if (item.checked !== undefined) button.setAttribute("aria-checked", String(Boolean(item.checked)));
     if (item.danger) button.classList.add("danger");
     button.disabled = Boolean(item.disabled);
     if (item.title) button.title = item.title;
