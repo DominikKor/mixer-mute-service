@@ -1346,11 +1346,15 @@ ohne `layout`, statt dunkel zu bleiben; gemerkt wird das nicht. Die Liste der
 Lieder zählt Strophen und Refrains (`slide_count`), ohne die Titelfolie.
 **Titelfolie** (Standard: an): Jedes Lied beginnt mit einer eigenen Folie, auf
 der der Titel in der Mitte steht und das Copyright darunter (mit dem Schalter
-*Copyright*). Sie ist Folie 0, die Liedfolien zählen ab 1; ein Programmpunkt
+*Copyright*). Der Titel ist größer als der Liedtext (1,5-mal die eingestellte
+Größe) und steht notfalls in zwei Zeilen; erst wenn er auch so nicht passt,
+wird er kleiner (in zwei Zeilen bis zur eingestellten Größe, darunter in mehr
+Zeilen). Sie ist Folie 0, die Liedfolien zählen ab 1; ein Programmpunkt
 startet mit ihr. Der Schalter *Titel* (Titel oben auf der ersten Liedfolie) gilt
 nur ohne Titelfolie. Unter dem Titel steht die Liednummer, wie das Programm sie
 vor den Titel setzt (z. B. „GHS 440“: GHS, sonst das erste Liederbuch mit
-Nummer), halb so groß und etwas gedämpft; ein Lied ohne Nummer zeigt nur den
+Nummer), drei Viertel so groß wie der Titel (also größer als der Liedtext,
+von hinten lesbar) und nur leicht gedämpft; ein Lied ohne Nummer zeigt nur den
 Titel. Die Titelfolie wird als normale, zentrierte Folie geschickt, die Nummer
 im eigenen Feld `subtitle`: Ein Display-Agent von davor lehnt das Feld ab (400)
 und bekommt die Titelfolie ohne Nummer (gemerkt wie bei `layout`), alle anderen

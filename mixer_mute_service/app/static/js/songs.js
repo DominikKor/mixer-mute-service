@@ -38,9 +38,10 @@ async function loadSongs() {
 const SLIDE = { padX: 0.06, padY: 0.07, titleH: 0.12, copyH: 0.08, line: 1.25 };
 // Next-slide preview: grey, the text colour mixed into the background.
 const PREVIEW = { mix: 0.45 };
-// The song's number under the title on the title slide ("GHS 440"): half the
-// title's size, a little muted, a gap of 0.4 of the title's size above it.
-const SUBTITLE = { scale: 0.5, gap: 0.4, mix: 0.7 };
+// The song's number under the title on the title slide ("GHS 440"): 3/4 of
+// the title's size, only a little muted, a gap of 0.35 of the title's size
+// above it. The title's own size comes from the service (TITLE_SCALE).
+const SUBTITLE = { scale: 0.75, gap: 0.35, mix: 0.85 };
 
 // Height of the number under the title for a title of size px (0 without one).
 function subtitleHeight(px, subtitle) {
