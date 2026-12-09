@@ -618,6 +618,35 @@ button.section-toggle:active:not(:disabled) { transform: none; box-shadow: none;
 .compact-switch input:checked + .track::after { transform: translateX(22px); }
 .compact-switch input:focus-visible + .track { outline: 2px solid var(--accent); outline-offset: 2px; }
 /* Compact channels: name and mute key only, more strips per row */
+/* Views of the Channels section (js/channel-views.js): tabs in the head that
+   take the free room and scroll sideways when the section is narrow (a third
+   or half); the "⋮" key beside them. 44 px tap height everywhere. */
+/* One line: the tabs shrink and scroll instead of pushing the keys down. */
+.panel[data-section="channels"] .panel-tools { flex: 1 1 auto; flex-wrap: nowrap; min-width: 0; justify-content: flex-end; }
+.channel-view-tabs {
+  display: flex; gap: 6px; flex: 0 1 auto; min-width: 0; overflow-x: auto; overscroll-behavior-x: contain;
+  scrollbar-width: none; -webkit-overflow-scrolling: touch;
+}
+.channel-view-tabs::-webkit-scrollbar { display: none; }
+.channel-view-slot { display: flex; flex-shrink: 0; }
+button.channel-view-tab { min-height: 44px; padding: 0 14px; font-size: 12px; white-space: nowrap; }
+.channel-view-slot .inline-rename { width: 160px; flex: none; }
+/* A narrow section: the tabs get a line of their own above the other keys. */
+@container section (max-width: 640px) {
+  .panel[data-section="channels"] .panel-tools { flex-basis: 100%; justify-content: flex-start; }
+  .channel-view-tabs { flex: 1 1 0; }
+}
+.channels-empty { grid-column: 1 / -1; margin: 6px 0; color: var(--muted); font-size: 13px; }
+.cv-hint { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
+.cv-error { margin: 0; color: #ff8576; font-size: 13px; }
+.cv-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; max-height: min(52vh, 520px); overflow-y: auto; }
+.cv-row { display: flex; align-items: center; gap: 6px; }
+.cv-check { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; min-height: 44px; padding: 0 8px; border-radius: 6px; cursor: pointer; }
+.cv-check:hover { background: rgba(255,255,255,.04); }
+.cv-check input { width: 20px; height: 20px; flex-shrink: 0; margin: 0; }
+.cv-num { flex-shrink: 0; min-width: 44px; font: 700 11px/1 var(--mono); color: var(--muted); }
+.cv-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 700; }
+button.cv-move { width: 44px; min-height: 44px; padding: 0; flex-shrink: 0; font-size: 12px; }
 .strips.compact { max-width: none; grid-template-columns: repeat(auto-fill, minmax(124px, 1fr)); }
 .strips.compact .fader-strip, .strips.compact .scribble .fader-db { display: none; }
 .strips.compact .card { gap: 10px; padding-bottom: 10px; }

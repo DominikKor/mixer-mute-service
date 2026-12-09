@@ -32,6 +32,7 @@ from .channel_preferences import ChannelPreferences
 from .companion_buttons import COMPANION_BUTTONS, CompanionButtonStore
 from .config import default_config_path, load_config
 from .controller import Controller
+from .channel_views import ChannelViewStore
 from .group_presets import GroupPresetStore
 from .groups import GroupStore
 from .mixer_client import MixerClient
@@ -147,6 +148,8 @@ async def lifespan(app: FastAPI):
         app, "group presets", lambda: GroupPresetStore(data_dir / "group_presets.json"))
     app.state.channel_settings = _optional(
         app, "channel settings", lambda: ChannelSettingsStore(data_dir / "channel_settings.json"))
+    app.state.channel_views = _optional(
+        app, "channel views", lambda: ChannelViewStore(data_dir / "channel_views.json"))
     # Shortcuts first: rows saved with a reference to one get its fields
     # copied in once (app/program_items.py unlink_shortcut).
     app.state.shortcuts = _optional(app, "shortcuts", lambda: ShortcutStore(data_dir / "shortcuts.json"))
