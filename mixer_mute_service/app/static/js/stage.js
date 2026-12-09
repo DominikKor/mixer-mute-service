@@ -30,7 +30,7 @@ function stageReducedMotion() {
 
 function initStage() {
   const page = document.querySelector(".page");
-  STAGE.order = [...page.querySelectorAll(":scope > .panel[data-section]")];
+  STAGE.order = sectionPanelsInOrder();
   const rail = document.createElement("nav");
   rail.id = "stage-rail";
   rail.className = "stage-rail";
@@ -51,7 +51,7 @@ function initStage() {
     thumb.className = "stage-thumb";
     thumb.tabIndex = 0;
     thumb.setAttribute("role", "button");
-    const label = panel.querySelector(".section-toggle").textContent.trim();
+    const label = sectionName(panel);
     thumb.setAttribute("aria-label", `${label} anzeigen`);
     thumb.innerHTML = `<div class="stage-thumb-screen"></div><span class="stage-thumb-label">${escapeHtml(label)}</span>`;
     thumb.addEventListener("click", () => stageShow(section));
@@ -108,14 +108,14 @@ function stagePlace(parent, node, before = null) {
 
 // Put every section where it belongs for the current state.
 function placeStagePanels() {
-  const page = document.querySelector(".page");
   const main = $("stage-main"), list = $("stage-rail-list");
   if (!STAGE.on) {
+    // Back in the columns: Programm left, the others right in their order.
     for (const panel of STAGE.order) {
       panel.inert = false;
       panel.classList.remove("stage-flying");
       for (const prop of ["transform", "width", "marginLeft", "marginBottom"]) panel.style[prop] = "";
-      stagePlace(page, panel);
+      stagePlace(sectionHome(panel), panel);
     }
     resetStageChannels();
     resetStageCompanion();
@@ -144,19 +144,13 @@ function setStage(on, animate) {
   if (on) {
     const wanted = loadUiPrefs().stageSection;
     STAGE.current = stagePanel(wanted) ? wanted : "channels";
-    window.scrollTo(0, 0);
   }
   const shown = STAGE.current && stagePanel(STAGE.current);
   placeStagePanels();
-  // Back on the page: pack first, so the flight ends in the right places
-  // (on the stage this only sets the arrows for the one-column order).
   packSections();
   if (on) layoutStage();
-  else if (shown) {
-    // Back in the long page, start at the section that was on stage.
-    const top = shown.getBoundingClientRect().top + scrollY - document.querySelector("header").offsetHeight - 8;
-    window.scrollTo(0, Math.max(0, top));
-  }
+  // Back in the columns, the right one starts at the section that was on stage.
+  else if (shown) revealSection(shown.dataset.section, false);
   if (firsts) stageFlip(firsts);
 }
 

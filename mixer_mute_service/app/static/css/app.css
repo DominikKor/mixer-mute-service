@@ -378,24 +378,78 @@ dialog.settings-dialog { width: min(1180px, calc(100vw - 32px)); }
 .toast.err::before { background: #ff4b3a; box-shadow: 0 0 6px rgba(255,75,58,.85); }
 .muted-text { color: var(--muted); }
 
-/* Page layout: three collapsible sections (Desktop, Channels, Mute Gruppen) */
-.page { margin: 0; padding: 0 var(--page-pad) 48px; }
-/* Sections up to three side by side ("Anordnen"), packed like masonry: js/app.js
-   (packSections) sets each section's columns and its range of 2 px rows. */
+/* Page layout (js/layout.js): two columns, each scrolling on its own; the
+   page itself never scrolls. Left: only the Programm (its rows scroll in
+   .program-table-wrap). Right: the jump bar over every other section, one
+   under the other (#sections-scroll). Narrower than 1100 px (iPad upright,
+   small windows) the two areas sit one above the other. */
+.page { margin: 0; padding: 0 var(--page-pad); }
+body:not(.stage-on) { height: 100vh; height: 100dvh; min-height: 0; overflow: hidden; display: flex; flex-direction: column; }
+body:not(.stage-on) header { flex: 0 0 auto; }
 body:not(.stage-on) .page {
-  display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); grid-auto-rows: 2px; column-gap: 18px; align-items: start;
-  /* Backstop only: packSections widens a section whose content is too wide;
-     whatever still sticks out must never make the page scroll sideways. */
-  overflow-x: clip;
+  flex: 1 1 auto; min-height: 0; display: grid; column-gap: 20px;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr);
 }
-body:not(.stage-on) .page > .panel { grid-column: 1 / -1; min-width: 0; }
+/* position: something placed absolutely inside (a hidden checkbox) stays inside its column. */
+.col { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+body.stage-on .col { display: none; }
+/* Programm fills its column: head and cue bar stay, the rows scroll. */
+.col-program > .panel { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; margin-top: 10px; }
+.col-program #program-body { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; padding-bottom: 0; }
+.col-program .program-table-wrap { flex: 1 1 auto; min-height: 0; max-height: none; }
+.col-program .program-empty { flex: 0 0 auto; }
+/* The right column scrolls under its jump bar; the last section may scroll
+   up to the bar's edge. A classic scroll bar sits in its own gutter. */
+.sections-scroll {
+  position: relative; flex: 1 1 auto; min-height: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch; padding-bottom: 24px; scrollbar-width: thin; scrollbar-color: #3a404a transparent;
+}
+.sections-scroll > .panel:first-child { margin-top: 4px; }
+@media (max-width: 1099px) {
+  body:not(.stage-on) .page { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 46fr) minmax(0, 54fr); }
+  body:not(.stage-on) .col-sections { border-top: 1px solid #000; box-shadow: inset 0 1px 0 rgba(255,255,255,.05); margin-top: 8px; }
+  .col-program > .panel { margin-top: 6px; }
+}
+/* Jump bar: one key per section of the right column (icon over its name);
+   the one in view is lit, a folded one is dimmed. It scrolls sideways when
+   the keys do not fit. Not tabs: a tap only scrolls the column. */
+.section-jump {
+  flex: 0 0 auto; display: flex; gap: 4px; margin: 8px 0 4px; padding: 4px; border-radius: var(--r-card);
+  overflow-x: auto; overflow-y: hidden; overscroll-behavior-x: contain; scrollbar-width: none;
+  background: rgba(0,0,0,.22); box-shadow: inset 0 1px 3px rgba(0,0,0,.6), 0 1px 0 rgba(255,255,255,.04);
+}
+.section-jump::-webkit-scrollbar { display: none; }
+button.jump-key {
+  position: relative; flex: 1 0 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  min-width: 60px; min-height: 52px; padding: 5px 5px 6px; border-radius: 7px;
+  color: #8f98a6; background: none; border: 1px solid transparent; box-shadow: none; text-shadow: 0 1px 0 #000;
+  font-size: 11px; font-weight: 700; line-height: 1.1; text-align: center; -webkit-tap-highlight-color: transparent;
+}
+button.jump-key svg { width: 20px; height: 20px; flex: none; }
+/* Words never break inside ("Mute Gruppen" may take two lines). */
+.jump-label { max-width: 7.5em; }
+button.jump-key:hover:not(:disabled) { color: #d9dde3; background: rgba(255,255,255,.04); filter: none; }
+button.jump-key:active:not(:disabled) { transform: none; box-shadow: none; background: rgba(255,255,255,.07); }
+button.jump-key.folded { color: #6a7280; }
+button.jump-key.active { color: #fff; background: rgba(79,156,255,.14); border-color: rgba(79,156,255,.35); }
+button.jump-key.active::after {
+  content: ""; position: absolute; left: 22%; right: 22%; bottom: 2px; height: 2px; border-radius: 2px;
+  background: var(--accent); box-shadow: 0 0 6px rgba(79,156,255,.7);
+}
 /* Every section is a query container: what is laid out inside it follows the
-   section's own width (⅓, ½, ⅔, whole, the stage), not the window's
-   (@container section below; thresholds = the former window widths minus
-   the page's side padding). Inline-size containment only: menus, popovers
-   and fixed elements inside behave as before. */
+   section's own width (its column, the stage), not the window's
+   (@container section below). Inline-size containment only: menus,
+   popovers and fixed elements inside behave as before. */
 .panel[data-section] { container: section / inline-size; }
-@media (max-width: 900px) { body:not(.stage-on) .page { display: block; } }
+/* The Programm's title: like a section head, but nothing to fold. */
+.section-title {
+  flex: 1 0 160px; display: flex; align-items: center; gap: 12px; min-width: 0; min-height: 52px; margin: 0; padding: 6px 4px;
+  color: #9aa3b2; font-size: 16px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; text-shadow: 0 1px 0 #000;
+}
+.section-title::after {
+  content: ""; flex: 1; height: 1px; box-shadow: 0 1px 0 rgba(0,0,0,.6);
+  background: linear-gradient(to right, #343a45, transparent);
+}
 /* Desktop display keys: two-line keys with a readiness LED */
 .desktop-launch-actions { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .desktop-launch-status { font: 600 11px/1 var(--mono); color: var(--lcd-dim); }
@@ -413,7 +467,9 @@ body:not(.stage-on) .page > .panel { grid-column: 1 / -1; min-width: 0; }
 .camera-view iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
 .camera-unavailable { display: grid; place-items: center; min-height: 100%; padding: 20px; color: var(--lcd-dim); font: 600 12px/1.5 var(--mono); text-align: center; }
 .camera-controls[hidden] { display: none; }
-@container section (max-width: 712px) { .camera-grid { grid-template-columns: minmax(0, 1fr); } }
+/* Two cameras side by side down to half a column (the right column); one
+   under the other only in a very narrow window. */
+@container section (max-width: 479px) { .camera-grid { grid-template-columns: minmax(0, 1fr); } }
 /* PTZ controls under a camera named Cam1/Cam2: preset keys and hold-to-move
    keys (arrows for pan/tilt like a keyboard's arrow keys, zoom beside them) */
 .camera-controls { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px 12px; border-top: 1px solid #08090b; box-shadow: inset 0 1px 0 rgba(255,255,255,.04); }
@@ -448,8 +504,24 @@ button.camera-recall-go { min-height: 44px; padding: 0 14px; font-size: 12px; }
   grid-template-areas: "zout up zin live" "left down right bible";
 }
 .camera-ptz.no-obs { grid-template-columns: repeat(3, minmax(48px, 1fr)); grid-template-areas: "zout up zin" "left down right"; }
-@container (max-width: 320px) {
-  .camera-ptz { grid-template-columns: repeat(3, minmax(44px, 1fr)); grid-template-rows: repeat(4, minmax(56px, auto)); grid-template-areas: "zout up zin" "left down right" "live live live" "bible bible bible"; }
+/* A narrow card (two cameras in the right column): the pad over the whole
+   width, "Cam N Live" and its Bibel key side by side under it; presets two
+   or three per row; a little less padding. */
+@container (max-width: 440px) {
+  .camera-ptz {
+    grid-template-columns: repeat(6, minmax(0, 1fr)); grid-template-rows: repeat(3, minmax(52px, auto));
+    grid-template-areas: "zout zout up up zin zin" "left left down down right right" "live live live bible bible bible";
+  }
+  .camera-ptz.no-obs { grid-template-columns: repeat(3, minmax(44px, 1fr)); grid-template-rows: repeat(2, minmax(52px, auto)); }
+  .camera-ptz button.camera-move-key { min-height: 52px; }
+  .camera-ptz button.camera-obs-key { min-height: 52px; padding: 4px 6px; font-size: 12px; line-height: 1.2; }
+  .camera-ptz .camera-obs-live { font-size: 13px; }
+  .camera-presets { grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); }
+  button.camera-preset { padding: 5px 6px; }
+}
+@container (max-width: 300px) {
+  .camera-presets-head { flex-wrap: wrap; }
+  .camera-presets-head .camera-controls-label { flex: 1 0 100%; }
 }
 button.camera-move-key {
   display: flex; align-items: center; justify-content: center; gap: 8px; min-width: 0; min-height: 56px; padding: 0 8px;
@@ -748,7 +820,7 @@ button.cv-move { width: 44px; min-height: 44px; padding: 0; flex-shrink: 0; font
 @media (max-width: 700px) {
   header { padding: 8px 12px; }
   .pill.opt { display: none; }
-  .page { padding: 0 12px 40px; }
+  .page { padding: 0 12px; }
 }
 
 /* Mute group editor: compact cards. One line per group (display, Mute,
@@ -837,14 +909,12 @@ button.collapse-btn:active:not(:disabled) .collapse-chip { transform: translateY
    screen readers only). Narrow screens fall back to two columns. */
 /* The rows' own box (js/program-follow.js): head and cue bar ("Weiter")
    stay put, the rows scroll below them -- with the finger (iOS momentum)
-   and the mouse wheel. Never taller than the screen below the header (on
-   the stage: the stage); js measures the room left (--program-list-max),
-   the dvh value only holds until then. 2 px of room around the rows keep
-   the running row's ring unclipped; the box reaches no further out of the
-   section than that (the gallery would take more as too wide content and
-   widen the section, js/app.js sectionMinSpans), so a classic scroll bar
-   sits inside the section, beside the rows. The scroll chains on to the
-   page at either end: the page stays scrollable over the list. */
+   and the mouse wheel. In the left column it takes the room left below the
+   cue bar (.col-program, flex); elsewhere (the stage) it is never taller
+   than the screen: js measures the room left (--program-list-max), the dvh
+   value only holds until then. 2 px of room around the rows keep the
+   running row's ring unclipped, so a classic scroll bar sits inside the
+   section, beside the rows. */
 .program-table-wrap {
   min-width: 0; max-height: var(--program-list-max, calc(100dvh - 260px));
   overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch;
@@ -1811,20 +1881,14 @@ body.stage-anim .stage-rail.scrolls { clip-path: inset(0 -100vw); }
 body.stage-anim .panel.stage-flying { position: relative; z-index: 5; }
 body.stage-anim .stage-thumb-screen .panel.stage-flying { position: absolute; }
 .stage-switch { margin-left: 8px; }
-/* "Anordnen": ▲ ▼ at the end of every section head */
+/* "Anordnen": ▲ ▼ at the end of every section head of the right column */
 .section-move { display: none; gap: 6px; }
 body.arranging .section-move { display: flex; }
 .section-move button { width: 44px; min-height: 44px; padding: 0; font-size: 13px; }
 .panel:not(.open) .panel-head .section-move { margin-left: auto; }
-/* Dragging a section by its ⠿ key (app.js): the finger must not scroll the page. */
-.section-move [data-section-drag] { touch-action: none; cursor: grab; }
-.section-move [data-section-drag][hidden] { display: none; }
-body:not(.stage-on) .page > .panel.section-dragging { position: relative; z-index: 6; opacity: .92; cursor: grabbing; }
 button.arrange-reset { min-height: 44px; padding: 0 14px; font-size: 12px; }
 /* Visible help while "Anordnen" is on (no hover on the iPad). */
-.arrange-hint { margin: 10px var(--page-pad) 0; font-size: 12px; line-height: 1.5; color: #9aa4ae; }
-.arrange-hint[hidden] { display: none; }
-body.stage-on .arrange-hint { display: none; }
+.arrange-hint { flex: 0 0 auto; margin: 8px 0 0; font-size: 12px; line-height: 1.5; color: #9aa4ae; }
 /* Steuerung on stage: categories packed as tiles (big ones span several
    lanes, see layoutStageCompanion), slimmer keys (50 px, at least 44 px
    after fitting), so all keys fit one screen. */
@@ -2147,7 +2211,7 @@ button.add-key.primary-add .plus-icon { color: #8fc2ff; opacity: 1; }
   font-size: 12px; font-weight: 800; letter-spacing: .16em; text-transform: uppercase; color: var(--title); text-shadow: 0 1px 0 #000;
 }
 
-/* Quick keys make room for the Anordnen keys ("Standard") while arranging: the header stays one row. */
+/* Quick keys make room for the "Standard" key while arranging: the header stays one row. */
 body.arranging .header-quick { display: none; }
 
 /* ---- Stop keys ------------------------------------------------------------------
