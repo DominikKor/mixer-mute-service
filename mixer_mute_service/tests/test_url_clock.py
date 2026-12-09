@@ -370,12 +370,27 @@ class ClockTests(unittest.TestCase):
         self.assertEqual(agent.clock_delay_ms(noon + 0.25), 765, "just after the next full second")
         self.assertIn(agent.clock_delay_ms(noon + 0.999), (15, 16, 17))
 
-    def test_size_as_on_the_clock_page(self):
-        # clamp(3rem, 15vw, 9rem), measured on lifeofriley.de
-        self.assertEqual(agent.clock_font_px(1920), 144, "a full-HD beamer: 144 px, as the page")
-        self.assertEqual(agent.clock_font_px(3840), 144)
-        self.assertEqual(agent.clock_font_px(800), 120, "15 % of a narrow window")
-        self.assertEqual(agent.clock_font_px(200), 48)
+    def test_the_line_is_half_the_width(self):
+        # Widths of the page's font at 100 px (digit box 65.58, colon 24.0,
+        # line height 133): the line HH:MM:SS is half the window, a quarter
+        # empty on each side.
+        metrics = (100, 65.58, 24.0, 133)
+        for width, height in ((1920, 1080), (1280, 720), (1376, 1032), (1024, 768)):
+            with self.subTest(size=(width, height)):
+                px = agent.clock_font_px(width, height, *metrics)
+                line = agent.clock_line_width(px, 65.58 * px / 100, 24.0 * px / 100)
+                self.assertAlmostEqual(line, width / 2, delta=width * 0.01)
+                self.assertLessEqual(133 * px / 100, height * 0.6, "fits the window's height")
+                centres, _y = agent.clock_positions(width, height, px, 65.58 * px / 100, 24.0 * px / 100)
+                spacing = agent.CLOCK_LETTER_SPACING * px
+                left = centres[0] - 65.58 * px / 200 + spacing / 2
+                self.assertAlmostEqual(left, width / 4, delta=width * 0.01, msg="a quarter empty on the left")
+
+    def test_a_very_wide_window_caps_the_height(self):
+        px = agent.clock_font_px(3840, 800, 100, 65.58, 24.0, 133)
+        self.assertAlmostEqual(133 * px / 100, 800 * agent.CLOCK_HEIGHT_SHARE, delta=2, msg="at most 60 % high")
+        line = agent.clock_line_width(px, 65.58 * px / 100, 24.0 * px / 100)
+        self.assertLess(line, 3840 / 2, "narrower than half then")
 
     def test_layout_as_on_the_clock_page(self):
         # Measured there at 1920 x 1080: digits in 94.43 px boxes, the line
@@ -461,8 +476,10 @@ class ClockTests(unittest.TestCase):
                 self.assertIsNotNone(agent._clock["job"], "the next second is scheduled")
                 agent._show_clock(root, profile)  # shown again where it runs: nothing redone
                 font = agent._clock_layout(root, 1000, 400)  # resized (a framed window maximised)
-                self.assertEqual((-font[1], font[2]), (144, "bold"))
+                self.assertEqual(font[2], "bold")
+                self.assertLessEqual(-font[1], 400 * 0.6, "never taller than the window allows")
                 xs = [canvas.coords(item)[0] for item in agent._clock["items"]]
+                self.assertTrue(0.38 * 1000 < xs[-1] - xs[0] < 0.5 * 1000, "the line about half the width")
                 self.assertAlmostEqual((xs[0] + xs[-1]) / 2, 500, delta=4, msg="centred again")
                 root.withdraw()  # a song's "hide" took the window away
                 agent._show_clock(root, profile)
