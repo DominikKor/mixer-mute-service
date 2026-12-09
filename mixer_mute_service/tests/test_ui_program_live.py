@@ -200,6 +200,17 @@ class WiringTest(unittest.TestCase):
         self.assertEqual(used & layout, set())
         self.assertNotIn("page", used)
 
+    def test_bible_passage_keys_wrap_from_the_left_in_even_columns(self):
+        rule = re.search(r"\.bible-dock-keys \{([^}]*)\}", LIVE_CSS).group(1)
+        self.assertIn("display: grid;", rule)
+        self.assertIn("grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));", rule)
+        self.assertNotIn("flex-end", rule)
+        self.assertNotRegex(LIVE_CSS, r"\.bible-dock-ref \{[^}]*margin-right: auto")
+        # Show / hide keys still fit one column.
+        for cls in ("bd-show", "bd-hide"):
+            width = re.search(rf"button\.bible-dock-key\.{cls} \{{[^}}]*min-width: (\d+)px", LIVE_CSS)
+            self.assertLessEqual(int(width.group(1)), 150)
+
     def test_song_dock_chips_get_their_own_line_below_1200(self):
         block = DOCK_CSS[DOCK_CSS.index("@container (max-width: 1199px)"):]
         block = block[:block.index("\n}\n")]

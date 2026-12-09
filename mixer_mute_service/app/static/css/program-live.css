@@ -37,10 +37,15 @@ button.program-leftover-key {
 .bible-dock-kind { font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: #f1c40f; }
 .bible-dock-state { font-size: 12px; font-weight: 700; color: #8a929d; white-space: nowrap; }
 .bible-dock.live .bible-dock-state { color: #ff8576; }
-.bible-dock-keys { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; flex: 1 1 0; min-width: 0; justify-content: flex-end; }
+/* Passage keys: equal columns from the left, wrapping row by row (never one
+   key alone and right-aligned under the others). */
+.bible-dock-keys {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); align-items: center;
+  gap: 6px; flex: 1 1 300px; min-width: 0;
+}
 .bible-dock-ref {
   min-width: 0; max-width: 100%; font-size: 15px; font-weight: 700; color: #dfe5ec;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-right: auto;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 .bible-dock-ref.on-air { color: #fff; }
 button.bible-dock-key {
@@ -55,7 +60,7 @@ button.bible-dock-key.bd-show {
   color: #fff; border-color: #0a2550; background: linear-gradient(to bottom, #3584e6, #1f5fb8);
 }
 button.bible-dock-key.bd-hide {
-  display: inline-flex; align-items: center; gap: 7px; min-width: 132px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase;
+  display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-width: 132px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase;
   color: #ffd9d4; border-color: var(--stop-calm-border); background: var(--stop-calm-bg);
 }
 button.bible-dock-key.bd-hide::before { content: ""; flex: none; width: 10px; height: 10px; border-radius: 2.5px; background: var(--stop-glyph); }
