@@ -201,6 +201,7 @@ function toast(msg, ok = true) {
   const el = document.createElement("div");
   el.className = "toast " + (ok ? "ok" : "err");
   el.textContent = msg;
+  placeToasts();  // js/dialogs.js: above an open modal dialog too
   $("toasts").appendChild(el);
   setTimeout(() => el.remove(), 4000);
 }

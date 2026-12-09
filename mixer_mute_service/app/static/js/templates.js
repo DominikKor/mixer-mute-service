@@ -102,7 +102,7 @@ function renderTemplateList() {
       { label: "Löschen", icon: ICON_TRASH, danger: true, run: async anchor => {
         if (!(await confirmDelete(anchor, `Vorlage „${template.name}“ löschen?`))) return;
         const result = await api("DELETE", `/program/templates/${encodeURIComponent(template.id)}`);
-        if (!result.ok) { toast(result.data.reason || `HTTP ${result.status}`, false); return; }
+        if (!result.ok) { toast(failText(result), false); return; }
         toast(`Vorlage „${template.name}“ gelöscht`, true);
         if (TEMPLATES.selected === template.id) TEMPLATES.selected = null;
         await loadTemplates();
@@ -163,7 +163,7 @@ function renderPersonMapping() {
         const result = await api("PUT", `/program/templates/${encodeURIComponent(templateId)}/person-mapping`, { row: row.key, point });
         if (!result.ok) {
           select.value = row.point === null ? "__auto" : row.point === "" ? "__none" : row.point;
-          templateError("tp-apply-error", result.data.reason || `HTTP ${result.status}`);
+          templateError("tp-apply-error", failText(result));
         } else {
           row.point = point;
         }
@@ -192,7 +192,7 @@ async function loadPersonMapping() {
   const result = await api("GET", `/program/templates/${encodeURIComponent(templateId)}/person-mapping`);
   if (seq !== TEMPLATES.mappingSeq || templateId !== TEMPLATES.selected) return;
   if (!result.ok) {
-    $("tp-person-status").textContent = result.data.reason || `HTTP ${result.status}`;
+    $("tp-person-status").textContent = failText(result);
     return;
   }
   TEMPLATES.mapping = result.data;
@@ -291,7 +291,7 @@ async function updateTemplatePreview() {
   list.replaceChildren();
   if (!result.ok || !Array.isArray(result.data.rows)) {
     apply.disabled = true;
-    $("tp-hint").textContent = result.data.reason || `Vorschau nicht möglich (HTTP ${result.status})`;
+    $("tp-hint").textContent = reasonText(result.data.reason || `Vorschau nicht möglich (HTTP ${result.status})`);
     return;
   }
   const unassigned = Array.isArray(result.data.unassigned) ? result.data.unassigned : [];
@@ -431,7 +431,7 @@ async function loadPlannerDates() {
   try {
     const result = await api("GET", "/program/planner");
     if (!result.ok) {
-      templateError("tp-apply-error", `PrivatePlanner: ${result.data.reason || `HTTP ${result.status}`}`);
+      templateError("tp-apply-error", `PrivatePlanner: ${failText(result)}`);
       return;
     }
     const select = $("tp-planner-date");
@@ -470,7 +470,7 @@ async function importPlanner() {
   try {
     const result = await api("POST", `/program/planner?day=${encodeURIComponent(day)}`, undefined, { timeout: 30000 });
     if (!result.ok || !result.data.ablauf) {
-      templateError("tp-apply-error", `PrivatePlanner: ${result.data.reason || `HTTP ${result.status}`}`);
+      templateError("tp-apply-error", `PrivatePlanner: ${failText(result)}`);
       $("tp-pdf-status").textContent = "";
       return;
     }
@@ -513,7 +513,7 @@ $("tp-person-reset").addEventListener("click", async event => {
   $("tp-apply-btn").disabled = true;
   try {
     const result = await api("DELETE", `/program/templates/${encodeURIComponent(templateId)}/person-mapping`);
-    if (!result.ok) templateError("tp-apply-error", result.data.reason || `HTTP ${result.status}`);
+    if (!result.ok) templateError("tp-apply-error", failText(result));
     else if (templateId === TEMPLATES.selected) await loadPersonMapping();
   } finally {
     TEMPLATES.mappingPending--;
@@ -563,7 +563,7 @@ $("tp-apply-btn").addEventListener("click", async event => {
   try {
     const result = await api("POST", `/program/templates/${encodeURIComponent(template.id)}/apply`, { songs: templateSongs(), persons: TEMPLATES.persons });
     if (!result.ok || result.data.ok === false) {
-      templateError("tp-apply-error", result.data.reason || `HTTP ${result.status}`);
+      templateError("tp-apply-error", failText(result));
       return;
     }
     $("template-dialog").close();
@@ -591,7 +591,7 @@ async function saveTemplate(replace) {
       return;
     }
     if (!result.ok || result.data.ok === false) {
-      templateError("tp-save-error", result.data.reason || `HTTP ${result.status}`);
+      templateError("tp-save-error", failText(result));
       return;
     }
     templateError("tp-save-error", "");

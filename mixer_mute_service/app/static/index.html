@@ -85,6 +85,7 @@
         </tr></thead>
         <tbody id="program-items"></tbody>
       </table>
+      <datalist id="program-persons"></datalist>
       <button type="button" id="program-add-row" class="ghost-add ghost-row program-add-row" data-ghost-add="program" hidden>
         <span class="ghost-add-main"><svg class="plus-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg>Programmpunkt hinzufügen</span>
         <span id="program-add-row-hint" class="ghost-add-hint">Noch keine Programmpunkte – oder unter „Vorlagen…“ eine Vorlage anwenden</span>
@@ -542,9 +543,14 @@
 <dialog id="new-song-dialog" class="update-dialog profile-dialog new-song-dialog" aria-labelledby="ns-heading">
   <form id="new-song-form" class="update-body" novalidate>
     <h3 id="ns-heading">Neues Lied</h3>
+    <div id="ns-setup" class="ns-setup" role="alert" hidden>
+      <span>Der Ordner der Liederbibliothek ist noch nicht eingetragen. Ohne ihn kann ein Lied nicht gespeichert werden.</span>
+      <button type="button" id="ns-open-settings">Ordner eintragen…</button>
+    </div>
     <div class="pf-grid">
       <label class="pf-field"><span>Titel</span>
-        <input id="ns-title" class="pf-input" type="text" maxlength="120" autocomplete="off" /></label>
+        <input id="ns-title" class="pf-input" type="text" maxlength="120" autocomplete="off" aria-describedby="ns-title-hint" />
+        <span id="ns-title-hint" class="pf-hint" hidden></span></label>
       <label class="pf-field"><span>Copyright (optional)</span>
         <input id="ns-copyright" class="pf-input" type="text" maxlength="500" autocomplete="off" placeholder="Text und Melodie: …" /></label>
     </div>
@@ -735,7 +741,7 @@
     <div class="pf-grid">
       <label class="pf-field"><span>Name</span>
         <input id="pf-title" class="pf-input" type="text" maxlength="80" autocomplete="off" placeholder="z. B. Gemeindegaben-QR" /></label>
-      <label class="pf-field"><span>ID</span>
+      <label id="pf-id-field" class="pf-field"><span>ID</span>
         <input id="pf-id" class="pf-input mono" type="text" maxlength="64" autocomplete="off" spellcheck="false" /></label>
     </div>
     <div id="pf-spotlight-row" class="pf-field" hidden>

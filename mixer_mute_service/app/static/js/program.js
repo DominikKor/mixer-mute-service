@@ -90,6 +90,7 @@ function programInput(field, label, value, type, maxLength) {
   input.dataset.programField = field;
   input.setAttribute("aria-label", label);
   if (maxLength) input.maxLength = maxLength;
+  if (field === "person") input.setAttribute("list", "program-persons");  // the names already in the program
   if (field === "time") {
     input.inputMode = "text";
     input.placeholder = "HH:MM";
@@ -1041,7 +1042,29 @@ function updateProgramRowState(row, item) {
 
 // Rows are kept and updated in place (focus, cursor and the draft row
 // survive); only new rows are built and removed ones dropped.
+// The names in the Person fields, offered while typing (one spelling per name).
+function programPersonNames(items) {
+  const seen = new Map();
+  for (const item of items) {
+    for (const part of String(item.person || "").split(/\s*[,&/]\s*|\s+und\s+/)) {
+      const name = part.trim();
+      if (name && !seen.has(name.toLocaleLowerCase("de"))) seen.set(name.toLocaleLowerCase("de"), name);
+    }
+  }
+  return [...seen.values()].sort((a, b) => a.localeCompare(b, "de"));
+}
+
+function renderProgramPersonNames() {
+  const names = programPersonNames(PROGRAM_ITEMS);
+  const list = $("program-persons");
+  const sig = names.join("\n");
+  if (list.dataset.sig === sig) return;
+  list.dataset.sig = sig;
+  list.replaceChildren(...names.map(name => Object.assign(document.createElement("option"), { value: name })));
+}
+
 function renderProgramItems() {
+  renderProgramPersonNames();
   const tbody = $("program-items");
   const existing = new Map([...tbody.querySelectorAll("tr[data-program-id]")].map(row => [row.dataset.programId, row]));
   const wanted = [];
@@ -1168,7 +1191,7 @@ function renderShortcuts() {
 async function saveRowAsShortcut(itemId) {
   const item = PROGRAM_ITEMS.find(entry => entry.id === itemId);
   const result = await api("POST", `/program/items/${encodeURIComponent(itemId)}/shortcut`);
-  if (!result.ok || result.data.ok === false) { toast(result.data.reason || `HTTP ${result.status}`, false); return; }
+  if (!result.ok || result.data.ok === false) { toast(failText(result), false); return; }
   toast(`„${item ? item.title : "Programmpunkt"}“ als Programmpunkt-Vorlage unter Action Buttons gespeichert`, true);
   await loadProgramItems();
 }
@@ -1190,13 +1213,14 @@ async function saveShortcut(event) {
   const row = $("shortcut-editor").querySelector("tr");
   const { time, person, ...body } = readProgramRow(row);
   const error = message => { $("shortcut-error").hidden = false; $("shortcut-error").textContent = message; };
-  if (!body.title) return error("Bitte einen Namen eingeben.");
+  $("shortcut-error").hidden = true;
+  if (!body.title) return setFieldError(row.querySelector('[data-program-field="title"]'), "Bitte einen Namen eingeben.");
   $("shortcut-save").disabled = true;
   const result = SHORTCUT_EDIT_ID
     ? await api("PUT", `/shortcuts/${encodeURIComponent(SHORTCUT_EDIT_ID)}`, body)
     : await api("POST", "/shortcuts", body);
   $("shortcut-save").disabled = false;
-  if (!result.ok || result.data.ok === false) return error("Nicht gespeichert: " + (result.data.reason || `HTTP ${result.status}`));
+  if (!result.ok || result.data.ok === false) return error("Nicht gespeichert: " + (failText(result)));
   $("shortcut-dialog").close();
   toast(`Programmpunkt-Vorlage „${body.title}“ gespeichert`, true);
   await loadProgramItems();
@@ -1204,7 +1228,7 @@ async function saveShortcut(event) {
 
 async function duplicateShortcut(shortcutId) {
   const result = await api("POST", `/shortcuts/${encodeURIComponent(shortcutId)}/duplicate`);
-  if (!result.ok || result.data.ok === false) { toast(result.data.reason || `HTTP ${result.status}`, false); return; }
+  if (!result.ok || result.data.ok === false) { toast(failText(result), false); return; }
   await loadProgramItems();
   openShortcutDialog(result.data.shortcut.id);
 }
@@ -1214,7 +1238,7 @@ async function deleteShortcut(shortcutId, anchor) {
   if (!shortcut || !anchor || !anchor.isConnected) return;
   if (!(await confirmDelete(anchor, `Programmpunkt-Vorlage „${shortcut.title}“ löschen?`))) return;
   const result = await api("DELETE", `/shortcuts/${encodeURIComponent(shortcutId)}`);
-  if (!result.ok || result.data.ok === false) { toast(result.data.reason || `HTTP ${result.status}`, false); return; }
+  if (!result.ok || result.data.ok === false) { toast(failText(result), false); return; }
   toast(`Programmpunkt-Vorlage „${shortcut.title}“ gelöscht`, true);
   await loadProgramItems();
 }
@@ -1502,13 +1526,38 @@ function readProgramRow(row) {
   return result;
 }
 
+// What is wrong with a row's entries, found before anything is sent: {field, message}
+// or null. The service checks the same (app/program_items.py); here the field
+// says it right away.
+function programDataProblem(data) {
+  if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(data.time || "")) {
+    return { field: "time", message: "Uhrzeit bitte als HH:MM eingeben, z. B. 10:30." };
+  }
+  if (!data.title) return { field: "title", message: "Bitte einen Titel eingeben." };
+  if (data.title.length > 120) return { field: "title", message: "Der Titel ist zu lang (höchstens 120 Zeichen)." };
+  return null;
+}
+
+// Marks the offending field of a row; true when the row can be sent.
+function checkProgramRow(row, data) {
+  for (const field of row.querySelectorAll(".invalid[data-program-field]")) clearFieldError(field);
+  const problem = programDataProblem(data);
+  if (!problem) return true;
+  const control = row.querySelector(`[data-program-field="${problem.field}"]`);
+  if (row.dataset.programId) setProgramOpen(row, true);
+  setFieldError(control, problem.message);
+  return false;
+}
+
 async function createProgramItem(row) {
   const button = row.querySelector('[data-program-action="create"]');
   if (button.disabled) return;
+  const data = readProgramRow(row);
+  if (!checkProgramRow(row, data)) return;
   button.disabled = true;
   try {
-    const result = await api("POST", "/program/items", readProgramRow(row));
-    if (!result.ok || result.data.ok === false) { toast(result.data.reason || `HTTP ${result.status}`, false); return; }
+    const result = await api("POST", "/program/items", data);
+    if (!result.ok || result.data.ok === false) { toast(failText(result), false); return; }
     PROGRAM_DRAFT = false;
     await loadProgramItems();
     toast("Programmpunkt angelegt", true);
@@ -1524,7 +1573,7 @@ async function cloneProgramItem(itemId, button) {
   button.disabled = true;
   try {
     const result = await api("POST", `/program/items/${encodeURIComponent(itemId)}/duplicate`);
-    if (!result.ok || result.data.ok === false) { toast(result.data.reason || `HTTP ${result.status}`, false); return; }
+    if (!result.ok || result.data.ok === false) { toast(failText(result), false); return; }
     await loadProgramItems();
     toast(`„${item.title}“ dupliziert`, true);
   } finally {
@@ -1557,10 +1606,14 @@ async function saveProgramItem(row, itemId) {
   try {
     do {
       PROGRAM_RESAVE.delete(itemId);
-      result = await api("PUT", `/program/items/${encodeURIComponent(itemId)}`, readProgramRow(row));
+      const data = readProgramRow(row);
+      // A wrong entry is marked in its field and stays there to be fixed;
+      // the saved row is not touched (no reload that would swallow the text).
+      if (!checkProgramRow(row, data)) return false;
+      result = await api("PUT", `/program/items/${encodeURIComponent(itemId)}`, data);
       if (!result.ok || result.data.ok === false) {
         PROGRAM_RESAVE.delete(itemId);
-        toast(result.data.reason || `HTTP ${result.status}`, false);
+        toast(failText(result), false);
         break;
       }
     } while (PROGRAM_RESAVE.has(itemId) && row.isConnected);
@@ -1583,7 +1636,7 @@ async function toggleProgramHidden(itemId, button) {
   button.disabled = true;
   try {
     const result = await api("POST", `/program/items/${encodeURIComponent(itemId)}/hidden`, { hidden });
-    if (!result.ok || result.data.ok === false) { toast(result.data.reason || `HTTP ${result.status}`, false); return; }
+    if (!result.ok || result.data.ok === false) { toast(failText(result), false); return; }
     toast(hidden ? `„${item.title}“ ausgeblendet – „Weiter“ überspringt ihn` : `„${item.title}“ wieder eingeblendet`, true);
     await loadProgramItems();  // "Als Nächstes" may have changed
   } finally {
@@ -1595,9 +1648,27 @@ async function deleteProgramItem(itemId, button) {
   const item = PROGRAM_ITEMS.find(entry => entry.id === itemId);
   if (!item || !(await confirmDelete(button, `Programmpunkt „${item.title}“ löschen?`))) return;
   const result = await api("DELETE", `/program/items/${encodeURIComponent(itemId)}`);
-  if (!result.ok || result.data.ok === false) { toast(result.data.reason || `HTTP ${result.status}`, false); return; }
+  if (!result.ok || result.data.ok === false) { toast(failText(result), false); return; }
   PROGRAM_ITEMS = PROGRAM_ITEMS.filter(entry => entry.id !== itemId);
   renderProgramItems();
+  // A deleted row can be taken back: the same fields, as a new row (it
+  // sorts back in by its time; "played" marks are not restored).
+  toastAction(`Programmpunkt „${item.title}“ gelöscht`, "Rückgängig", () => restoreProgramItem(item));
+}
+
+async function restoreProgramItem(item) {
+  const result = await api("POST", "/program/items", programRestoreBody(item));
+  if (!result.ok || result.data.ok === false) { toast(failText(result), false); return; }
+  if (item.hidden && result.data.item) await api("POST", `/program/items/${encodeURIComponent(result.data.item.id)}/hidden`, { hidden: true });
+  await loadProgramItems();
+  toast(`„${item.title}“ wiederhergestellt`, true);
+}
+
+// The fields of a row the service takes for a new row (no id, no played marks).
+function programRestoreBody(item) {
+  const body = { ...item };
+  for (const key of ["id", "last_delay_seconds", "last_played_at", "hidden"]) delete body[key];
+  return body;
 }
 
 // A row runs best effort per area (app/api/program.py): what did not work,
@@ -1938,7 +2009,14 @@ $("program-stop-btn").addEventListener("click", async () => {
 });
 $("program-go-btn").addEventListener("click", programWeiterGo);
 $("program-back-btn").addEventListener("click", programZurueckGo);
+// Export and the microphone sheet of an empty program would be an empty file.
+function programEmptyForExport() {
+  if (PROGRAM_ITEMS.length) return false;
+  toast("Das Programm ist leer – erst Programmpunkte anlegen (oder unter „Vorlagen…“ eine Vorlage anwenden).", false);
+  return true;
+}
 $("program-export-btn").addEventListener("click", () => {
+  if (programEmptyForExport()) return;
   const link = document.createElement("a");
   link.href = "/program/export";
   link.download = "programm.json";
@@ -1950,6 +2028,7 @@ $("program-keys-btn").addEventListener("click", () => openProgramKeys());   // j
 // opened in a new tab: Safari on the iPad and desktop browsers show it there
 // to print or share. The file name gives the date, so "?t=" only stops caching.
 $("program-mic-sheet-btn").addEventListener("click", () => {
+  if (programEmptyForExport()) return;
   const link = document.createElement("a");
   link.href = `/program/mic-sheet.pdf?t=${Date.now()}`;
   link.target = "_blank";
@@ -1978,7 +2057,7 @@ $("program-import-file").addEventListener("change", async event => {
   try {
     const result = await api("POST", "/program/import", payload, { timeout: 30000 });
     if (!result.ok || result.data.ok === false) {
-      toast(result.data.reason || `HTTP ${result.status}`, false);
+      toast(failText(result), false);
       return;
     }
     await loadProgramItems();
@@ -1998,7 +2077,7 @@ $("program-reset-btn").addEventListener("click", async event => {
   const button = event.currentTarget;
   if (!(await confirmDelete(button, "Startzeiten und Verzögerungen aller Punkte vergessen? „Weiter“ beginnt dann wieder oben.", "Zurücksetzen"))) return;
   const result = await api("POST", "/program/reset");
-  if (!result.ok || result.data.ok === false) { toast(result.data.reason || `HTTP ${result.status}`, false); return; }
+  if (!result.ok || result.data.ok === false) { toast(failText(result), false); return; }
   toast("Ablauf zurückgesetzt", true);
   await loadProgramItems();
 });
@@ -2011,6 +2090,20 @@ function renderProgramAddRow() {
   $("program-add-row").hidden = PROGRAM_DRAFT;
   $("program-add-row-hint").hidden = PROGRAM_ITEMS.length > 0;
   $("program-empty").hidden = true;
+}
+
+// A new row that has something typed in is not thrown away by one tap on the
+// cross (right beside the save key): the same question as for a delete.
+function programDraftTyped(data) {
+  return !!(data.title || data.person || data.bible || data.song || (data.desktop || []).some(step => step !== STEP_SONG));
+}
+
+async function cancelProgramDraft(button) {
+  const row = button.closest("tr");
+  if (row && programDraftTyped(readProgramRow(row))
+      && !(await confirmDelete(button, "Neuen Programmpunkt verwerfen? Das Eingegebene geht verloren.", "Verwerfen"))) return;
+  PROGRAM_DRAFT = false;
+  renderProgramItems();
 }
 
 function startProgramDraft() {
@@ -2061,7 +2154,7 @@ $("program-items").addEventListener("click", event => {
     return;
   }
   if (action === "create") return createProgramItem(button.closest("tr"));
-  if (action === "cancel") { PROGRAM_DRAFT = false; renderProgramItems(); return; }
+  if (action === "cancel") return cancelProgramDraft(button);
   if (action === "menu") return toggleActionMenu(button, () => programMenuItems(button.dataset.programId));
   if (action === "hide") return toggleProgramHidden(button.dataset.programId, button);
   if (action === "load-shortcut") return openShortcutLoad(button.closest("tr"));
@@ -2129,6 +2222,12 @@ $("program-items").addEventListener("keydown", event => {
     event.preventDefault();
     event.stopPropagation();
     stopProgramStep(stepStop);
+    return;
+  }
+  // Return in a field of the new row saves it (not in the Bibelverse box, where it starts the next line).
+  if (event.key === "Enter" && !event.isComposing && event.target.matches('tr.program-draft-row input[data-program-field]')) {
+    event.preventDefault();
+    createProgramItem(event.target.closest("tr"));
     return;
   }
   if (event.key !== "Escape" || SONG_SEARCH || OPEN_MENU) return;

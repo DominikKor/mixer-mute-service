@@ -99,7 +99,7 @@ async function openSongDialog() {
 async function saveSongSettings() {
   if (!SONG_FORM_TARGETS.length) { songFormError("Bitte mindestens einen Bildschirm für die Liedtexte wählen."); return false; }
   const result = await api("PUT", "/songs/settings", songFormSettings());
-  if (!result.ok || result.data.ok === false) { songFormError(result.data.reason || `HTTP ${result.status}`); return false; }
+  if (!result.ok || result.data.ok === false) { songFormError(failText(result)); return false; }
   SONG_SETTINGS = result.data.settings;
   songFormError(null);
   // Saved, but e.g. an older display agent shows one monitor only until its update.
@@ -132,7 +132,7 @@ $("sg-reload").addEventListener("click", async event => {
     if (!(await saveSongSettings())) return;
     // The display PC reads every song file first: allow it up to 30 s.
     const result = await api("POST", "/songs/library/reload", undefined, { timeout: 40000 });
-    if (!result.ok || result.data.ok === false) { songFormError(result.data.reason || `HTTP ${result.status}`); return; }
+    if (!result.ok || result.data.ok === false) { songFormError(failText(result)); return; }
     await loadSongs();
     toast(`${result.data.count} Lieder geladen`, true);
   } finally {

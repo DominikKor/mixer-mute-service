@@ -668,8 +668,8 @@ async function openBibleDialog(openImport) {
 async function saveBibleSettings(changes) {
   const result = await api("PUT", "/bible/settings", changes);
   if (!result.ok || result.data.ok === false) {
-    if ($("bible-dialog").open) bibleDialogError(result.data.reason || "Nicht gespeichert");
-    else toast(result.data.reason || "Nicht gespeichert", false);
+    if ($("bible-dialog").open) bibleDialogError(reasonText(result.data.reason || "Nicht gespeichert"));
+    else toast(reasonText(result.data.reason || "Nicht gespeichert"), false);
     renderBibleTranslations(true);
     return;
   }
@@ -710,7 +710,7 @@ async function importBibleTranslation() {
       data = { reason: "Dienst nicht erreichbar" };
     }
     if (!answer || !answer.ok || data.ok === false) {
-      error = `${file.name}: ${data.reason || `HTTP ${answer ? answer.status : 0}`}`;
+      error = `${file.name}: ${reasonText(data.reason || `HTTP ${answer ? answer.status : 0}`)}`;
       break;
     }
     installed.push(...(data.translations || [data.translation]));
@@ -730,10 +730,10 @@ async function importBibleTranslation() {
   $("bd-import").open = false;
 }
 
-async function deleteBibleTranslation(id) {
-  if (!window.confirm(`Übersetzung „${id}“ von diesem Dienst entfernen?`)) return;
+async function deleteBibleTranslation(id, anchor) {
+  if (!(await confirmDelete(anchor, `Übersetzung „${id}“ von diesem Dienst entfernen? Sie lässt sich mit „Übersetzung importieren…“ wieder einspielen.`, "Entfernen"))) return;
   const result = await api("DELETE", `/bible/translations/${encodeURIComponent(id)}`);
-  if (!result.ok || result.data.ok === false) return bibleDialogError(result.data.reason || "Nicht entfernt");
+  if (!result.ok || result.data.ok === false) return bibleDialogError(reasonText(result.data.reason || "Nicht entfernt"));
   await loadBibleStatus();
   renderBibleDialog();
 }
@@ -856,7 +856,7 @@ function initBible() {
     const numbers = event.target.closest("[data-bd-numbers]");
     const overlay = event.target.closest("[data-bd-overlay]");
     if (choose) saveBibleSettings({ translation: choose.dataset.bdChoose });
-    else if (remove) deleteBibleTranslation(remove.dataset.bdDelete);
+    else if (remove) deleteBibleTranslation(remove.dataset.bdDelete, remove);
     else if (output) setBibleOutput(output.dataset.bdOut === "obs" ? "obs" : Number(output.dataset.bdOut), output.dataset.bdMode);
     else if (numbers) saveBibleSettings({ numbers: numbers.dataset.bdNumbers === "true" });
     else if (overlay) saveBibleSettings({ overlay: overlay.dataset.bdOverlay });

@@ -99,3 +99,144 @@ function confirmDelete(anchor, question, okLabel = "Löschen") {
     cancel.focus({ preventScroll: true });
   });
 }
+
+// ---- Service messages in German ------------------------------------------------
+// The service answers a refused edit with an English "reason" (it is also in
+// the logs and the API docs). The editors show it as a sentence the person
+// can act on: reasonText() maps the known ones, anything else is shown as it
+// is. failText(result) is the text for a failed api() answer.
+const REASON_TEXTS = [
+  [/^title must (?:contain|have) 1 to (\d+) characters$/i, m => `Bitte einen Titel eingeben (höchstens ${m[1]} Zeichen).`],
+  [/^title must not be empty$/i, () => "Bitte einen Namen eingeben."],
+  [/^title is too long \(max (\d+) characters\)$/i, m => `Der Name ist zu lang (höchstens ${m[1]} Zeichen).`],
+  [/^time must use HH:MM$/i, () => "Uhrzeit bitte als HH:MM eingeben, z. B. 10:30."],
+  [/^person must be at most (\d+) characters$/i, m => `Person: höchstens ${m[1]} Zeichen.`],
+  [/^template name must contain 1 to (\d+) characters$/i, m => `Bitte einen Namen für die Vorlage eingeben (höchstens ${m[1]} Zeichen).`],
+  [/^name must contain 1 to (\d+) characters$/i, m => `Bitte einen Namen eingeben (höchstens ${m[1]} Zeichen).`],
+  [/^(?:category name|button label) must be 1 to (\d+) characters$/i, m => `Bitte einen Namen eingeben (höchstens ${m[1]} Zeichen).`],
+  [/^invalid control button target$/i, () => "Bitte ein Ziel für die Taste wählen."],
+  [/no song library folder configured/i, () => "Der Ordner der Liederbibliothek ist noch nicht eingetragen: in der Liedanzeige unter „Einstellungen…“ eintragen."],
+  [/a song file with this name already exists/i, () => "Ein Lied mit diesem Titel gibt es schon in der Bibliothek. Bitte den Titel ändern."],
+  [/^path must be an absolute Windows path/i, () => "Pfad: vollständiger Windows-Pfad, z. B. C:\\Ordner\\Datei.png"],
+  [/^file path must be a full path on the target PC, a web link or a YouTube link$/i,
+    () => "Pfad: vollständiger Windows-Pfad, Webadresse (https://…) oder YouTube-Link."],
+  [/^programs must be on the target PC, not on a network share$/i,
+    () => "Programme müssen auf dem Ziel-PC liegen, nicht auf einer Netzwerkfreigabe."],
+  [/^a program path must point to an \.exe file$/i, () => "Ein Programm muss auf eine .exe zeigen."],
+  [/^desktop profile already exists/i, () => "Einen Action Button mit dieser ID gibt es schon."],
+  [/^unknown group$/i, () => "Diese Mute Gruppe gibt es nicht (mehr)."],
+  [/^unknown program item$/i, () => "Den Programmpunkt gibt es nicht mehr (in einem anderen Fenster gelöscht?)."],
+  [/display agent unavailable|agent .*unavailable|timed? ?out|no answer/i, () => "Der Anzeige-PC antwortet nicht. Läuft der Display-Dienst?"],
+  [/^HTTP 413$/, () => "Die Datei ist zu groß."],
+  [/^HTTP (5\d\d)$/, m => `Der Dienst meldet einen Fehler (HTTP ${m[1]}). Bitte noch einmal versuchen.`],
+  [/^HTTP 0$|failed to fetch|networkerror|load failed/i, () => "Keine Verbindung zum Dienst. Bitte noch einmal versuchen."],
+];
+
+function reasonText(reason) {
+  const text = String(reason ?? "").trim();
+  if (!text) return "Unbekannter Fehler.";
+  for (const [pattern, make] of REASON_TEXTS) {
+    const match = pattern.exec(text);
+    if (match) return make(match);
+  }
+  return text;
+}
+
+// The text of a failed api() answer ({ok, status, data}).
+function failText(result) {
+  const data = (result && result.data) || {};
+  return reasonText(data.reason || data.detail && typeof data.detail === "string" && data.detail || `HTTP ${result ? result.status : 0}`);
+}
+
+// ---- Field errors beside the field ---------------------------------------------
+// A refused entry is said where it was typed: the field is marked, its
+// message stands right under it and it takes the focus. Typing in the
+// field clears the mark again.
+function clearFieldError(field) {
+  if (!field) return;
+  field.classList.remove("invalid");
+  field.removeAttribute("aria-invalid");
+  field.removeAttribute("aria-describedby");
+  const note = field._errorNote;
+  if (note) { note.remove(); field._errorNote = null; }
+}
+
+function setFieldError(field, message) {
+  clearFieldError(field);
+  field.classList.add("invalid");
+  field.setAttribute("aria-invalid", "true");
+  const note = document.createElement("span");
+  note.className = "field-error";
+  note.setAttribute("role", "alert");
+  note.id = `field-error-${++FIELD_ERROR_SEQ}`;
+  note.textContent = message;
+  field.setAttribute("aria-describedby", note.id);
+  field.after(note);
+  field._errorNote = note;
+  field.focus({ preventScroll: false });
+  note.scrollIntoView({ block: "nearest" });
+}
+let FIELD_ERROR_SEQ = 0;
+document.addEventListener("input", event => {
+  if (event.target.classList && event.target.classList.contains("invalid") && event.target._errorNote) clearFieldError(event.target);
+}, true);
+
+// ---- A toast with one action (Rückgängig) -----------------------------------
+// The toast stays 8 s; the action runs once. Resolves to true when it was used.
+function toastAction(message, actionLabel, action) {
+  return new Promise(resolve => {
+    const el = document.createElement("div");
+    el.className = "toast ok toast-action";
+    const text = document.createElement("span");
+    text.textContent = message;
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = actionLabel;
+    el.append(text, button);
+    $("toasts").appendChild(el);
+    const timer = setTimeout(() => { el.remove(); resolve(false); }, 8000);
+    button.addEventListener("click", async () => {
+      clearTimeout(timer);
+      button.disabled = true;
+      try { await action(); } finally { el.remove(); resolve(true); }
+    });
+  });
+}
+
+// ---- Toasts above modal dialogs ---------------------------------------------------
+// An open modal dialog sits in the browser's top layer, above everything on
+// the page: a toast on the page would be hidden under it (and a refusal
+// toasted from a dialog never seen). While one is open the toast box lives
+// in it; when it closes, the box goes back to the page.
+function placeToasts() {
+  const wrap = $("toasts");
+  const modals = [...document.querySelectorAll("dialog[open]")].filter(dialog => {
+    try { return dialog.matches(":modal"); } catch (_) { return true; }
+  });
+  const target = modals.length ? modals[modals.length - 1] : document.body;
+  if (wrap.parentElement !== target) target.appendChild(wrap);
+}
+window.addEventListener("close", placeToasts, true);
+
+// ---- The on-screen keyboard (iPad) ---------------------------------------------
+// Safari does not shrink the page for the keyboard: a field near the bottom
+// of a window or of an open program row stays under it. When a field takes
+// the focus and the keyboard covers it, it is scrolled into the middle of what
+// is left. Desktop browsers have no such keyboard: nothing happens there.
+function fieldUnderKeyboard(rect, viewport) {
+  if (!viewport) return false;
+  const margin = 12;
+  return rect.bottom > viewport.offsetTop + viewport.height - margin || rect.top < viewport.offsetTop + margin;
+}
+
+document.addEventListener("focusin", event => {
+  const field = event.target;
+  const viewport = window.visualViewport;
+  if (!viewport || !field.matches || !field.matches("input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select")) return;
+  // the keyboard needs a moment to come up
+  setTimeout(() => {
+    if (!field.isConnected || document.activeElement !== field) return;
+    if (innerHeight - viewport.height < 120) return;  // no keyboard
+    if (fieldUnderKeyboard(field.getBoundingClientRect(), viewport)) field.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, 350);
+});
