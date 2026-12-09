@@ -45,6 +45,7 @@ from .request_guard import refusal
 from .program_items import ProgramItemStore
 from .program_pdf import ProgramPdfStore
 from .shortcuts import ShortcutStore
+from .media import MediaPcs
 from .profile_stops import ShownProfiles
 from .row_files import migrate_stores, remove_overall_references
 from .program_templates import ProgramTemplateStore
@@ -167,6 +168,8 @@ async def lifespan(app: FastAPI):
     app.state.shown_profiles = ShownProfiles()
     # The PC that showed a document last: paging goes there (app/documents.py).
     app.state.document_shown = None
+    # What each display PC plays or shows, its last answer (app/media.py).
+    app.state.media_pcs = MediaPcs()
     app.state.native_controls = _optional(
         app, "native controls", lambda: NativeControlService(data_dir / "native_control_state.json"))
     camera_program = None

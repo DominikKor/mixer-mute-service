@@ -575,6 +575,7 @@ function renderDesktopProfiles(data) {
     wrap.insertBefore(tile, addTile);
   }
   if (OPEN_MENU && OPEN_MENU.key && OPEN_MENU.key.startsWith("profile:")) closeTileMenu();
+  renderMediaDock();  // js/media-dock.js: the new tiles' progress bars
   status.textContent = !DESKTOP_PROFILES.length ? "Noch keine Profile – mit + anlegen"
     : data.ready ? "Profile bereit" : "Desktop-Agent nicht eingerichtet";
 }

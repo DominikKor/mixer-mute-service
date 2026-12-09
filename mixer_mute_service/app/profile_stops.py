@@ -313,7 +313,7 @@ def running_steps(state, row: Optional[dict]) -> list:
             start = next((doc_id for doc_id, shows in row_documents({"desktop": [plain]}).items()
                           if doc_id in shown and tracker.source(doc_id) == plain), None)
         if start is not None and start in shown:
-            running.append({"step": value, "start": start, "kind": shown[start][1]})
+            running.append({"step": value, "start": start, "kind": shown[start][1], "pc": shown[start][0]})
     return running
 
 

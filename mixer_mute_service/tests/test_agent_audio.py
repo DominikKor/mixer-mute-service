@@ -99,7 +99,9 @@ class AudioPlaybackTests(unittest.TestCase):
         }.issubset(command))
         self.assertIn("--really-quiet", command)
         self.assertEqual(command[-2:], ["--", str(audio_path)])
-        self.assertFalse(any(arg.startswith(("--volume", "--input-ipc-server")) for arg in command))
+        self.assertFalse(any(arg.startswith("--volume") for arg in command))
+        # Always a control channel: the media dock (POST /media) pauses and seeks through it.
+        self.assertTrue(any(arg.startswith("--input-ipc-server=") for arg in command))
         self.assertEqual(options["creationflags"], getattr(agent.subprocess, "CREATE_NO_WINDOW", 0))
         if agent.os.name == "nt":
             self.assertIsNotNone(options["startupinfo"])

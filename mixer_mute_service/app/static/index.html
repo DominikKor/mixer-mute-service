@@ -7,7 +7,7 @@
 <meta name="mixer-build" content="__BUILD_ID__" />
 <link rel="stylesheet" href="css/app.css?v=__BUILD_ID__" />
 <link rel="stylesheet" href="css/song-dock.css?v=__BUILD_ID__" />
-<link rel="stylesheet" href="css/doc-dock.css?v=__BUILD_ID__" />
+<link rel="stylesheet" href="css/media-dock.css?v=__BUILD_ID__" />
 </head>
 <body>
 <header>
@@ -56,6 +56,7 @@
       <button id="new-profile-btn" type="button" class="ghost-add ghost-tile" data-ghost-add="profile" title="Neue Desktop-Taste anlegen"><span class="ghost-add-main"><svg class="plus-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M12 4v16M4 12h16"/></svg><span>Desktop-Taste hinzufügen</span></span></button>
       <span id="desktop-launch-status" class="desktop-launch-status">Profile werden geladen</span>
     </div>
+    <div id="desktop-media" class="desktop-media" role="group" aria-label="Was die Desktop-Tasten abspielen oder zeigen" hidden></div>
     <div id="desktop-shortcuts" class="desktop-launch-actions desktop-shortcuts" aria-label="Programm-Shortcuts" hidden></div>
   </div>
 </section>
@@ -721,7 +722,7 @@
 <script src="js/files.js?v=__BUILD_ID__"></script>
 <script src="js/songs.js?v=__BUILD_ID__"></script>
 <script src="js/song-dock.js?v=__BUILD_ID__"></script>
-<script src="js/doc-dock.js?v=__BUILD_ID__"></script>
+<script src="js/media-dock.js?v=__BUILD_ID__"></script>
 <script src="js/song-screens.js?v=__BUILD_ID__"></script>
 <script src="js/templates.js?v=__BUILD_ID__"></script>
 <script src="js/song-settings.js?v=__BUILD_ID__"></script>

@@ -970,8 +970,8 @@ blättern Pfeiltasten, Bild auf/ab, Pos1/Ende und ein Presenter, Esc blendet
 aus (Leertaste, Enter und Rücktaste blättern nie: Tippen an dem PC bleibt
 harmlos). Den Tastaturfokus nimmt der Agent nur, wenn gerade kein anderes
 Fenster ihn hat; ein Klick auf die Seite gibt ihn dem Dokument, ohne zu blättern.
-Im laufenden Programmpunkt zeigt ein Streifen „‹ Seite“ / „Seite ›“ mit der
-Seitenzahl. Eine Umwandlung endet nach spätestens gut drei Minuten; hängt
+Im laufenden Programmpunkt hat das Dokument in der Medienleiste (siehe
+unten) „‹ Seite“ / „Seite ›“ mit der Seitenzahl. Eine Umwandlung endet nach spätestens gut drei Minuten; hängt
 Office dabei, beendet der Agent genau die Office-Instanz, die er selbst
 gestartet hat (nie ein vom Benutzer geöffnetes Office), und ein mit Kennwort
 geschütztes Word-Dokument schlägt sofort fehl. Geht das Programm weiter, schließt der nächste Programmpunkt das Dokument;
@@ -983,6 +983,44 @@ pip aus, `update-agent.ps1` schon). Kann der Agent ein Dokument nicht
 anzeigen (kein pypdfium2, weder Office noch LibreOffice, älterer Agent), öffnet
 es wie bisher die Standard-App; der Grund steht im Agent-Log, `/info` meldet unter
 `documents`, was vorhanden ist.
+
+### Medienleiste: Restzeit, Pause, von vorn, Stopp
+
+Was ein Display-Agent gerade abspielt oder zeigt, steht in einer Leiste mit
+einer Zeile je Medium: Musik und Videos mit Restzeit („-2:34“), dünnem
+Fortschrittsbalken und den Tasten ⏮ (von vorn), ⏯ (Pause/weiter; am Ende
+eines Videos: noch einmal), −10 s / +10 s und ■ (Stopp); ein Dokument mit
+„‹ Seite“, „Seite 3/12“, „Seite ›“ und Stopp; ein Bild und eine Datei in
+einem anderen Programm (z. B. ein Video in MPV.NET) nur mit Stopp. Die Leiste
+steht am laufenden Programmpunkt (die Schritte, die er gestartet hat; unter
+der Lied-Leiste) und unter den Desktop-Tasten (was eine Taste gerade zeigt,
+von Hand oder vom Programm gestartet; die Kachel bekommt einen dünnen
+Fortschrittsbalken). Die Seite fragt `GET /media` etwa jede Sekunde, solange
+etwas läuft, sonst alle paar Sekunden, und zählt die Zeit dazwischen selbst
+weiter. Eine Zeile, die gerade erscheint, nimmt 0,6 s lang keine Taps an.
+
+- `GET /media` → `{"media": [{"id", "pc", "kind": audio|video|image|document|window,
+  "state": playing|paused|ended|shown|unknown, "controls", "title", "media_title",
+  "position", "duration", "remaining", "page", "pages"}], "pcs": {ip: ok|old|down|off}}`.
+  Der Dienst fragt jeden Display-PC (die PCs der Desktop-Tasten ohne
+  Programme, die Ziel-PCs, die Liedanzeige), höchstens einmal gleichzeitig;
+  eine Antwort gilt für alle Seiten 0,6 s, ein PC ohne Medien wird nach 5 s
+  wieder gefragt, ein alter Agent nach 60 s, einer, der nicht antwortet, nach 30 s.
+  Ein Start über den Dienst fragt seinen PC sofort neu.
+- `POST /media/{id}/{status|pause|resume|toggle|restart|seek|stop}`
+  (`{"pc"}` optional, `{"seconds": ±1..3600}` für `seek`). Stopp geht die
+  bekannten Wege: ein vom Programm gestarteter Schritt wie seine Stopp-Taste
+  am Chip, sonst Musik mit dem Fade ihrer Taste und alles andere über
+  `POST /close`, jeweils nur der zuletzt bekannte Start.
+- Agent: `POST /media {"action": "list"}` bzw. `{"id", "action", "seconds"?}`.
+  Jedes mpv, das der Agent startet (Musik und Videos), hat einen
+  Steuerkanal (`--input-ipc-server`); Restzeit und Zustand kommen aus mpvs
+  `time-pos`, `duration`, `pause`, `eof-reached`, über eine eigene Verbindung
+  in einem eigenen Thread, höchstens 0,8 s: ein hängendes mpv gibt „Status
+  unbekannt“ und hält weder die HTTP- noch die Tk-Seite auf.
+- Ein Agent von vor der Medienleiste antwortet 404: die Zeile eines
+  Programmschritts dort zeigt „Display Service zu alt“ und nur Stopp. Nach
+  dem UPDATE-Knopf gibt es die vollen Tasten.
 
 **Durchsuchen…** gibt es nur, wenn die Weboberfläche auf dem Streaming-PC selbst
 geöffnet ist (`http://127.0.0.1:8765`). Es öffnet dort den normalen

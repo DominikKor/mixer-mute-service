@@ -71,25 +71,24 @@ class ConversionTests(unittest.TestCase):
         agent_suffixes = documents.PDF_SUFFIXES | documents.POWERPOINT_SUFFIXES | documents.WORD_SUFFIXES
         self.assertEqual(service.DOCUMENT_SUFFIXES, agent_suffixes)
 
-    def test_the_page_knows_the_same_suffixes(self):
+    def test_the_page_has_page_keys_for_a_shown_document(self):
+        """The media dock (js/media-dock.js) shows a document the agent shows
+        with its page keys, whatever started it (it is matched by its start
+        id, never by a suffix in a row's title or notes)."""
         import re
 
         from app import documents as service
 
-        script = (Path(service.__file__).parent / "static" / "js" / "doc-dock.js").read_text(encoding="utf-8")
-        pattern = re.search(r"DOC_DOCK_SUFFIX_RE = /(.+)/i;", script).group(1)
-        regex = re.compile(pattern, re.I)
-        for suffix in service.DOCUMENT_SUFFIXES:
-            self.assertTrue(regex.search(f"C:\\a\\Predigt{suffix}"), suffix)
-        for name in ("Video.mp4", "Bild.png", "Lied.foil", "x.pdfa"):
-            self.assertIsNone(regex.search(name), name)
-        css = (Path(service.__file__).parent / "static" / "css" / "doc-dock.css").read_text(encoding="utf-8")
-        keys = re.search(r"\.doc-dock button \{([^}]*)\}", css).group(1)
-        self.assertIn("min-height: 52px", keys, "keys as high as the song dock's")
-        script_keys = re.findall(r'class="(dd-(?:prev|next))[^"]*"', script)
-        self.assertEqual(script_keys, ["dd-prev", "dd-next"])
+        static = Path(service.__file__).parent / "static"
+        script = (static / "js" / "media-dock.js").read_text(encoding="utf-8")
+        self.assertIn('data-media-action="prev"', script)
+        self.assertIn('data-media-action="next"', script)
+        self.assertIn("`/documents/${action}`", script, "paging goes through POST /documents/{prev|next}")
         self.assertNotIn("program-play", script, "never looks like the song's green Weiter")
         self.assertNotIn("JSON.stringify(item)", script, "titles and notes never count")
+        css = (static / "css" / "media-dock.css").read_text(encoding="utf-8")
+        keys = re.search(r"\.media-dock button\.md-key, \.desktop-media button\.md-key \{([^}]*)\}", css).group(1)
+        self.assertIn("min-height: 52px", keys, "keys as high as the song dock's")
 
     def test_a_pdf_is_shown_as_it_is(self):
         def never(*_args):

@@ -13,6 +13,7 @@ applyBuildMigrations();
 loadProgramItems();
 loadProgramObsScenes();
 poll(refreshProgramState, 5000);
+startMediaDock();
 loadSongs().then(() => poll(refreshSongLive, 1500));
 loadFileBrowseAvailable();
 setInterval(updateProgramCue, 1000);

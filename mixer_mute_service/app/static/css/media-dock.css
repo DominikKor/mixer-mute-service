@@ -1,0 +1,112 @@
+/* Media dock (js/media-dock.js): what plays or is shown, one line each --
+     VIDEO  Spotlight  01_Video.mp4                -2:34  [⏮] [⏯] [‹‹10] [10››] [■]
+     ▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔ thin progress bar
+     DOKUMENT  Übersetzung  Predigt.pptx      Seite 3/12  [‹ Seite] [Seite ›] [■]
+   At the running program row it is the row's last line, the whole card wide
+   (the song dock hangs from the row's top edge, so both fit at once); under
+   the Desktop keys it is a block of its own (#desktop-media). The look is
+   the song dock's; its keys are a calm blue, its stop the stop keys' red
+   square. Every line has the same height, whatever it holds. */
+.program-table td.media-dock { grid-column: 1 / -1; order: 3; padding: 0; min-width: 0; container-type: inline-size; }
+.program-table td.media-dock::before { content: none; }
+.program-table tr.program-hidden td.media-dock { opacity: 1; filter: none; }
+.desktop-media { container-type: inline-size; margin-top: 12px; }
+.desktop-media[hidden] { display: none; }
+
+.media-dock-body, .desktop-media { display: grid; gap: 6px; min-width: 0; }
+.md-line {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "info time keys";
+  align-items: center; gap: 10px; min-width: 0; min-height: 68px; padding: 8px 8px 8px 12px; border-radius: 7px;
+  background: linear-gradient(to top, #0b0e11, #111519);
+  border: 1px solid #000;
+  box-shadow: inset 0 -7px 9px -7px rgba(0,0,0,.9), inset 0 1px 0 rgba(255,255,255,.03);
+}
+.md-info { grid-area: info; display: grid; gap: 7px; min-width: 0; }
+.md-head { display: flex; align-items: baseline; gap: 10px; min-width: 0; overflow: hidden; }
+.md-kind {
+  flex-shrink: 0; font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: #8fc2ff;
+}
+.md-title { flex-shrink: 1; min-width: 3em; font-size: 15px; font-weight: 700; color: #dfe5ec; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.md-sub { flex: 1 1 0; min-width: 0; font-size: 13px; font-weight: 600; color: #8a929d; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.md-progress { position: relative; height: 4px; border-radius: 2px; background: #1d2228; overflow: hidden; }
+.md-progress.none { visibility: hidden; }
+.md-fill {
+  position: absolute; inset: 0; transform-origin: left center; transform: scaleX(0);
+  background: linear-gradient(to right, #3b82d6, #6fb1ff); transition: transform .25s linear;
+}
+.md-line.paused .md-fill, .tile-media-bar.paused .md-fill { background: #d9a03b; }
+.md-line.ended .md-fill { background: #5c6570; }
+@media (prefers-reduced-motion: reduce) { .md-fill { transition: none; } }
+
+.md-time {
+  grid-area: time; min-width: 76px; text-align: right; white-space: nowrap;
+  font: 700 18px/1 var(--mono); color: var(--lcd-text, #c8f7d8); font-variant-numeric: tabular-nums;
+}
+.md-line.paused .md-time { color: #ffc861; }
+.md-line.ended .md-time, .md-line.unknown .md-time { color: #8a929d; font-size: 14px; }
+.md-doc .md-time, .md-image .md-time { font-size: 15px; }
+.md-old .md-time { min-width: 0; font-family: inherit; font-size: 13px; line-height: 1.2; color: #ffbf4d; white-space: normal; }
+
+.md-keys { grid-area: keys; display: flex; align-items: center; gap: 6px; }
+.media-dock button.md-key, .desktop-media button.md-key {
+  display: flex; align-items: center; justify-content: center; gap: 2px; min-width: 52px; min-height: 52px; padding: 0 8px;
+  font-size: 13px; font-weight: 800; letter-spacing: .04em; text-transform: uppercase;
+  color: #cfe3ff; border-color: #0d2a4d; background: linear-gradient(to bottom, #1d2a3b, #142030);
+}
+.media-dock button.md-toggle, .desktop-media button.md-toggle { min-width: 64px; }
+.media-dock button.md-page, .desktop-media button.md-page { min-width: 104px; gap: 4px; }
+.media-dock button.md-key:disabled, .desktop-media button.md-key:disabled {
+  color: #6f7783; border-color: #08090b; background: linear-gradient(to bottom, #22262c, #1a1d22);
+}
+/* Stop: the stop keys' red square (app.css .display-audio-stop), as large as the other keys */
+.media-dock button.md-stop, .desktop-media button.md-stop {
+  position: relative; width: 52px; padding: 0; margin-left: 4px; font-size: 0;
+  border-color: var(--stop-calm-border); background: var(--stop-calm-bg); box-shadow: var(--stop-calm-shadow);
+}
+.md-stop::after {
+  content: ""; position: absolute; left: 50%; top: 50%; width: 14px; height: 14px; margin: -7px 0 0 -7px; border-radius: 3px;
+  background: var(--stop-glyph); box-shadow: 0 0 6px rgba(255,255,255,.25);
+}
+.media-dock button.md-stop:active:not(:disabled), .desktop-media button.md-stop:active:not(:disabled) {
+  border-color: var(--stop-live-border); background: var(--stop-live-bg); box-shadow: var(--stop-key-shadow);
+}
+@media (hover: hover) {
+  .media-dock button.md-stop:hover:not(:disabled), .desktop-media button.md-stop:hover:not(:disabled) {
+    border-color: var(--stop-live-border); background: var(--stop-live-bg); box-shadow: var(--stop-key-shadow);
+  }
+}
+.md-stop:disabled::after { background: #9aa1ad; box-shadow: none; }
+
+/* Just appeared: no taps for MEDIA_GUARD_MS (media-dock.js), the keys fade in meanwhile. */
+.md-line.arming .md-key { animation: md-arm .6s ease-in backwards; }
+@keyframes md-arm { from { opacity: .3; } }
+@media (prefers-reduced-motion: reduce) { .md-line.arming .md-key { animation: none; } }
+/* Keys wait for the last press without the grey flash of a disabled key */
+.md-line.busy button.md-key:disabled { opacity: .85; cursor: progress; }
+
+/* A Desktop key that plays or shows something: a thin bar at its bottom. */
+.display-tile .tile-media-bar {
+  position: absolute; left: 10px; right: 10px; bottom: 3px; height: 3px; border-radius: 2px; overflow: hidden;
+  background: #1d2228; pointer-events: none;
+}
+
+/* Medium width (a half-width program, iPad portrait): the seek keys go. */
+@container (max-width: 760px) {
+  .md-line.md-player .md-seek { display: none; }
+}
+/* Narrow (a third, a stage column): two lines, the name and time on top,
+   the keys under them, the whole width. */
+@container (max-width: 520px) {
+  .md-line { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "info time" "keys keys"; row-gap: 8px; }
+  .md-keys { justify-content: flex-end; }
+  .md-line.md-player .md-seek { display: flex; }
+  .md-line.md-player .md-keys > .md-key:not(.md-stop) { flex: 1 1 0; }
+  .md-line.md-doc .md-keys > .md-page { flex: 1 1 0; }
+  .md-time { min-width: 0; }
+  .md-sub { display: none; }
+}
+@container (max-width: 340px) {
+  .md-line.md-player .md-seek { display: none; }
+  .md-page .md-key-text { display: none; }
+  .media-dock button.md-page, .desktop-media button.md-page { min-width: 52px; }
+}

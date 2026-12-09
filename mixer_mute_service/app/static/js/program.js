@@ -1144,7 +1144,7 @@ function renderProgramItems() {
   updateProgramCue();
   renderShortcuts();
   renderSongDock();   // js/song-dock.js: verse keys at the running row
-  renderDocDock();    // js/doc-dock.js: page keys for a document at the running row
+  renderMediaDock();  // js/media-dock.js: time, pause, pages and stop of what the running row plays or shows
 }
 
 // ---- Shortcuts (app/shortcuts.py) -------------------------------------------

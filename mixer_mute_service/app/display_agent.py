@@ -90,11 +90,14 @@ def _error_body(exc: urllib.error.HTTPError) -> Optional[dict]:
     return data if isinstance(data, dict) else None
 
 
-async def call(display_cfg, target_ip: str, path: str, payload: dict, timeout: float = 3.0) -> dict:
+async def call(display_cfg, target_ip: str, path: str, payload: dict, timeout: float = 3.0,
+               quiet: bool = False) -> dict:
     """POST ``payload`` to ``path`` on the agent at ``target_ip``.
 
     Returns the agent's JSON answer, or raises AgentError:
     503 not configured, 400 address not allowed, 502 refused or unreachable.
+    quiet: a refusal or no answer is logged at debug level only (a poll that
+    asks every few seconds, app/media.py).
     """
     token = agent_token(display_cfg)
     if not token:
@@ -106,9 +109,11 @@ async def call(display_cfg, target_ip: str, path: str, payload: dict, timeout: f
     try:
         return await asyncio.to_thread(_post, url, token, payload, timeout)
     except urllib.error.HTTPError as exc:
-        log.warning("Display agent %s refused %s: HTTP %s", target_ip, path, exc.code)
+        log.log(logging.DEBUG if quiet else logging.WARNING, "Display agent %s refused %s: HTTP %s",
+                target_ip, path, exc.code)
         raise AgentError("display agent rejected the request", 502,
                          agent_status=exc.code, body=_error_body(exc)) from exc
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
-        log.warning("Display agent %s unavailable for %s: %s", target_ip, path, exc)
+        log.log(logging.DEBUG if quiet else logging.WARNING, "Display agent %s unavailable for %s: %s",
+                target_ip, path, exc)
         raise AgentError("display agent unavailable", 502) from exc
