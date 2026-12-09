@@ -25,7 +25,7 @@ async function loadSongs() {
     for (const song of SONG_LIST) SONG_INDEX.set(song.id, song);
     SONG_LIVE_FULL = true;
   }
-  document.querySelectorAll(".song-picker").forEach(syncSongPicker);
+  document.querySelectorAll(".program-desktop").forEach(syncProgramDesktop);  // Liedtext steps: the song's label
   renderSongLive();
 }
 
@@ -555,31 +555,7 @@ $("new-song-form").addEventListener("submit", async event => {
   }
 });
 
-// ---- song choice: a button in the row, a search popover on <body> ----------
-
-function buildSongPicker(value) {
-  const wrap = document.createElement("div");
-  wrap.className = "song-picker";
-  const hidden = document.createElement("input");
-  hidden.type = "hidden";
-  hidden.dataset.programField = "song";
-  hidden.value = value || "";
-  const button = document.createElement("button");
-  button.type = "button";
-  button.className = "song-pick-btn";
-  wrap.append(hidden, button);
-  syncSongPicker(wrap);
-  return wrap;
-}
-
-function syncSongPicker(wrap) {
-  const id = wrap.querySelector('[data-program-field="song"]').value;
-  const song = SONG_INDEX.get(id);
-  const button = wrap.querySelector(".song-pick-btn");
-  button.classList.toggle("empty", !id);
-  button.textContent = id ? `♪ ${song ? songLabel(song) : id.replace(/\.(foil|pptx)$/i, "")}` : "♪ Lied wählen";
-  button.title = id ? (song ? `${songLabel(song)} · ${song.slide_count} Strophen/Refrains` : "Lied nicht in der geladenen Bibliothek") : "Lied aus der FoilPresenter-Bibliothek";
-}
+// ---- song choice: a search popover on <body> (a row's Liedtext step) --------
 
 let SONG_SEARCH = null;
 
@@ -701,18 +677,3 @@ function openSongSearch(anchor, onPick, allowNone = true, options = {}) {
   }
   input.focus();
 }
-
-onProgramEditors("click", event => {
-  const button = event.target.closest(".song-pick-btn");
-  if (!button) return;
-  const wrap = button.closest(".song-picker");
-  const row = button.closest("tr");
-  openSongSearch(button, song => {
-    const hidden = wrap.querySelector('[data-program-field="song"]');
-    hidden.value = song ? song.id : "";
-    syncSongPicker(wrap);
-    const title = row.querySelector('[data-program-field="title"]');
-    if (song && title && !title.value.trim()) title.value = song.title;
-    hidden.dispatchEvent(new Event("change", { bubbles: true }));
-  });
-});
