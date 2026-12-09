@@ -26,7 +26,7 @@ JS = STATIC / "js"
 HTML = (STATIC / "index.html").read_text(encoding="utf-8")
 CSS = (STATIC / "css" / "app.css").read_text(encoding="utf-8")
 SRC = {name: (JS / f"{name}.js").read_text(encoding="utf-8")
-       for name in ("dialogs", "program", "desktop", "songs", "cameras", "bible", "templates")}
+       for name in ("dialogs", "program", "desktop", "songs", "cameras", "bible", "templates", "controls", "core")}
 
 
 def function_body(source: str, name: str) -> str:
@@ -60,6 +60,7 @@ class HelperTest(unittest.TestCase):
         cls.js.eval(function_body(SRC["cameras"], "profileRestoreBody"))
         cls.js.eval(function_body(SRC["songs"], "songWithTitle"))
         cls.js.eval(function_body(SRC["program"], "programPersonNames"))
+        cls.js.eval(function_body(SRC["controls"], "companionButtonProblem"))
 
     def call(self, expression: str):
         return json.loads(self.js.eval(f"JSON.stringify({expression})"))
@@ -156,6 +157,15 @@ class HelperTest(unittest.TestCase):
         self.assertIsNone(self.call('songWithTitle("Neu") || null'))
 
 
+    def test_companion_key_problems(self):
+        full = {"label": "Mikro an", "category_id": "c1"}
+        self.assertIsNone(self.call(f'companionButtonProblem({json.dumps(full)}, "channel", "3") || null'))
+        self.assertEqual(self.call('companionButtonProblem({label: "", category_id: "c"}, "group", "Band").field'), "companion-button-name")
+        self.assertEqual(self.call('companionButtonProblem({label: "x", category_id: ""}, "group", "Band").field'), "companion-button-category")
+        problem = self.call('companionButtonProblem({label: "x", category_id: "c"}, "channel", "")')
+        self.assertEqual((problem["field"], problem["message"]), ("companion-button-target", "Bitte einen Kanal wählen."))
+        self.assertIn("Mute Gruppe", self.call('companionButtonProblem({label: "x", category_id: "c"}, "group", "").message'))
+
     def test_person_names_once_each(self):
         items = [{"person": "Anna"}, {"person": "anna"}, {"person": "Ben, Clara"}, {"person": "Dora und Emil"},
                  {"person": ""}, {}, {"person": "Zoe / Alex"}]
@@ -206,6 +216,23 @@ class WiringTest(unittest.TestCase):
         create = function_body(songs, "openNewSongDialog")
         self.assertIn("prefillTitle", create)
         self.assertIn("NEW_SONG.onCreated", songs)
+
+    def test_toasts_appear_above_modal_dialogs(self):
+        self.assertIn("placeToasts();", function_body(SRC["core"], "toast"))
+        body = function_body(SRC["dialogs"], "placeToasts")
+        self.assertIn(":modal", body)
+        self.assertIn('window.addEventListener("close", placeToasts, true);', SRC["dialogs"])
+
+    def test_steuerung_dialogs_check_before_sending(self):
+        save = function_body(SRC["controls"], "saveCompanionButton")
+        self.assertLess(save.index("companionButtonProblem("), save.index('api("POST", "/companion/buttons"'))
+        category = function_body(SRC["controls"], "saveCompanionCategory")
+        self.assertLess(category.index("setFieldError("), category.index('api("POST"'))
+
+    def test_bible_translation_removal_uses_the_shared_popup(self):
+        body = function_body(SRC["bible"], "deleteBibleTranslation")
+        self.assertIn("confirmDelete(anchor", body)
+        self.assertNotIn("window.confirm", SRC["bible"])
 
     def test_person_field_suggests_names(self):
         self.assertIn('<datalist id="program-persons">', HTML)

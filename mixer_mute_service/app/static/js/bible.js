@@ -729,8 +729,8 @@ async function importBibleTranslation() {
   $("bd-import").open = false;
 }
 
-async function deleteBibleTranslation(id) {
-  if (!window.confirm(`Übersetzung „${id}“ von diesem Dienst entfernen?`)) return;
+async function deleteBibleTranslation(id, anchor) {
+  if (!(await confirmDelete(anchor, `Übersetzung „${id}“ von diesem Dienst entfernen? Sie lässt sich mit „Übersetzung importieren…“ wieder einspielen.`, "Entfernen"))) return;
   const result = await api("DELETE", `/bible/translations/${encodeURIComponent(id)}`);
   if (!result.ok || result.data.ok === false) return bibleDialogError(reasonText(result.data.reason || "Nicht entfernt"));
   await loadBibleStatus();
@@ -855,7 +855,7 @@ function initBible() {
     const numbers = event.target.closest("[data-bd-numbers]");
     const overlay = event.target.closest("[data-bd-overlay]");
     if (choose) saveBibleSettings({ translation: choose.dataset.bdChoose });
-    else if (remove) deleteBibleTranslation(remove.dataset.bdDelete);
+    else if (remove) deleteBibleTranslation(remove.dataset.bdDelete, remove);
     else if (output) setBibleOutput(output.dataset.bdOut === "obs" ? "obs" : Number(output.dataset.bdOut), output.dataset.bdMode);
     else if (numbers) saveBibleSettings({ numbers: numbers.dataset.bdNumbers === "true" });
     else if (overlay) saveBibleSettings({ overlay: overlay.dataset.bdOverlay });

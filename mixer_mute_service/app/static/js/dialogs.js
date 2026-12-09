@@ -113,6 +113,8 @@ const REASON_TEXTS = [
   [/^person must be at most (\d+) characters$/i, m => `Person: höchstens ${m[1]} Zeichen.`],
   [/^template name must contain 1 to (\d+) characters$/i, m => `Bitte einen Namen für die Vorlage eingeben (höchstens ${m[1]} Zeichen).`],
   [/^name must contain 1 to (\d+) characters$/i, m => `Bitte einen Namen eingeben (höchstens ${m[1]} Zeichen).`],
+  [/^(?:category name|button label) must be 1 to (\d+) characters$/i, m => `Bitte einen Namen eingeben (höchstens ${m[1]} Zeichen).`],
+  [/^invalid control button target$/i, () => "Bitte ein Ziel für die Taste wählen."],
   [/no song library folder configured/i, () => "Der Ordner der Liederbibliothek ist noch nicht eingetragen: in der Liedanzeige unter „Einstellungen…“ eintragen."],
   [/a song file with this name already exists/i, () => "Ein Lied mit diesem Titel gibt es schon in der Bibliothek. Bitte den Titel ändern."],
   [/^path must be an absolute Windows path/i, () => "Pfad: vollständiger Windows-Pfad, z. B. C:\\Ordner\\Datei.png"],
@@ -200,3 +202,18 @@ function toastAction(message, actionLabel, action) {
     });
   });
 }
+
+// ---- Toasts above modal dialogs ---------------------------------------------------
+// An open modal dialog sits in the browser's top layer, above everything on
+// the page: a toast on the page would be hidden under it (and a refusal
+// toasted from a dialog never seen). While one is open the toast box lives
+// in it; when it closes, the box goes back to the page.
+function placeToasts() {
+  const wrap = $("toasts");
+  const modals = [...document.querySelectorAll("dialog[open]")].filter(dialog => {
+    try { return dialog.matches(":modal"); } catch (_) { return true; }
+  });
+  const target = modals.length ? modals[modals.length - 1] : document.body;
+  if (wrap.parentElement !== target) target.appendChild(wrap);
+}
+window.addEventListener("close", placeToasts, true);

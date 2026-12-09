@@ -404,11 +404,22 @@ async function loadCompanionButtons() {
 async function saveCompanionCategory(event) {
   event.preventDefault();
   const name = $("companion-category-name").value.trim();
+  if (!name) return setFieldError($("companion-category-name"), "Bitte einen Namen eingeben.");
   const result = await api("POST", "/companion/categories", { name });
-  if (!result.ok || result.data.ok === false) { toast(result.data.reason || `HTTP ${result.status}`, false); return; }
+  if (!result.ok || result.data.ok === false) { toast(reasonText(result.data.reason || `HTTP ${result.status}`), false); return; }
   $("companion-category-dialog").close();
   await loadCompanionButtons();
   toast(`Kategorie ${name} erstellt`, true);
+}
+
+// What is missing in a new Steuerung key, found before sending: {field, message} or null.
+function companionButtonProblem(body, kind, target) {
+  if (!body.label) return { field: "companion-button-name", message: "Bitte einen Namen eingeben." };
+  if (!body.category_id) return { field: "companion-button-category", message: "Bitte eine Kategorie wählen." };
+  if (!target) {
+    return { field: "companion-button-target", message: kind === "channel" ? "Bitte einen Kanal wählen." : kind === "group" ? "Bitte eine Mute Gruppe wählen." : "Bitte eine Taste wählen." };
+  }
+  return null;
 }
 
 async function saveCompanionButton(event) {
@@ -423,8 +434,10 @@ async function saveCompanionButton(event) {
     body.group = $("companion-button-target").value;
     body.operation = $("companion-button-operation").value;
   }
+  const problem = companionButtonProblem(body, kind, $("companion-button-target").value);
+  if (problem) return setFieldError($(problem.field), problem.message);
   const result = await api("POST", "/companion/buttons", body);
-  if (!result.ok || result.data.ok === false) { toast(result.data.reason || `HTTP ${result.status}`, false); return; }
+  if (!result.ok || result.data.ok === false) { toast(reasonText(result.data.reason || `HTTP ${result.status}`), false); return; }
   $("companion-button-dialog").close();
   await loadCompanionButtons();
   toast("Taste erstellt", true);
