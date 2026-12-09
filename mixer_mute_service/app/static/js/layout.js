@@ -31,14 +31,15 @@ const SECTION_ICONS = {
 const SECTION_ICON_DEFAULT = '<circle cx="12" cy="12" r="7.5"/>';
 const SECTION_FIXED = "program";        // the left column's section: never moved, never folded
 const SECTION_SPY_LINE_PX = 96;         // a section is "in view" once its top is above this line
-const SECTION_JUMP_QUIET_MS = 400;      // a jump's smooth scroll has ended after this long without a scroll step (or at scrollend)
+const SECTION_JUMP_GLIDE_MS = 280;      // a jump glides there this fast (the browser's own smooth scroll took 2 s and more over a long column)
+const SECTION_JUMP_QUIET_MS = 400;      // a jump's scroll has ended after this long without a scroll step (or at scrollend)
 const SECTION_JUMP_MAX_MS = 3000;       // ... or after this long at most
 const SECTION_JUMP_LEAVE_PX = 24;       // this far from where the jump ended, its key lets go
 
 let SECTION_DEFAULT_ORDER = [];         // the right column's sections as in index.html
 let SECTION_ORDER = [];                 // ... in the user's order
 const SECTION_PANELS = {};              // section -> its panel (they move: stage, order)
-const SECTION_JUMP = { pinned: null, until: 0, raf: 0, quiet: 0, at: null };
+const SECTION_JUMP = { pinned: null, until: 0, raf: 0, quiet: 0, at: null, glide: 0 };
 
 // The order of the right column from the saved prefs. Earlier versions kept
 // a gallery ({order, widths, ...} in sectionArrangement), rows of sections
@@ -268,6 +269,14 @@ function jumpToSection(section) {
   sectionJumpQuiet();
 }
 
+// The jump's scroll has ended: the spy takes over again.
+function sectionJumpEnd() {
+  if (!SECTION_JUMP.until) return;
+  clearTimeout(SECTION_JUMP.quiet);
+  SECTION_JUMP.until = 0;
+  syncSectionJump();
+}
+
 // The jump's scroll ends when no scroll step came for SECTION_JUMP_QUIET_MS.
 function sectionJumpQuiet() {
   clearTimeout(SECTION_JUMP.quiet);
@@ -288,7 +297,33 @@ function revealSection(section, smooth = true, block = "start") {
   }
   want = Math.max(0, Math.min(Math.round(want), box.scrollHeight - box.clientHeight));
   const reduce = typeof stageReducedMotion === "function" && stageReducedMotion();
-  box.scrollTo({ top: want, behavior: smooth && !reduce ? "smooth" : "auto" });
+  stopSectionGlide();
+  if (smooth && !reduce) glideSections(box, want);
+  else box.scrollTo({ top: want, behavior: "auto" });
+}
+
+// A short glide of our own (ease-out, SECTION_JUMP_GLIDE_MS) instead of the
+// browser's smooth scroll, whose speed is the browser's: over a long column
+// it took more than 2 s. At its end the jump ends (the key stays lit for
+// the section it went to); a scroll by hand stops it (initSectionSpy).
+function glideSections(box, top) {
+  const from = box.scrollTop, distance = top - from;
+  if (Math.abs(distance) < 1) { sectionJumpEnd(); return; }
+  let start = null;
+  const step = now => {
+    if (start === null) start = now;
+    const t = Math.min(1, (now - start) / SECTION_JUMP_GLIDE_MS);
+    box.scrollTop = from + distance * (1 - (1 - t) ** 3);
+    if (t < 1) { SECTION_JUMP.glide = requestAnimationFrame(step); return; }
+    SECTION_JUMP.glide = 0;
+    sectionJumpEnd();
+  };
+  SECTION_JUMP.glide = requestAnimationFrame(step);
+}
+
+function stopSectionGlide() {
+  if (SECTION_JUMP.glide) cancelAnimationFrame(SECTION_JUMP.glide);
+  SECTION_JUMP.glide = 0;
 }
 
 function markSectionJump(active) {
@@ -340,7 +375,10 @@ function initSectionSpy() {
     SECTION_JUMP.raf = requestAnimationFrame(() => { SECTION_JUMP.raf = 0; syncSectionJump(); });
   }, { passive: true });
   // Scrolling by hand ends the pin of the last jump.
-  const manual = () => { SECTION_JUMP.pinned = null; SECTION_JUMP.until = 0; SECTION_JUMP.at = null; clearTimeout(SECTION_JUMP.quiet); };
+  const manual = () => {
+    stopSectionGlide();
+    SECTION_JUMP.pinned = null; SECTION_JUMP.until = 0; SECTION_JUMP.at = null; clearTimeout(SECTION_JUMP.quiet);
+  };
   box.addEventListener("wheel", manual, { passive: true });
   // A press on the column itself, not on a section: its scroll bar.
   box.addEventListener("pointerdown", event => { if (event.target === box) manual(); });
@@ -348,13 +386,9 @@ function initSectionSpy() {
   box.addEventListener("keydown", event => {
     if (["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", " "].includes(event.key)) manual();
   });
-  // Where the browser says so, the jump's scroll ends at once.
-  box.addEventListener("scrollend", () => {
-    if (!SECTION_JUMP.until) return;
-    clearTimeout(SECTION_JUMP.quiet);
-    SECTION_JUMP.until = 0;
-    syncSectionJump();
-  });
+  // Where the browser says so, the jump's scroll ends at once (not between
+  // the steps of our own glide: it ends the jump itself).
+  box.addEventListener("scrollend", () => { if (!SECTION_JUMP.glide) sectionJumpEnd(); });
   new ResizeObserver(() => syncSectionJump()).observe(box);
   setTimeout(syncSectionJump, 1000);   // once the first contents are in
 }

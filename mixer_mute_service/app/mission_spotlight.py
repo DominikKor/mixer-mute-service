@@ -34,7 +34,7 @@ from .jsonstore import read_json, write_json_atomic
 log = logging.getLogger("mixer.mission_spotlight")
 MAX_FOLDER = 260
 _CONTROL_RE = re.compile(r"[\x00-\x1f\x7f]")
-NO_FOLDER_REASON = "Mission Spotlight: noch kein Ordner festgelegt (Desktop-Taste bearbeiten → Mission Spotlight → Ordner…)"
+NO_FOLDER_REASON = "Mission Spotlight: noch kein Ordner festgelegt (Action-Taste bearbeiten → Mission Spotlight → Ordner…)"
 
 
 def quarter_and_week(today: Optional[date] = None) -> tuple[int, int]:

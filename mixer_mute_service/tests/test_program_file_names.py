@@ -209,11 +209,11 @@ class ProgramFileNameTests(unittest.TestCase):
             self.assertEqual(r.status_code, 200, r.text)
             self.assertEqual(len(r.json()["warnings"]), 5)
             reasons = " | ".join(w["reason"] for w in r.json()["warnings"])
-            self.assertIn("Desktop-Taste „logo“ mehrdeutig (2 passen)", reasons)
+            self.assertIn("Action-Taste „logo“ mehrdeutig (2 passen)", reasons)
             self.assertIn("Licht „Gibt es nicht“ nicht gefunden", reasons)
             self.assertIn("Mute-Gruppe „Gibt es nicht“ nicht gefunden", reasons)
             self.assertIn("Lied „Gibt es nicht“ nicht gefunden", reasons)
-            self.assertEqual({w["kind"] for w in r.json()["warnings"]}, {"Licht", "Desktop-Taste", "Lied", "Mute-Gruppe"})
+            self.assertEqual({w["kind"] for w in r.json()["warnings"]}, {"Licht", "Action-Taste", "Lied", "Mute-Gruppe"})
             self.assertEqual(r.json()["warnings"][0]["title"], "Predigt")
             now = client.get("/program/items").json()[0]
             self.assertEqual((now["desktop"], now["light"], now["song"], now["group"]), (["qr"], None, None, ""))

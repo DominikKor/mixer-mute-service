@@ -187,21 +187,28 @@ class SectionBehaviourTests(unittest.TestCase):
     """layout.js and stage.js functions as they are, on a fake DOM."""
 
     REAL = (("layout.js", ("jumpToSection", "resetSectionOrder", "saveSectionOrder", "sectionHome",
-                           "sectionPanelsInOrder", "syncSectionJump", "sectionInView")),
+                           "sectionPanelsInOrder", "syncSectionJump", "sectionInView",
+                           "glideSections", "stopSectionGlide", "sectionJumpEnd")),
             ("stage.js", ("stagePlace", "placeStagePanels")))
 
     def setUp(self):
         parts = [FAKE_DOM]
         layout = LAYOUT_JS.read_text(encoding="utf-8")
         parts += [re.search(rf"const {name} = .*?;", layout).group(0)
-                  for name in ("SECTION_FIXED", "SECTION_SPY_LINE_PX", "SECTION_JUMP_MAX_MS", "SECTION_JUMP_LEAVE_PX")]
+                  for name in ("SECTION_FIXED", "SECTION_SPY_LINE_PX", "SECTION_JUMP_MAX_MS", "SECTION_JUMP_LEAVE_PX",
+                               "SECTION_JUMP_GLIDE_MS")]
         for file, functions in self.REAL:
             source = (STATIC / "js" / file).read_text(encoding="utf-8")
             parts += [re.search(rf"\nfunction {name}\(.*?\n\}}\n", source, re.S).group(0) for name in functions]
         parts.append("""
 const STAGE = { on: false, order: [] };
-const SECTION_JUMP = { pinned: null, until: 0, raf: 0, quiet: 0, at: null };
+const SECTION_JUMP = { pinned: null, until: 0, raf: 0, quiet: 0, at: null, glide: 0 };
 const SECTION_PANELS = {};
+function clearTimeout() {}
+const FRAMES = new Map(); let FRAME_ID = 0;
+function requestAnimationFrame(f) { FRAMES.set(++FRAME_ID, f); return FRAME_ID; }
+function cancelAnimationFrame(id) { FRAMES.delete(id); }
+function frame(t) { const due = [...FRAMES.values()]; FRAMES.clear(); due.forEach(f => f(t)); }
 let SECTION_DEFAULT_ORDER = ["desktop", "cameras", "channels"];
 let SECTION_ORDER = [...SECTION_DEFAULT_ORDER];
 for (const s of ["program", ...SECTION_DEFAULT_ORDER]) SECTION_PANELS[s] = new El(s + "-panel", s);
@@ -278,6 +285,35 @@ function spyAt(y) { box.scrollTop = y; place(); CALLS.length = 0; syncSectionJum
         self.js.eval('SECTION_JUMP.pinned = "channels"; SECTION_JUMP.until = 5000; NOW = 100')
         self.assertEqual(self.call("spyAt(300)"), "channels")   # still gliding past cameras
         self.assertIsNone(self.call("SECTION_JUMP.at"))         # its end is not yet known
+
+
+    def test_a_jump_glides_there_quickly_and_ends_lit(self):
+        # Our own short glide, not the browser's smooth scroll (2 s and more).
+        glide = self.call("SECTION_JUMP_GLIDE_MS")
+        self.assertGreaterEqual(glide, 200)
+        self.assertLessEqual(glide, 350)
+        self.spy_setup()
+        # The panels' rects follow the column's scroll, as in a browser.
+        self.js.eval('let ST = 0; Object.defineProperty(box, "scrollTop", { get: () => ST, set: v => { ST = v; place(); } });'
+                     'SECTION_JUMP.pinned = "channels"; SECTION_JUMP.until = 5000; glideSections(box, 800); frame(1000)')
+        self.assertEqual(self.call("box.scrollTop"), 0)
+        self.js.eval(f"frame(1000 + {glide} / 2)")
+        self.assertGreater(self.call("box.scrollTop"), 400)       # ease-out: most of the way at half time
+        self.assertLess(self.call("box.scrollTop"), 800)
+        self.assertEqual(self.call("SECTION_JUMP.until"), 5000)    # still gliding: the key stays pinned
+        self.js.eval(f"CALLS.length = 0; frame(1000 + {glide})")
+        self.assertEqual(self.call("box.scrollTop"), 800)
+        self.assertEqual(self.call("[SECTION_JUMP.until, SECTION_JUMP.glide]"), [0, 0])
+        self.assertEqual(self.call("CALLS"), [["mark", "channels"]])  # ended: its key stays lit
+        self.assertEqual(self.call("FRAMES.size"), 0)
+
+    def test_a_hand_scroll_stops_the_glide(self):
+        self.spy_setup()
+        self.js.eval('SECTION_JUMP.until = 5000; glideSections(box, 800); frame(0); frame(50); stopSectionGlide()')
+        top = self.call("box.scrollTop")
+        self.js.eval("frame(400)")
+        self.assertEqual(self.call("box.scrollTop"), top)
+        self.assertEqual(self.call("FRAMES.size"), 0)
 
 
 class TwoColumnPageTests(unittest.TestCase):
