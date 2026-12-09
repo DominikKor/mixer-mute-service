@@ -113,7 +113,7 @@ class ServiceTests(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(answer["ok"])
             shown = before.shows()[-1]
             self.assertEqual((shown["text"], "subtitle" in shown, "layout" in shown), ("Lied", False, True))
-            self.assertEqual(service.agent_memory[(IP, "song_level")][0], 1)
+            self.assertEqual(service.agent_memory[(IP, "song_level")][0], 2)   # no number (and no further monitors)
             await songs.song_next(request)
             await songs.show_slide(request, "a.foil", 0)
         self.assertIn("layout", before.shows()[-2])                              # lyrics keep their layout

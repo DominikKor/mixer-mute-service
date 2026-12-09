@@ -33,7 +33,12 @@ POST /songs/hide                  close the song window
 POST /songs/create                a new song: written as .foil into the library
 
 Screens: the lyrics go to one or more screens at once ("targets": one PC
-and monitor each, at most one per PC: a display agent has one song window).
+each, at most one per PC: a display agent has one song window), on one or
+several of that PC's monitors ("monitor", or "monitors": the same slide on
+each, in a window per monitor, laid out for that monitor's size: one text
+size per song and monitor). A display agent from before several song
+monitors refuses them (400): it gets its first monitor only (remembered as
+its /song form, below), and the screen says so ("note").
 Every show, blank and hide is queued for all of them at once (ScreenSender:
 in order, 1 s timeout); a step waits only for the screens that answer,
 never for one that is down, which keeps only the newest slide and gets it
@@ -75,9 +80,9 @@ from typing import List, Literal, Optional, Tuple
 
 from fastapi import APIRouter, Body, Request
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field, ValidationError, field_validator, model_validator
+from pydantic import BaseModel, Field, ValidationError, field_validator, model_serializer, model_validator
 
-from . import display_agent
+from . import agent_features, display_agent
 from . import slide_layout as layout_engine
 from .display_agent import AgentError
 from .foil import FoilError, build_foil, parse_foil, song_file_name
@@ -123,10 +128,18 @@ DEFAULT_SONG_PC = "192.168.188.11"
 MAX_SONG_SCREENS = 4
 
 
+MAX_SONG_MONITORS = 4   # monitors of one PC (the settings' monitor keys 1 to 4)
+SONG_MONITORS_FEATURE = "song_monitors"   # the display agent's /info "features"
+
+
 class SongTarget(BaseModel):
-    """One screen the lyrics are shown on: a PC's display agent and its monitor."""
+    """One screen the lyrics are shown on: a PC's display agent and its
+    monitor, or several of its monitors (the same slide on each). Empty
+    "monitors" means just "monitor"; otherwise the sorted list, and
+    "monitor" is its first."""
     ip: str
     monitor: int = Field(2, ge=1, le=8)
+    monitors: List[int] = Field(default_factory=list, max_length=MAX_SONG_MONITORS)
 
     @field_validator("ip")
     @classmethod
@@ -134,6 +147,31 @@ class SongTarget(BaseModel):
         if not display_agent.allowed_target(value):
             raise ValueError("ip must be a LAN address of a PC with the display service")
         return value
+
+    @field_validator("monitors")
+    @classmethod
+    def _monitors(cls, value: List[int]) -> List[int]:
+        if any(type(m) is not int or not 1 <= m <= 8 for m in value):
+            raise ValueError("monitors must be 1 to 8")
+        return sorted(set(value))
+
+    @model_validator(mode="after")
+    def _first_monitor(self):
+        if len(self.monitors) == 1:
+            self.monitor, self.monitors = self.monitors[0], []
+        elif self.monitors:
+            self.monitor = self.monitors[0]
+        return self
+
+    @model_serializer(mode="wrap")
+    def _dump(self, handler):
+        data = handler(self)
+        if not self.monitors:   # one monitor: stored and answered as before
+            data.pop("monitors", None)
+        return data
+
+    def all_monitors(self) -> List[int]:
+        return list(self.monitors) or [self.monitor]
 
 
 def clean_targets(targets: list) -> list:
@@ -191,6 +229,12 @@ class SongSettings(BaseModel):
             raise ValueError("one screen per PC (a PC shows one song window)")
         self.monitor = self.targets[0].monitor
         return self
+
+    def displays(self) -> List[SongTarget]:
+        """Every monitor the lyrics go to, as (PC, monitor), in the order of
+        the targets: what the song is laid out for (one layout each)."""
+        return [SongTarget(ip=target.ip, monitor=monitor) for target in self.targets
+                for monitor in target.all_monitors()]
 
     @field_validator("library_path")
     @classmethod
@@ -293,8 +337,13 @@ class SongService:
             sender = self.senders.get(target.ip)
             entry = {"ip": target.ip, "monitor": target.monitor,
                      "ok": sender.up if sender is not None and sender.tried else None}
+            if target.monitors:
+                entry["monitors"] = list(target.monitors)
             if entry["ok"] is False:
                 entry["reason"] = sender.reason
+            if target.monitors and (_remembered(self.agent_memory, target.ip, "song_level") or 0) >= LEVEL_ONE_MONITOR:
+                # An agent from before several song monitors: its first one only.
+                entry["note"] = f"nur Monitor {target.monitor} (Anzeige-Dienst zu alt: UPDATE)"
             screens.append(entry)
         return screens
 
@@ -366,7 +415,7 @@ class SongService:
                            [slide["text"] for slide in song.get("slides", [])],
                            settings.title_slide, settings.show_title, settings.show_copyright,
                            settings.show_next_preview, settings.font, settings.font_size, settings.fullscreen,
-                           [[t.ip, t.monitor] for t in settings.targets]], ensure_ascii=False)
+                           [[t.ip, t.monitor] for t in settings.displays()]], ensure_ascii=False)
 
     def layout_inputs(self, song: dict, settings: "SongSettings") -> list:
         """The slides to lay out (title/copyright rows on the first lyrics
@@ -400,8 +449,9 @@ class SongService:
 
     def slide_payload(self, song_id: str, slide: int, screen: int = 0) -> dict:
         """The /song request of a slide for one screen (index into the
-        targets): with "layout" (lines and size to draw) where that screen's
-        display agent measured the font."""
+        settings' displays(): each monitor of each target): with "layout"
+        (lines and size to draw) where that screen's display agent measured
+        the font."""
         s = self.settings
         slides = self.slides(song_id)
         text, title, copyright = self._slide_parts(song_id, slide)
@@ -459,22 +509,35 @@ MAX_METRICS_CHARS = 4000
 
 def song_payload_levels(payload: dict) -> list:
     """The /song request in the forms the display agent versions take,
-    newest first: as it is; without "subtitle" (the song's number on the
-    title slide: agents from before it show the title alone); also without
-    "layout" (agents from before the service's layout: they fit the slide
-    themselves); also without the next-slide preview and text alignment (the
-    oldest). A slide without a number has the same first two forms."""
-    without_subtitle = {k: v for k, v in payload.items() if k != "subtitle"}
+    newest first: as it is; without "mirrors" (the further monitors: agents
+    from before several song monitors show the first one only); also
+    without "subtitle" (the song's number on the title slide: agents from
+    before it show the title alone); also without "layout" (agents from
+    before the service's layout: they fit the slide themselves); also
+    without the next-slide preview and text alignment (the oldest). Forms
+    that are the same (no mirrors, no number) are skipped when sending."""
+    one_monitor = {k: v for k, v in payload.items() if k != "mirrors"}
+    without_subtitle = {k: v for k, v in one_monitor.items() if k != "subtitle"}
     without_layout = {k: v for k, v in without_subtitle.items() if k != "layout"}
     oldest = {k: v for k, v in without_layout.items() if k != "next"}
     if isinstance(oldest.get("style"), dict):
         oldest["style"] = {k: v for k, v in oldest["style"].items() if k != "align"}
-    return [payload, without_subtitle, without_layout, oldest]
+    return [payload, one_monitor, without_subtitle, without_layout, oldest]
+
+
+def without_layouts(payload: dict) -> dict:
+    """The request without any layout (also its further monitors'): the agent fits the slide itself."""
+    plain = {k: v for k, v in payload.items() if k != "layout"}
+    if isinstance(plain.get("mirrors"), list):
+        plain["mirrors"] = [{k: v for k, v in mirror.items() if k != "layout"} for mirror in plain["mirrors"]]
+    return plain
 
 
 # The forms of song_payload_levels(): what an agent that refused the one before gets.
-LEVEL_WITHOUT_LAYOUT = 2
-LEVEL_NAMES = {1: "without the song number", 2: "without the layout", 3: "without preview/alignment"}
+LEVEL_ONE_MONITOR = 1
+LEVEL_WITHOUT_LAYOUT = 3
+LEVEL_NAMES = {1: "on its first monitor only (no further song monitors)", 2: "without the song number",
+               3: "without the layout", 4: "without preview/alignment"}
 
 
 def _remembered(memory: dict, ip: str, what: str, seconds: float = AGENT_MEMORY_SECONDS):
@@ -507,11 +570,12 @@ def note_agent(memory: dict, ip: str, answer) -> None:
             memory[(ip, "generation")] = (generation, now)
             log.info("Display agent %s (re)started: asking it for everything it can do again", ip)
         memory[(ip, "started_at")] = (started, now)
-    window = answer.get("window")
-    if (isinstance(window, list) and len(window) == 3
-            and all(isinstance(v, int) and not isinstance(v, bool) for v in window)):
-        monitor, width, height = window
-        memory[(ip, "window", monitor)] = ((width, height), now)
+    windows = answer.get("windows") if isinstance(answer.get("windows"), list) else []
+    for window in [answer.get("window"), *windows[:MAX_SONG_MONITORS]]:   # the further monitors' too
+        if (isinstance(window, list) and len(window) == 3
+                and all(isinstance(v, int) and not isinstance(v, bool) for v in window)):
+            monitor, width, height = window
+            memory[(ip, "window", monitor)] = ((width, height), now)
 
 
 def _valid_metrics(answer, asked: str) -> bool:
@@ -607,7 +671,7 @@ async def plan_layout(request: Request, song_id: str, song: dict, settings: "Son
     service: SongService = request.app.state.songs
     inputs = service.layout_inputs(song, settings)
     chars = set("".join(slide.text for slide in inputs)) | {" "}
-    found = await asyncio.gather(*(_screen_for(request, t, settings, chars) for t in settings.targets))
+    found = await asyncio.gather(*(_screen_for(request, t, settings, chars) for t in settings.displays()))
     inputs_key = SongService._inputs_key(song_id, song, settings)
     metrics_key = [(source, screen.width, screen.height, len(screen.metrics.widths)) for screen, source in found]
     if known is not None and known["inputs"] == inputs_key and known["metrics"] == metrics_key:
@@ -738,27 +802,30 @@ async def _agent_call(cfg, target: str, path: str, payload: dict, timeout: float
         # form, remembered, so the next slides go there in one request.
         levels = song_payload_levels(payload)
         level = _remembered(memory, target, "song_level") or 0
+        body = levels[level]
         while True:
             try:
-                answer = await display_agent.call(cfg, target, path, levels[level], timeout)
+                answer = await display_agent.call(cfg, target, path, body, timeout)
                 note_agent(memory, target, answer)
                 return answer, 200
             except AgentError as exc:
-                if exc.agent_status == 422 and "layout" in levels[level]:
+                plain = without_layouts(body)
+                if exc.agent_status == 422 and plain != body:
                     # A current agent refuses a value (a layout it cannot
                     # draw?): this slide once more without the layout (the
-                    # agent fits it itself) rather than a dark screen sent
-                    # again and again. Not remembered: the next slide has
-                    # its own layout.
+                    # agent fits it itself, on every monitor) rather than a
+                    # dark screen sent again and again. Not remembered: the
+                    # next slide has its own layout.
                     log.warning("Display agent %s refused the song request (%s); sending this slide without "
                                 "the layout", target, (exc.body or {}).get("reason") or exc.reason)
-                    level = LEVEL_WITHOUT_LAYOUT
+                    body = plain
                     continue
                 # 400: a field this agent does not know (an older version).
-                following = next((n for n in range(level + 1, len(levels)) if levels[n] != levels[level]), None)
+                following = next((n for n in range(level + 1, len(levels)) if levels[n] != body), None)
                 if exc.agent_status != 400 or following is None:
                     raise
                 level = following
+                body = levels[level]
                 memory[(target, "song_level")] = (level, time.monotonic())
                 log.warning("Display agent %s refused the song request (old version?); sending it %s", target,
                             LEVEL_NAMES[level])
@@ -882,6 +949,25 @@ def _for_screen(payload: dict, target: SongTarget) -> dict:
     return payload if payload["action"] == "hide" else {**payload, "monitor": target.monitor}
 
 
+def screen_bodies(settings: "SongSettings", payload) -> dict:
+    """Each PC's /song request: its first monitor's (its layout, its
+    monitor) and, with several monitors, "mirrors": the same slide on each
+    further monitor, with that monitor's own layout. payload: one request
+    for every monitor, or a function (index into settings.displays() ->
+    that monitor's request)."""
+    bodies, index = {}, 0
+    for target in settings.targets:
+        monitors = target.all_monitors()
+        own = [payload(index + n) if callable(payload) else payload for n in range(len(monitors))]
+        index += len(monitors)
+        body = _for_screen(own[0], SongTarget(ip=target.ip, monitor=monitors[0]))
+        if len(monitors) > 1 and body["action"] != "hide":
+            body["mirrors"] = [{"monitor": monitor, **({"layout": request["layout"]} if "layout" in request else {})}
+                               for monitor, request in zip(monitors[1:], own[1:])]
+        bodies[target.ip] = body
+    return bodies
+
+
 async def _step(request: Request, plan):
     """One show/blank/hide on every screen. ``plan(service)`` runs under the
     lock (a coroutine: awaited) and returns (payload, new live state, log
@@ -907,9 +993,8 @@ async def _step(request: Request, plan):
         targets = list(service.settings.targets)
         senders = {target.ip: service.sender(target.ip) for target in targets}
         up = [target.ip for target in targets if senders[target.ip].up]
-        # Each screen's own request (its layout, its monitor).
-        bodies = {target.ip: _for_screen(payload(index) if callable(payload) else payload, target)
-                  for index, target in enumerate(targets)}
+        # Each screen's own request (its layout, its monitor, its further monitors).
+        bodies = screen_bodies(service.settings, payload)
         futures = {target.ip: senders[target.ip].submit(seq, cfg, bodies[target.ip]) for target in targets}
         service.live, service.live_seq = live, seq
     waited = [futures[ip] for ip in (up or futures)]
@@ -922,6 +1007,8 @@ async def _step(request: Request, plan):
         else:   # down (not waited for) or still busy
             ok, result, status = False, {"ok": False, "reason": senders[target.ip].reason or UNREACHABLE}, 502
         entry = {"ip": target.ip, "monitor": target.monitor, "ok": ok}
+        if target.monitors:
+            entry["monitors"] = list(target.monitors)
         if not ok:
             entry["reason"] = result.get("reason") or f"HTTP {status}"
             failure = failure or (result, status)
@@ -1037,7 +1124,17 @@ async def set_song_settings(request: Request, body: dict = Body(...)):
     await relayout_live(request)
     if settings != before:
         await resend_live(request)
-    return {"ok": True, "settings": settings.model_dump()}
+    answer = {"ok": True, "settings": settings.model_dump()}
+    warnings = []
+    for target in settings.targets:
+        if target.monitors:
+            # Several monitors need an agent that knows them; an older one shows the first.
+            reason = await agent_features.missing_reason(request, target.ip, SONG_MONITORS_FEATURE)
+            if reason:
+                warnings.append(f"{reason} Bis dahin nur Monitor {target.monitor}.")
+    if warnings:
+        answer["warnings"] = warnings
+    return answer
 
 
 async def resend_live(request: Request) -> None:
@@ -1051,9 +1148,8 @@ async def resend_live(request: Request) -> None:
                 or not 0 <= live["slide"] < len(service.slides(live["song_id"]))):
             return None
         _, confirmed_live, bodies = service.confirmed
-        targets = service.settings.targets
-        fresh = {target.ip: _for_screen(service.slide_payload(live["song_id"], live["slide"], index), target)
-                 for index, target in enumerate(targets)}
+        fresh = screen_bodies(service.settings,
+                              lambda index: service.slide_payload(live["song_id"], live["slide"], index))
         if confirmed_live == live and fresh == bodies:
             return None
         return _plan_show(request, service, live["song_id"], live["slide"])

@@ -185,6 +185,8 @@ async function act(method, path, body, label, options) {
   const ok = r.ok && r.data.ok !== false;
   if (ok) {
     toast(`${label}: ausgeführt`, true);
+    // Done, but not quite as set up (e.g. on one monitor of several: an older display agent).
+    if (r.data.warning) toast(`${label}: ${r.data.warning}`, false);
   } else {
     const reason = r.data.reason || `HTTP ${r.status}`;
     const extra = r.data.age_seconds !== undefined ? ` (age ${r.data.age_seconds}s)` : "";

@@ -81,6 +81,7 @@ ABLAUF: Tuple[Tuple[str, str, Tuple[str, ...], Tuple[str, ...]], ...] = (
     ("klaviermusik", "Klaviermusik zum Ausklang", ("klaviermusik",), ("klavier", "ausklang", "nachspiel")),
 )
 POINT_IDS = {point[0] for point in ABLAUF if point[3] != (_SONG,)}
+PLANNER_SOURCE_RE = re.compile(r"planner:[a-z0-9]{1,120}\Z")
 # Extra people in the Bibelgespräch: which group they lead.
 _GROUP_LABELS = {"bibelgespraechjugend": "Jugend", "kindersabbatschule": "Kinder"}
 _DATE_RE = re.compile(r"(20\d\d)-?(\d\d)-?(\d\d)")
@@ -105,6 +106,10 @@ class PlannerPage(HTMLParser):
         self._service_details = None
         self._person = ""
         self._row_fields = []
+        self.sources = []
+        self._column = 0
+        self._duty = ""
+        self._has_person = False
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -118,6 +123,11 @@ class PlannerPage(HTMLParser):
             self._service_row = True
             self._person = ""
             self._row_fields = []
+            self._column = 0
+            self._duty = ""
+            self._has_person = False
+        elif tag == "td" and self._service_row:
+            self._column += 1
         elif tag == "details" and self._service_row and "service-manual-inline" in attrs.get("class", "").split():
             self._service_details = {}
         elif tag == "form":
@@ -126,6 +136,7 @@ class PlannerPage(HTMLParser):
             name = attrs.get("name")
             if self._service_row and name == "person" and attrs.get("form") == "service-assignments":
                 self._person = attrs.get("value", "")
+                self._has_person = True
             elif self._service_details is not None and name in ("manual_field", "manual_value"):
                 self._service_details[name] = attrs.get("value", "")
             elif self._pdf_form and name == "csrf_token":
@@ -136,6 +147,8 @@ class PlannerPage(HTMLParser):
     def handle_data(self, data):
         if self._option is not None:
             self._option[1] += data
+        if self._service_row and self._column == 1:
+            self._duty += data
 
     def handle_endtag(self, tag):
         if tag == "option" and self._option is not None:
@@ -153,6 +166,12 @@ class PlannerPage(HTMLParser):
             self._row_fields.append(self._service_details)
             self._service_details = None
         elif tag == "tr" and self._service_row:
+            duty = _clean(self._duty)
+            if self._has_person and duty:
+                source_id = "planner:" + _key(duty)
+                if not PLANNER_SOURCE_RE.fullmatch(source_id) or any(source["id"] == source_id for source in self.sources):
+                    raise PlannerImportError("Dienst in der PrivatePlanner-Tagesübersicht nicht eindeutig")
+                self.sources.append({"id": source_id, "title": duty, "person": _clean(self._person)[:MAX_PERSON]})
             for entry in self._row_fields:
                 key = _key(entry.get("manual_field", ""))
                 manual = _clean(entry.get("manual_value", ""))
@@ -232,7 +251,7 @@ def planner_fields(day: date):
         raise PlannerImportError("Der gewählte Gottesdienst konnte im PrivatePlanner nicht geöffnet werden")
     if not page.fields:
         raise PlannerImportError("Keine Ablauf-Felder in der PrivatePlanner-Tagesübersicht gefunden")
-    return page.fields
+    return {**page.fields, "__sources": page.sources}
 
 
 def _key(text: str) -> str:
@@ -304,7 +323,7 @@ def _row_score(point_id: str, title: str) -> int:
     return 5 if any(k in title for k in keywords[1:]) else 0
 
 
-def assign_persons(rows: List[dict], persons: List[dict]) -> Tuple[List[dict], List[dict]]:
+def assign_persons(rows: List[dict], persons: List[dict], mapping: Optional[Dict[int, str]] = None) -> Tuple[List[dict], List[dict]]:
     """Put the persons of the PDF into the template rows.
 
     persons: [{"id": point id, "person": name}] in the order of the service.
@@ -314,8 +333,12 @@ def assign_persons(rows: List[dict], persons: List[dict]) -> Tuple[List[dict], L
     left out. Returns the rows (copies; "_point" marks the row a point found)
     and the points with a name that found no row.
     """
+    mapping = mapping or {}
+    chosen = {point for point in mapping.values() if point}
+    by_id = {person["id"]: person for person in persons}
     candidates = [i for i, row in enumerate(rows)
-                  if not row.get("song_slot") and not is_spotlight_title(row["title"])]
+                  if i not in mapping and not row.get("song_slot") and not is_spotlight_title(row["title"])]
+    persons = [person for person in persons if person["id"] in POINT_IDS]
     n, m = len(persons), len(candidates)
     score = [[_row_score(p["id"], rows[i]["title"]) for i in candidates] for p in persons]
     best = [[0] * (m + 1) for _ in range(n + 1)]
@@ -324,6 +347,10 @@ def assign_persons(rows: List[dict], persons: List[dict]) -> Tuple[List[dict], L
             take = score[a][b] + best[a + 1][b + 1] if score[a][b] else 0
             best[a][b] = max(take, best[a + 1][b], best[a][b + 1])
     result = [dict(row) for row in rows]
+    for index, point in mapping.items():
+        if point and point in by_id:
+            result[index]["_point"] = point
+            result[index]["person"] = by_id[point]["person"]
     unassigned = []
     a = b = 0
     while a < n:
@@ -335,27 +362,31 @@ def assign_persons(rows: List[dict], persons: List[dict]) -> Tuple[List[dict], L
         elif b < m and best[a][b] == best[a][b + 1]:
             b += 1
         else:
-            if persons[a]["person"]:
+            if persons[a]["person"] and persons[a]["id"] not in chosen:
                 unassigned.append(persons[a])
             a += 1
     return result, unassigned
 
 
 def validated_persons(value) -> List[dict]:
-    if not isinstance(value, list) or len(value) > len(POINT_IDS):
+    if not isinstance(value, list) or len(value) > len(POINT_IDS) + 100:
         raise PdfImportError("persons must be a list of {id, person}")
     result = []
     for entry in value:
-        if (not isinstance(entry, dict) or entry.get("id") not in POINT_IDS
+        if (not isinstance(entry, dict) or not valid_person_source(entry.get("id"))
                 or not isinstance(entry.get("person", ""), str)):
             raise PdfImportError("persons must be a list of {id, person}")
         person = _clean(entry.get("person"))
         if len(person) > MAX_PERSON:
             raise PdfImportError(f"person must be at most {MAX_PERSON} characters")
-        title = next(p[1] for p in ABLAUF if p[0] == entry["id"])
+        title = next((p[1] for p in ABLAUF if p[0] == entry["id"]), entry["id"])
         result.append({"id": entry["id"], "title": title, "person": person})
     order = [p[0] for p in ABLAUF]
-    return sorted(result, key=lambda p: order.index(p["id"]))
+    return sorted(result, key=lambda p: order.index(p["id"]) if p["id"] in order else len(order))
+
+
+def valid_person_source(value) -> bool:
+    return isinstance(value, str) and (value in POINT_IDS or PLANNER_SOURCE_RE.fullmatch(value) is not None)
 
 
 def _date_from(filename: str) -> Optional[str]:
@@ -439,6 +470,7 @@ async def import_planner(request: Request, day: date):
     try:
         fields = await asyncio.to_thread(planner_fields, day)
         ablauf = parse_ablauf(fields)
+        ablauf["sources"] = fields.get("__sources", [])
     except (PlannerImportError, PdfImportError) as exc:
         return fail(str(exc), 502)
     ablauf.update(filename=f"PrivatePlanner-{day.isoformat()}", date=day.isoformat(),

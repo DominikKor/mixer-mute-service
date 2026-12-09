@@ -1342,6 +1342,15 @@ dialog.template-dialog { width: min(980px, calc(100vw - 32px)); max-height: calc
 .tp-pdf[hidden] { display: none; }
 .tp-pdf button { min-height: 44px; padding: 0 14px; }
 #tp-planner-date { width: auto; max-width: 100%; min-height: 44px; }
+.tp-person-mapping > summary { min-height: 44px; display: flex; align-items: center; cursor: pointer; font-weight: 700; }
+.tp-person-mapping > summary::before { content: "▸"; margin-right: 8px; }
+.tp-person-mapping[open] > summary::before { content: "▾"; }
+.tp-person-rows { display: grid; gap: 6px; }
+.tp-person-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(180px, 1fr); align-items: center; gap: 8px; }
+.tp-person-row label { min-width: 0; overflow-wrap: anywhere; }
+.tp-person-row select { width: 100%; min-width: 0; min-height: 44px; }
+#tp-person-reset { min-height: 44px; margin-top: 8px; }
+@media (max-width: 550px) { .tp-person-row { grid-template-columns: minmax(0, 1fr); } }
 .tp-preview .tp-person { color: #8d96a3; font-weight: 400; }
 .tp-matches, .tp-preview { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .tp-match {

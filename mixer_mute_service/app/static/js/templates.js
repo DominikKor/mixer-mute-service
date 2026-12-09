@@ -9,7 +9,7 @@
 // a "Wählen" key. The preview is the service's own result (dry run), so what
 // is shown is exactly what applying writes.
 
-const TEMPLATES = { list: [], selected: null, matches: [], picked: new Map(), seq: 0, timer: null, persons: [] };
+const TEMPLATES = { list: [], selected: null, matches: [], picked: new Map(), seq: 0, timer: null, persons: [], mapping: null, mappingSeq: 0, mappingPending: 0, previewSeq: 0 };
 const SLOT_TITLE_RE = /lied|lobpreis|song|worship|anbetung/i;
 
 function songById(id) { return SONG_INDEX.get(id) || null; }
@@ -51,6 +51,7 @@ function renderTemplateList() {
       TEMPLATES.selected = template.id;
       $("tp-name").value = template.name;
       renderTemplateList();
+      loadPersonMapping();
       updateTemplatePreview();
     });
     // Rename and delete: the template's "⋮", as everywhere.
@@ -82,6 +83,85 @@ async function loadTemplates() {
   TEMPLATES.list = result.ok && Array.isArray(result.data.templates) ? result.data.templates : [];
   if (!TEMPLATES.list.some(t => t.id === TEMPLATES.selected)) TEMPLATES.selected = TEMPLATES.list[0]?.id || null;
   renderTemplateList();
+  loadPersonMapping();
+  updateTemplatePreview();
+}
+
+function renderPersonMapping() {
+  const list = $("tp-person-rows");
+  list.replaceChildren();
+  const mapping = TEMPLATES.mapping;
+  $("tp-person-reset").hidden = !mapping || (!mapping.unavailable && !mapping.rows.some(row => row.point !== null));
+  if (!mapping) return;
+  $("tp-person-status").textContent = mapping.unavailable ? `${mapping.unavailable} gespeicherte Zuordnungen passen nicht zum aktuellen Programm.` : "";
+  for (const [index, row] of mapping.rows.entries()) {
+    const container = document.createElement("div");
+    container.className = "tp-person-row";
+    const label = document.createElement("label");
+    label.textContent = `${row.time} · ${row.title}`;
+    const select = document.createElement("select");
+    select.className = "pf-input";
+    select.id = `tp-person-row-${index}`;
+    label.htmlFor = select.id;
+    const addOption = (value, text) => {
+      const option = document.createElement("option");
+      option.value = value;
+      option.textContent = text;
+      select.appendChild(option);
+    };
+    addOption("__auto", "Automatisch");
+    addOption("__none", "Nicht ändern");
+    for (const point of mapping.points) {
+      const person = TEMPLATES.persons.find(entry => entry.id === point.id)?.person;
+      addOption(point.id, person ? `${point.title} · ${person}` : point.title);
+    }
+    select.value = row.point === null ? "__auto" : row.point === "" ? "__none" : row.point;
+    select.addEventListener("change", async () => {
+      const templateId = TEMPLATES.selected;
+      const value = select.value;
+      const point = value === "__auto" ? null : value === "__none" ? "" : value;
+      select.disabled = true;
+      TEMPLATES.mappingPending++;
+      $("tp-apply-btn").disabled = true;
+      templateError("tp-apply-error", "");
+      try {
+        const result = await api("PUT", `/program/templates/${encodeURIComponent(templateId)}/person-mapping`, { row: row.key, point });
+        if (!result.ok) {
+          select.value = row.point === null ? "__auto" : row.point === "" ? "__none" : row.point;
+          templateError("tp-apply-error", result.data.reason || `HTTP ${result.status}`);
+        } else {
+          row.point = point;
+        }
+      } finally {
+        TEMPLATES.mappingPending--;
+        select.disabled = false;
+        if (templateId === TEMPLATES.selected && TEMPLATES.mapping === mapping) {
+          $("tp-person-reset").hidden = !mapping.unavailable && !mapping.rows.some(entry => entry.point !== null);
+        }
+        updateTemplatePreview();
+      }
+    });
+    container.append(label, select);
+    list.appendChild(container);
+  }
+}
+
+async function loadPersonMapping() {
+  const templateId = TEMPLATES.selected;
+  const seq = ++TEMPLATES.mappingSeq;
+  TEMPLATES.mapping = null;
+  $("tp-apply-btn").disabled = true;
+  $("tp-person-status").textContent = "";
+  renderPersonMapping();
+  if (!templateId) return;
+  const result = await api("GET", `/program/templates/${encodeURIComponent(templateId)}/person-mapping`);
+  if (seq !== TEMPLATES.mappingSeq || templateId !== TEMPLATES.selected) return;
+  if (!result.ok) {
+    $("tp-person-status").textContent = result.data.reason || `HTTP ${result.status}`;
+    return;
+  }
+  TEMPLATES.mapping = result.data;
+  renderPersonMapping();
   updateTemplatePreview();
 }
 
@@ -162,7 +242,8 @@ async function updateTemplatePreview() {
   const list = $("tp-preview");
   const template = TEMPLATES.list.find(t => t.id === TEMPLATES.selected);
   const apply = $("tp-apply-btn");
-  apply.disabled = !template;
+  const previewSeq = ++TEMPLATES.previewSeq;
+  apply.disabled = !template || !TEMPLATES.mapping || TEMPLATES.mappingPending > 0;
   if (!template) {
     list.replaceChildren();
     $("tp-hint").textContent = "";
@@ -171,9 +252,10 @@ async function updateTemplatePreview() {
   const songs = templateSongs();
   const seq = TEMPLATES.seq;
   const result = await api("POST", `/program/templates/${encodeURIComponent(template.id)}/apply`, { dry_run: true, songs, persons: TEMPLATES.persons });
-  if (seq !== TEMPLATES.seq || template.id !== TEMPLATES.selected) return;
+  if (seq !== TEMPLATES.seq || previewSeq !== TEMPLATES.previewSeq || template.id !== TEMPLATES.selected) return;
   list.replaceChildren();
   if (!result.ok || !Array.isArray(result.data.rows)) {
+    apply.disabled = true;
     $("tp-hint").textContent = result.data.reason || `Vorschau nicht möglich (HTTP ${result.status})`;
     return;
   }
@@ -265,7 +347,9 @@ function ablaufLabel(ablauf) {
 }
 
 function useAblauf(ablauf) {
-  TEMPLATES.persons = ablauf.points.map(p => ({ id: p.id, person: p.person }));
+  TEMPLATES.persons = [...ablauf.points, ...(Array.isArray(ablauf.sources) ? ablauf.sources : [])]
+    .map(p => ({ id: p.id, person: p.person }));
+  loadPersonMapping();
   TEMPLATES.picked.clear();
   $("tp-songs").value = ablauf.songs.join("\n");
   const named = ablauf.points.filter(p => p.person).length;
@@ -363,6 +447,11 @@ async function importPlanner() {
 
 async function openTemplateDialog() {
   closeSongSearch();
+  TEMPLATES.mapping = null;
+  TEMPLATES.mappingSeq++;
+  $("tp-apply-btn").disabled = true;
+  $("tp-person-status").textContent = "";
+  renderPersonMapping();
   $("tp-planner-controls").hidden = true;
   templateError("tp-apply-error", "");
   templateError("tp-save-error", "");
@@ -381,6 +470,20 @@ async function openTemplateDialog() {
 }
 
 $("program-template-btn").addEventListener("click", openTemplateDialog);
+$("tp-person-reset").addEventListener("click", async event => {
+  const templateId = TEMPLATES.selected;
+  if (!templateId || !(await confirmDelete(event.currentTarget, "Alle Personenzuordnungen dieser Vorlage zurücksetzen?", "Zurücksetzen"))) return;
+  TEMPLATES.mappingPending++;
+  $("tp-apply-btn").disabled = true;
+  try {
+    const result = await api("DELETE", `/program/templates/${encodeURIComponent(templateId)}/person-mapping`);
+    if (!result.ok) templateError("tp-apply-error", result.data.reason || `HTTP ${result.status}`);
+    else if (templateId === TEMPLATES.selected) await loadPersonMapping();
+  } finally {
+    TEMPLATES.mappingPending--;
+    updateTemplatePreview();
+  }
+});
 $("tp-planner-load").addEventListener("click", loadPlannerDates);
 $("tp-planner-import").addEventListener("click", importPlanner);
 $("tp-planner-date").addEventListener("change", event => {

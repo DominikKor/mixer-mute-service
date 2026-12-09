@@ -359,7 +359,7 @@ class AgentDisplayRequestTests(unittest.TestCase):
             self.assertEqual(answer["reason"], "the shortcut holds no http(s) link")
 
     def test_info_names_the_features(self):
-        self.assertEqual(set(agent.FEATURES), {"clock", "web"})
+        self.assertEqual(set(agent.FEATURES), {"clock", "web", "monitors", "song_monitors"})
 
 
 @unittest.skipIf(tkinter is None, "the desktop agent needs tkinter")
@@ -564,8 +564,9 @@ class ServiceTests(unittest.TestCase):
             clock = {"id": "uhr2", "title": "Uhr 2", "path": "clock:", "target_ip": BEAMER_PC, "monitor": 2}
             self.assertEqual(client.post("/desktop/profiles", json=clock).status_code, 200)
             self.assertEqual(client.app.state.cfg.desktop_display.profiles["uhr2"].kind, "image")
-            bad = client.post("/desktop/profiles", json={**clock, "id": "uhr3", "monitors": [1, 2]})
-            self.assertEqual(bad.status_code, 400)
+            # The clock on several monitors: one clock window on each (app/monitors.py).
+            several = client.post("/desktop/profiles", json={**clock, "id": "uhr3", "monitors": [1, 2]})
+            self.assertEqual(several.status_code, 200, several.text)
             link = {"id": "web2", "title": "Web", "path": "https://example.org/x", "target_ip": BEAMER_PC}
             self.assertEqual(client.post("/desktop/profiles", json=link).status_code, 200)
             self.assertEqual(client.app.state.cfg.desktop_display.profiles["web2"].kind, "file")

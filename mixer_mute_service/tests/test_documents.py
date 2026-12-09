@@ -510,7 +510,7 @@ class AgentDocumentTests(unittest.TestCase):
         self.assertEqual(self.queue.get_nowait()["images"], ["page1@1920", "page1@1280"])
         self.assertTrue(agent._valid_monitors({"kind": "file", "path": "C:\\a\\b.pdf", "monitor": 1,
                                                "monitors": [1, 2]}))
-        self.assertFalse(agent._valid_monitors({"kind": "file", "path": "C:\\a\\b.mp4", "monitor": 1,
+        self.assertFalse(agent._valid_monitors({"kind": "program", "path": "C:\\a\\b.exe", "monitor": 1,
                                                 "monitors": [1, 2]}))
         self.assertTrue(view.screens)
 
@@ -916,8 +916,9 @@ class ServiceTests(unittest.TestCase):
                     "monitor": 1, "monitors": [1, 2]}
             self.assertEqual(client.post("/desktop/profiles", json=body).status_code, 200,
                              "documents may be saved with several monitors")
-            video = {**body, "id": "video2", "path": "C:\\x\\Film.mp4"}
-            self.assertEqual(client.post("/desktop/profiles", json=video).status_code, 400)
+            text = {**body, "id": "text2", "path": "C:\\x\\Notiz.txt"}
+            self.assertEqual(client.post("/desktop/profiles", json=text).status_code, 400,
+                             "a file in its Windows app: one window")
 
     def test_paging_answers(self):
         agents = FakeAgents()

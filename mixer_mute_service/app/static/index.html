@@ -511,6 +511,12 @@
         <div class="pf-field"><span class="pf-label">In der Bibliothek gefunden</span>
           <ol id="tp-matches" class="tp-matches" aria-live="polite"></ol></div>
       </div>
+      <details class="tp-person-mapping" id="tp-person-mapping">
+        <summary>Personen zuordnen</summary>
+        <div id="tp-person-rows" class="tp-person-rows"></div>
+        <span id="tp-person-status" class="pf-hint" aria-live="polite"></span>
+        <button type="button" id="tp-person-reset" hidden>Zuordnungen zurücksetzen</button>
+      </details>
       <div class="pf-field"><span class="pf-label" id="tp-preview-label">Programm danach</span>
         <ol id="tp-preview" class="tp-preview" aria-labelledby="tp-preview-label"></ol>
         <span id="tp-hint" class="pf-hint"></span></div>
@@ -582,7 +588,7 @@
       </div></div>
     <div class="pf-field"><span class="pf-label" id="sg-targets-label">Liedtext zeigen auf · ein oder mehrere Bildschirme</span>
       <div id="sg-targets" class="song-targets" role="group" aria-labelledby="sg-targets-label"></div>
-      <span class="pf-hint">Jeder Schritt geht an alle gewählten Bildschirme gleichzeitig; je PC ein Monitor.</span></div>
+      <span class="pf-hint">Jeder Schritt geht an alle gewählten Bildschirme gleichzeitig; je PC ein oder mehrere Monitore (dieselbe Folie, für jeden Monitor passend gesetzt).</span></div>
     <div class="pf-grid">
       <label class="pf-field"><span>Schrift</span>
         <input id="sg-font" class="pf-input" type="text" maxlength="60" autocomplete="off" /></label>
