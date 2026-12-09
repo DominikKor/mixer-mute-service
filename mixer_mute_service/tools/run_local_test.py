@@ -358,8 +358,8 @@ class FakeDevices:
                     "mpv": None if no_mpv else r"C:\Program Files\mpv\mpv.exe",
                     "ytdlp": None if no_mpv else r"C:\Program Files\mpv\yt-dlp.exe", "restored_env": [],
                     "restart": True, "started_at": self.agent_started.setdefault(url.split("/")[2], 1000.0),
-                    # The agent's own clock, web pages and several monitors (app/agent_features.py).
-                    "features": ["clock", "web", "monitors", "song_monitors"]}
+                    # The agent's own clock, web pages, several monitors (app/agent_features.py), Bible windows.
+                    "features": ["clock", "web", "monitors", "song_monitors", "bible"]}
         if path in ("/restart", "/update"):
             # A new agent process: its start time changes (the service waits for that).
             host = url.split("/")[2]
@@ -395,11 +395,12 @@ class FakeDevices:
             log.info("FAKE display agent %s document page %s/%s", host, shown["page"], shown["pages"])
             return {"ok": True, **{k: v for k, v in shown.items() if k != "path"}}
         if path == "/song/metrics":
-            # A 1920 x 1080 monitor and Verdana-like widths (the service's estimate).
-            from app.slide_layout import estimate_metrics
+            # A 1920 x 1080 monitor and Verdana-like widths (the service's estimate),
+            # drawn like a current agent (small margins, lyrics from the top).
+            from app.slide_layout import STYLE_TOP, estimate_metrics
             widths = estimate_metrics()
             return {"ok": True, "width": 1920, "height": 1080, "ref": 100,
-                    "widths": [widths.ref_width(c) for c in payload["chars"]]}
+                    "widths": [widths.ref_width(c) for c in payload["chars"]], "slide_style": STYLE_TOP}
         log.info("FAKE display agent %s %s", url, {k: v for k, v in payload.items() if k != "files"})
         return {"ok": True, "action": payload.get("action"), "restarting": path == "/update"}
 

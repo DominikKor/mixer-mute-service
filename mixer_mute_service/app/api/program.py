@@ -21,7 +21,6 @@ from pydantic import ValidationError
 
 from ..camera_program import CAMERAS, DEFAULT_WAIT_SECONDS, obs_scene_names
 from ..bible.errors import BibleError
-from ..companion_buttons import BIBLE_LIVE_ID, COMPANION_BUTTONS_BY_ID
 from ..actions import (
     program_area_problems,
     program_conflict_error,
@@ -40,9 +39,8 @@ from ..row_files import (KEY_PREFIX, STEP_BIBLE, STEP_FREEZE, STEP_SONG, STEP_UN
 from ..models import ProgramItemRequest, ShortcutRequest
 from ..program_file import Names, annotate, resolve
 from ..native_controls import NativeControlError
-from .bible import send_screens, show_key
+from .bible import add_key_monitors, apply_live, send_screens
 from ..fade_mutes import hold_for_row
-from ..profile_kind import is_bible
 from ..profile_stops import program_starts, running_steps, stop_previous, stop_started
 from ..program_items import ProgramItemError, retired_group_faders, unlink_shortcut
 from ..responses import fail, respond, unwrap
@@ -70,7 +68,13 @@ _program_lock = asyncio.Lock()
 async def _folded(request: Request, item: dict) -> dict:
     """A row (or shortcut) as it came in, with any old Playback /
     Übersetzung / Liedtext moved into its Desktop steps (app/row_files.py)."""
-    fold_legacy(item, request.app.state.cfg.desktop_display.profiles, await streaming_pc_ips(request.app.state))
+    keys: list = []
+    notes = fold_legacy(item, request.app.state.cfg.desktop_display.profiles,
+                        await streaming_pc_ips(request.app.state), bible_keys=keys)
+    if keys:   # a page from before the one Bible step: its keys' monitors become outputs
+        for note in notes:
+            log.info("Desktop steps (from a page): %s", note)
+        add_key_monitors(request.app.state, keys)
     return item
 
 
@@ -327,9 +331,9 @@ async def program_obs_scenes():
 
 @router.post("/program/items/{item_id}/bible/show")
 async def show_program_bible(item_id: str, request: Request, body: dict = Body(...)):
-    """One of a row's references (its key under the Bibel field) live: the
-    page of the Bible overlay (OBS shows it with "Bibeltext live") and the same
-    page on the screens of the row's Bibeltext Desktop keys."""
+    """One of a row's references (its key under the Bibel field, or its chip
+    in the Bibel panel) shown at once on every output that is on. Best
+    effort: ok while one output shows it."""
     reference = body.get("reference") if isinstance(body, dict) else None
     if not isinstance(reference, str) or not reference.strip():
         return fail("reference is required", 400)
@@ -343,34 +347,19 @@ async def show_program_bible(item_id: str, request: Request, body: dict = Body(.
         await service.show(reference.strip(), item_id)
     except BibleError as exc:
         return fail(str(exc), 400)
-    service.screens = _bible_screens(request, item)
-    failures = await send_screens(request)
+    answer, status = await _bible_on_air(request)
     live = service.live()
-    if failures:
-        return fail("; ".join(failures), 503, **live)
-    return {"ok": True, **live}
-
-
-def _bible_step_profile(request: Request, step) -> Optional[str]:
-    """The Desktop key a row step shows its Bible passage through: a
-    Bibeltext key (type "bible", app/profile_kind.py). Picture keys show
-    their own picture, also in a row with a passage."""
-    profile = request.app.state.cfg.desktop_display.profiles.get(step) if isinstance(step, str) else None
-    return step if profile is not None and is_bible(profile.path) else None
-
-
-def _bible_screens(request: Request, item: dict) -> list:
-    """The row's Bibeltext keys: they show its passage."""
-    return list(dict.fromkeys(step for step in item.get("desktop") or [] if _bible_step_profile(request, step)))
+    extra = {k: answer[k] for k in ("outputs", "warning") if k in answer}
+    if not answer.get("ok"):
+        return fail(answer.get("reason") or "Bibeltext nicht live", status, **live, **extra)
+    return {"ok": True, **live, **extra}
 
 
 async def _bible_on_air(request: Request):
-    """Row step "Bibel einblenden": the Bible overlay shown in the scene on
-    air, whatever it is, through the "Bibeltext live" key set to shown (so
-    the beamer hides as with the key). Never a cut; refused when that scene
-    has no Bible source or no passage is chosen."""
-    action = COMPANION_BUTTONS_BY_ID[BIBLE_LIVE_ID]["native_action"]
-    return await press_native(request, BIBLE_LIVE_ID, {**action, "set": True})
+    """Row step "Bibeltext" (the one Bible step of a row): the passage on
+    every Bible output that is on, at once (app/api/bible.py apply_live).
+    Best effort; refused only when no output shows it."""
+    return await apply_live(request.app.state, True)
 
 
 @router.get("/program/status")
@@ -717,7 +706,7 @@ async def _run_steps(request: Request, item: dict, summary: dict, started=None):
 # Pictures on other PCs do not wait for it.
 SETTLE_SECONDS = 2.0
 _PSEUDO_TITLES = {STEP_FREEZE: "Beamer einfrieren", STEP_UNFREEZE: "Beamer auftauen", STEP_SONG: "Liedtext",
-                  STEP_BIBLE: "Bibel einblenden"}
+                  STEP_BIBLE: "Bibeltext"}
 
 
 def _step_title(request: Request, step: str) -> str:
@@ -793,15 +782,18 @@ async def _run_content(request, item, problems, guarded, done, linked_actions, r
     service = getattr(state, "bible", None)
 
     async def bible_live():
-        """The row's passage live, once per start: the overlay's first page,
-        and the page for the row's Bibeltext keys."""
+        """The row's passage chosen, once per start (its first page); shown
+        at once while a passage is shown."""
         if "task" not in bible:
             if service is None:
                 raise BibleError("Bibelanzeige nicht verfügbar")
 
             async def show():
-                await service.show(item["bible"], item.get("id"))
-                service.screens = _bible_screens(request, item)
+                async with service.lock:
+                    await service.show(item["bible"], item.get("id"))
+                    if service.on_air:   # a passage is shown: the outputs show the new one
+                        await send_screens(request)
+                        service.note_shown()
             bible["task"] = asyncio.ensure_future(show())
         await bible["task"]
 
@@ -813,12 +805,9 @@ async def _run_content(request, item, problems, guarded, done, linked_actions, r
             return
         done("bible", True)
 
-    # A row with a passage puts it live at its start (the operator then shows
-    # it with "Bibeltext live" or the step "@bible"); its Bibeltext keys show it.
-    # A row without one leaves the passage, but no longer on the last row's screens.
+    # A row with a passage chooses it at its start (shown by its step
+    # "Bibeltext", a verse key or "Bibel ein/aus"); a row without one leaves it.
     bible_task = asyncio.ensure_future(guarded("bible", load_bible)) if item.get("bible") else None
-    if bible_task is None and service is not None and service.source_row not in (None, item.get("id")):
-        service.screens = []
 
     async def run_step(step: str):
         if step == STEP_BIBLE:
@@ -828,15 +817,6 @@ async def _run_content(request, item, problems, guarded, done, linked_actions, r
                 except BibleError as exc:
                     return {"ok": False, "reason": str(exc)}, 400
             return await _bible_on_air(request)
-        if _bible_step_profile(request, step):
-            # A Bibeltext key shows the row's passage (or, in a row without
-            # one, the passage that is live); every other key its own file.
-            if item.get("bible"):
-                try:
-                    await bible_live()
-                except BibleError as exc:
-                    return {"ok": False, "reason": str(exc)}, 400
-            return await show_key(request, step)
         if is_via(step):
             return await run_via(request, step)
         if is_file_action(step):

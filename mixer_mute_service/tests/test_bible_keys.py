@@ -1,12 +1,11 @@
-"""The "Bibeltext live" key (catalog v14; Companion's "Bibel Cam1/Cam2
-Beamer" before): it shows or hides the Bible text ("@bibel": our overlay,
-or BibleShow while no translation is installed, see
-tests/test_bible_overlay.py) in whatever OBS scene is on air, never cuts,
-and the text follows every cut (it is switched in every scene that holds
-it). The projector hides while it shows. Refused when the scene on air has
-no such source. Its live state comes from GET /obs/status. The old IDs are
-aliases, the stored keys migrate to the one key. OBS and the projector are
-faked."""
+"""The OBS item switch of the Bible text (native "obs-overlay-toggle"): with
+BibleShow (no translation installed) "Bibel ein/aus" still shows or hides
+its source in whatever OBS scene is on air, never cuts, and the text
+follows every cut (switched in every scene that holds it); refused when the
+scene on air has no such source. Our own overlay is never switched (see
+tests/test_bible_live.py). Catalog v15: the old Bible keys ("Bibeltext live"
+v14, "Bibel Cam1/Cam2 Beamer" before) are aliases of "Bibel ein/aus" and
+the stored keys migrate to it. OBS and the projector are faked."""
 
 import json
 import tempfile
@@ -19,11 +18,12 @@ from app.companion_buttons import (
     BUTTON_ALIASES, COMPANION_BUTTONS, COMPANION_BUTTONS_BY_ID, DEFAULT_CATEGORIES, NOT_IN_STEUERUNG_IDS, OVERLAY_SOURCES,
     CompanionButtonStore, resolve_alias,
 )
-from app import obs_status
 from app.native_controls import NativeControlError, NativeControlService, obs_status_blocking
 
-LIVE = "native-obs-bible-live"
-OLD = ("native-obs-bible-cam1", "native-obs-bible-cam2")
+LIVE = "native-bible-toggle"
+OLD = ("native-obs-bible-cam1", "native-obs-bible-cam2", "native-obs-bible-live")
+# The OBS switch BibleShow still uses (app/api/bible.py _obs_output), with the projector hide it can do.
+SWITCH = {"type": "obs-overlay-toggle", "scene": "@live", "source": "@bibel", "hide_beamer_while_shown": True}
 
 
 class FakeObs:
@@ -80,7 +80,7 @@ class LiveKeyTests(unittest.IsolatedAsyncioTestCase):
     async def _press(self, obs, **extra):
         with patch("app.native_controls._obs_batch", side_effect=obs.batch), \
                 patch.object(self.controls, "_toggle_beamer", new_callable=AsyncMock) as beamer:
-            result = await self.controls.press({**COMPANION_BUTTONS_BY_ID[LIVE]["native_action"], **extra})
+            result = await self.controls.press({**SWITCH, **extra})
         return result, beamer.await_count
 
     async def test_shown_in_the_scene_on_air_and_hidden_again_never_a_cut(self):
@@ -143,13 +143,10 @@ class LiveKeyTests(unittest.IsolatedAsyncioTestCase):
         obs = FakeObs(program="Cam 2")
         obs.bible["Cam 2"] = True
         with patch("app.native_controls._obs_batch", side_effect=obs.batch):
-            status = obs_status._fetch()   # no translation installed: "@bibel" is BibleShow
             obs.program = "PC2"
             none = obs_status_blocking([("@live", "BibleShow")])
             missing = obs_status_blocking([("Titel", "BibleShow")])
-        self.assertEqual(OVERLAY_SOURCES, [("@live", "@bibel")])
-        self.assertEqual(status["overlays"], [
-            {"scene": "@live", "source": "@bibel", "obs_source": "BibleShow", "shown": True, "live_scene": "Cam 2"}])
+        self.assertEqual(OVERLAY_SOURCES, [], "no catalog key switches an OBS item any more")
         self.assertEqual(none["overlays"], [{"scene": "@live", "source": "BibleShow", "shown": None, "live_scene": "PC2"}])
         self.assertEqual(missing["overlays"], [{"scene": "Titel", "source": "BibleShow", "shown": None}])
 
@@ -186,24 +183,42 @@ def _old(number, **changes):
 
 class CatalogV14Tests(unittest.TestCase):
     def test_the_old_ids_are_aliases_of_the_one_key(self):
-        self.assertEqual([resolve_alias(old) for old in OLD], [LIVE, LIVE])
+        self.assertEqual([resolve_alias(old) for old in OLD], [LIVE, LIVE, LIVE])
         self.assertFalse(set(OLD) & set(COMPANION_BUTTONS_BY_ID))
         self.assertNotIn(LIVE, NOT_IN_STEUERUNG_IDS)
         self.assertFalse(set(BUTTON_ALIASES) & set(COMPANION_BUTTONS_BY_ID))
-        action = COMPANION_BUTTONS_BY_ID[LIVE]["native_action"]
-        self.assertEqual((action["type"], action["scene"], action["source"], "preview_after" in action),
-                         ("obs-overlay-toggle", "@live", "@bibel", False))
+        self.assertEqual(COMPANION_BUTTONS_BY_ID[LIVE]["native_action"], {"type": "bible-toggle"})
 
     def test_both_old_keys_become_one_in_the_place_of_the_first(self):
         before = {"id": "native-obs-start", "label": "Start", "kind": "native", "category_id": "obs",
                   "native_action": COMPANION_BUTTONS_BY_ID["native-obs-start"]["native_action"]}
         migrated, _ = _migrate([before, _old(1), _old(2)])
-        self.assertEqual(migrated["native_catalog_version"], 15)
-        self.assertEqual([b["id"] for b in migrated["buttons"]],
-                         ["native-obs-start", LIVE, "native-program-back", "native-program-next"])   # v15 adds those
+        self.assertEqual(migrated["native_catalog_version"], 16)
+        self.assertEqual([b["id"] for b in migrated["buttons"]][:2], ["native-obs-start", LIVE])
         key = migrated["buttons"][1]
         self.assertEqual((key["label"], key["kind"], key["category_id"], key["native_action"]),
-                         ("Bibeltext live", "native", "obs", COMPANION_BUTTONS_BY_ID[LIVE]["native_action"]))
+                         ("Bibel ein/aus", "native", "obs", COMPANION_BUTTONS_BY_ID[LIVE]["native_action"]))
+
+    def test_a_v13_store_with_both_old_keys_twice(self):
+        """Both old keys and a Companion key on the second: one key, and a
+        second start (the stored v15 file read again) changes nothing."""
+        own = {"id": "user-7", "label": "Bibel Cam2 Beamer", "category_id": "obs", "kind": "companion",
+               "target_button_id": "native-obs-bible-cam2"}
+        stored = {"categories": deepcopy(DEFAULT_CATEGORIES), "native_catalog_version": 13,
+                  "buttons": [_old(1), _old(2), own]}
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "buttons.json"
+            path.write_text(json.dumps(stored), encoding="utf-8")
+            CompanionButtonStore(path, COMPANION_BUTTONS)
+            first = json.loads(path.read_text(encoding="utf-8"))
+            CompanionButtonStore(path, COMPANION_BUTTONS)
+            second = json.loads(path.read_text(encoding="utf-8"))
+        self.assertEqual(first, second, "the migration runs once")
+        self.assertEqual(first["native_catalog_version"], 16)
+        ids = [b["id"] for b in first["buttons"]]
+        self.assertEqual(ids.count(LIVE), 1)
+        self.assertFalse(set(OLD) & set(ids))
+        self.assertEqual(next(b for b in first["buttons"] if b["id"] == "user-7")["target_button_id"], LIVE)
 
     def test_renamed_and_moved_keys_stay_the_users_own(self):
         categories = deepcopy(DEFAULT_CATEGORIES) + [{"id": "category-gd", "name": "Gottesdienst", "visible": True}]
@@ -219,11 +234,12 @@ class CatalogV14Tests(unittest.TestCase):
                          ("companion", "Bibel rechts", LIVE))
         self.assertEqual(buttons[2], {**own, "target_button_id": LIVE})
 
-    def test_deleted_keys_do_not_come_back_and_old_catalogs_get_the_key(self):
-        migrated, _ = _migrate([])
-        self.assertNotIn(LIVE, [b["id"] for b in migrated["buttons"]])
-        migrated, _ = _migrate([], version=8)   # before the Bibel keys came (v9)
-        self.assertIn(LIVE, [b["id"] for b in migrated["buttons"]])
+    def test_the_new_keys_come_once_and_a_deleted_one_stays_deleted(self):
+        migrated, _ = _migrate([])   # the old keys deleted: the new v15 keys come all the same
+        self.assertEqual([b["id"] for b in migrated["buttons"]], [LIVE, "native-bible-prev", "native-bible-next",
+                                                                  "native-program-back", "native-program-next"])   # v16
+        migrated, _ = _migrate([], version=15)   # deleted after v15: not again (only v16's program keys come)
+        self.assertEqual([b["id"] for b in migrated["buttons"]], ["native-program-back", "native-program-next"])
         with tempfile.TemporaryDirectory() as folder:   # a fresh service
             path = Path(folder) / "buttons.json"
             CompanionButtonStore(path, COMPANION_BUTTONS)

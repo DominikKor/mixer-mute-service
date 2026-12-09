@@ -49,7 +49,9 @@ except ImportError:
 # What this agent can show besides files (POST /info "features"): the service
 # sends a clock or a web page only to an agent that names it here, and
 # videos, web pages and the clock on several monitors ("monitors") too.
-FEATURES = (["clock", "web"] if webpage is not None else []) + ["monitors", "song_monitors"]
+# "bible": Bible text windows on several monitors, full screen or a lower
+# band (POST /bible; an older agent refuses it and the service uses /song).
+FEATURES = (["clock", "web"] if webpage is not None else []) + ["monitors", "song_monitors", "bible"]
 
 
 HOST = "0.0.0.0"
@@ -3515,12 +3517,17 @@ def _valid_size(px) -> bool:
 
 def _valid_layout(layout) -> bool:
     """"layout": what the service laid out for this screen: the window size
-    it measured ("screen"), the text size and lines, the grey preview."""
-    if not isinstance(layout, dict) or set(layout) != {"screen", "px", "lines", "preview"}:
+    it measured ("screen"), the text size and lines, the grey preview and
+    (from services that know SLIDE_STYLE) where the first line starts ("top")."""
+    if not isinstance(layout, dict) or set(layout) - {"top", "copy"} != {"screen", "px", "lines", "preview"}:
         return False
-    screen, preview = layout["screen"], layout["preview"]
+    screen, preview, top = layout["screen"], layout["preview"], layout.get("top", 0)
+    copy = layout.get("copy", {"px": 1, "lines": []})
     return (
-        isinstance(screen, list) and len(screen) == 2
+        isinstance(copy, dict) and set(copy) == {"px", "lines"} and _valid_size(copy["px"])
+        and _valid_lines(copy["lines"]) and
+        isinstance(top, (int, float)) and not isinstance(top, bool) and 0 <= top <= 20000
+        and isinstance(screen, list) and len(screen) == 2
         and all(type(v) is int and 100 <= v <= 20000 for v in screen)
         and _valid_size(layout["px"]) and _valid_lines(layout["lines"])
         and (preview is None or (isinstance(preview, dict) and set(preview) == {"px", "lines"}
@@ -3586,7 +3593,20 @@ def _valid_song_request(body) -> bool:
 
 # Slide layout. Keep in sync with renderSlide() in app/static/js/songs.js,
 # which draws the 16:9 preview the same way.
-SLIDE_PAD_X, SLIDE_PAD_Y = 0.06, 0.07
+# Margins: only a small safety inset (black margins on a wall are wasted room).
+SLIDE_PAD_X, SLIDE_PAD_Y = 0.02, 0.025
+# How this agent draws slides, told to the service with the font widths
+# (/song/metrics "slide_style", app/slide_layout.STYLES): 2 = these margins,
+# the lyrics from the top of the box at the height the service gives
+# ("top"), never centred (the first line does not jump between slides).
+SLIDE_STYLE = 2
+# The copyright at the bottom (app/slide_layout.copyright_layout): px on a
+# 1080 px screen, at most COPY_LINES lines while it can still get smaller,
+# COPY_GAP of its size free above it, its last line at the bottom margin;
+# lyrics and preview never run into it.
+COPY_PX, COPY_MIN_PX, COPY_LINES, COPY_GAP = 28, 20, 2, 0.6
+# At most this share of the screen's height; a longer one is cut, ending in COPY_CUT.
+COPY_MAX_H, COPY_CUT = 0.25, "…"
 SLIDE_TITLE_H, SLIDE_COPY_H = 0.12, 0.08
 SLIDE_LINE = 1.25
 # Smallest lyrics size in px on a 1080 px high screen (never above the set
@@ -3595,7 +3615,7 @@ SLIDE_LINE = 1.25
 SLIDE_MIN_PX = 40
 # Preview of the next slide: grey (text colour mixed into the background),
 # at most half the slide's text size and never below 20 px on 1080 lines; only
-# in the room left under the centred text, which never moves for it.
+# in the room left under the text, at the bottom of the box.
 PREVIEW_SCALE, PREVIEW_MIN, PREVIEW_GAP, PREVIEW_MIX = 0.5, 20, 0.5, 0.45
 # The song's number under the title on the title slide ("subtitle", e.g.
 # "GHS 440"): 3/4 of the title's size, the text colour only a little toward
@@ -3716,13 +3736,40 @@ def _fit_text(measure, text: str, max_px: float, min_px: float, box_w: float, bo
     return px, _wrap_lines(measure, text.split("\n"), px, box_w)
 
 
-def _slide_box(width: float, height: float, title: bool, copyright: bool):
+def _slide_box(width: float, height: float, title: bool, copyright: bool, copy_h: float | None = None):
     """(box_w, box_h) of the lyrics: the screen less the margins and the
-    title and copyright rows of this slide (app/slide_layout.slide_box)."""
+    title and copyright rows of this slide (app/slide_layout.slide_box;
+    copy_h: the laid-out copyright's height, else the fixed row)."""
     box_w = width - 2 * SLIDE_PAD_X * width
     box_h = (height - 2 * SLIDE_PAD_Y * height - (SLIDE_TITLE_H * height if title else 0)
-             - (SLIDE_COPY_H * height if copyright else 0))
+             - ((SLIDE_COPY_H * height if copy_h is None else copy_h) if copyright else 0))
     return box_w, box_h
+
+
+def _copy_layout(measure, text: str, width: int, height: int):
+    """(px, lines) of the copyright fitted here (no layout for this window):
+    as app/slide_layout.copyright_layout(); None without one."""
+    paragraphs = [line.strip() for line in text.strip().split("\n") if line.strip()]
+    if not paragraphs:
+        return None
+    box_w = width - 2 * SLIDE_PAD_X * width
+    px, low = COPY_PX * height / 1080, COPY_MIN_PX * height / 1080
+    while True:
+        lines = _wrap_lines(measure, paragraphs, px, box_w)
+        if len(lines) <= COPY_LINES or px <= low + 1e-9:
+            break
+        px = max(px * 0.94, low)   # the sizes of app/slide_layout._sizes()
+    fit = max(1, int((COPY_MAX_H * height / px - COPY_GAP) // SLIDE_LINE))
+    if len(lines) > fit:
+        lines, last = lines[:fit], lines[fit - 1].rstrip()
+        while last and measure(last + COPY_CUT, px) > box_w:
+            last = last[:-1].rstrip()
+        lines[-1] = last + COPY_CUT
+    return px, lines
+
+
+def _copy_height(copy) -> float:
+    return (COPY_GAP + len(copy[1]) * SLIDE_LINE) * copy[0]
 
 
 _LAYOUT_MISMATCH_LOGGED: set = set()
@@ -3778,7 +3825,7 @@ def _preview_layout(measure, lines: list[str], next_lines: list[str], px: float,
         return None
     pp = max(PREVIEW_SCALE * px, PREVIEW_MIN * height / 1080)
     wrapped = _wrap_lines(measure, next_lines, pp, box_w)
-    free = (box_h - len(lines) * px * SLIDE_LINE) / 2 - PREVIEW_GAP * px
+    free = box_h - len(lines) * px * SLIDE_LINE - PREVIEW_GAP * px   # the text at the top of the box
     count = min(len(wrapped), int(free // (pp * SLIDE_LINE)) if free > 0 else 0)
     return (pp, wrapped[:count]) if count >= 1 else None
 
@@ -3804,12 +3851,6 @@ def _draw_slide_items(canvas: tk.Canvas, width: int, height: int, body: dict) ->
     align = style.get("align", "center")
     pad_x, pad_y = SLIDE_PAD_X * width, SLIDE_PAD_Y * height
     title_h = SLIDE_TITLE_H * height if body["title"] else 0
-    copy_h = SLIDE_COPY_H * height if body["copyright"] else 0
-    box_w, box_h = _slide_box(width, height, bool(body["title"]), bool(body["copyright"]))
-    # x and anchors for the alignment: line tops ("n") and centred blocks
-    x = {"left": pad_x, "center": width / 2, "right": width - pad_x}[align]
-    top_anchor = {"left": "nw", "center": "n", "right": "ne"}[align]
-    mid_anchor = {"left": "w", "center": "center", "right": "e"}[align]
     fonts = {}
 
     def measure(text: str, size: float) -> int:
@@ -3818,12 +3859,34 @@ def _draw_slide_items(canvas: tk.Canvas, width: int, height: int, body: dict) ->
             fonts[key] = tkfont.Font(family=style["font"], size=-key)
         return fonts[key].measure(text)
 
+    layout = body.get("layout")
+    own_layout = layout is not None and layout["screen"] == [width, height]
+    # The copyright: as the service laid it out, or fitted here; a layout from
+    # a service before it: the fixed row.
+    copy = None
+    if body["copyright"] and own_layout and "copy" in layout:
+        copy = (layout["copy"]["px"], layout["copy"]["lines"])
+    elif body["copyright"] and not own_layout:
+        copy = _copy_layout(measure, body["copyright"], width, height)
+    copy_h = (_copy_height(copy) if copy else SLIDE_COPY_H * height) if body["copyright"] else 0
+    box_w, box_h = _slide_box(width, height, bool(body["title"]), bool(body["copyright"]), copy_h)
+    # x and anchors for the alignment: line tops ("n") and centred blocks
+    x = {"left": pad_x, "center": width / 2, "right": width - pad_x}[align]
+    top_anchor = {"left": "nw", "center": "n", "right": "ne"}[align]
+    mid_anchor = {"left": "w", "center": "center", "right": "e"}[align]
+
     px, lines, preview = _slide_layout(measure, body, width, height, box_w, box_h)
     font = tkfont.Font(family=style["font"], size=-max(1, round(px)))
     subtitle = body.get("subtitle", "")
     under = _subtitle_height(px, bool(subtitle))
-    # Centred in the box (with the number under the title); text taller than the box starts at its top.
-    top = pad_y + title_h + max(0.0, (box_h - len(lines) * px * SLIDE_LINE - under) / 2)
+    if own_layout and "top" in layout:
+        top = layout["top"]   # where the service starts this slide (the title slide: centred)
+    elif own_layout:
+        # A layout from a service before "top": centred (with the number under the
+        # title); text taller than the box starts at its top.
+        top = pad_y + title_h + max(0.0, (box_h - len(lines) * px * SLIDE_LINE - under) / 2)
+    else:
+        top = pad_y + title_h   # fitted here: from the top of the box
     # Text taller than its box is cut at the box's bottom edge (above the number).
     shown = _visible_lines(len(lines), top, px, pad_y + title_h + box_h - under)
     if subtitle:
@@ -3846,7 +3909,14 @@ def _draw_slide_items(canvas: tk.Canvas, width: int, height: int, body: dict) ->
         title_font = tkfont.Font(family=style["font"], size=-round(0.05 * height), weight="bold")
         canvas.create_text(x, pad_y + title_h / 2, text=body["title"], anchor=mid_anchor,
                            fill=style["text_color"], font=title_font, width=box_w, justify=align)
-    if body["copyright"]:
+    if copy:
+        cpx, copy_lines = copy
+        copy_font = tkfont.Font(family=style["font"], size=-max(1, round(cpx)))
+        copy_top = height - pad_y - len(copy_lines) * cpx * SLIDE_LINE   # the last line ends at the margin
+        for i, line in enumerate(copy_lines):
+            canvas.create_text(x, copy_top + i * cpx * SLIDE_LINE, text=line, anchor=top_anchor,
+                               fill=style["text_color"], font=copy_font, justify=align)
+    elif body["copyright"]:
         copy_font = tkfont.Font(family=style["font"], size=-round(0.026 * height))
         canvas.create_text(x, height - pad_y - copy_h / 2, text=body["copyright"], anchor=mid_anchor,
                            fill=style["text_color"], font=copy_font, width=box_w, justify=align)
@@ -4010,6 +4080,375 @@ def _show_song_main(root: tk.Tk, canvas: tk.Canvas, body: dict) -> None:
     _song_place = place
     logger.info("Song %s monitor=%s fullscreen=%s size=%sx%s", body["action"], body["monitor"],
                 body["fullscreen"], width, height)
+
+
+# -- Bible text windows ---------------------------------------------------------
+# POST /bible {"action": "show", "screens": [{"monitor": 2, "band": false}, ...],
+# "page": {"label", "part", "parts", "translation", "numbers", "more",
+# "verses": [{"n", "text", "cont"}, ...]}} shows one Bible page on each of
+# those monitors in a window of its own (not the song window: lyrics stay
+# where they are), drawn like the OBS overlay (app/static/overlay/bible.html,
+# its CSS and fill()): the text in a serif (Georgia), verse numbers small,
+# raised and bold sans (Segoe UI) in the accent colour, "…" where a verse
+# goes on from the page before ("cont") or on the next page ("more"), and
+# a head row: the reference (accent, bold), "part/parts" when there are
+# several (white 55 %), the translation (upper case, spaced, white 45 %).
+# All sizes are the page's at 1920 × 1080, scaled to the monitor; the text
+# is as large as fits, in 2 px steps like fill():
+# - "band": false, "Ganzes Bild": the whole monitor, very dark (the
+#   overlay's darkening over black), the text centred, the head row under it.
+# - "band": true, Bauchbinde: only the overlay's lower card is a window
+#   (left / right 96, bottom 72 from the monitor's edges), its height
+#   following the text, an accent bar on its left edge, the head row on top.
+# Windows of monitors no longer listed close; {"action": "hide"} closes all.
+# The next page is drawn into the open windows (no flicker), each topmost on
+# its monitor.
+
+BIBLE_KEYS = {"action", "screens", "page"}
+BIBLE_SCREEN_KEYS = {"monitor", "band"}
+BIBLE_PAGE_KEYS = {"label", "part", "parts", "translation", "numbers", "more", "verses"}
+BIBLE_VERSE_KEYS = {"n", "text", "cont"}
+BIBLE_MAX_VERSES = 60
+BIBLE_REQUEST_BYTES = 262144
+BIBLE_ACCENT = "#e3c27a"
+BIBLE_FULL_BG = "#030508"       # rgba(4,6,10,.78) over black
+BIBLE_BAND_BG = "#0c0f15"       # the card's gradient
+BIBLE_SERIF = "Georgia"
+BIBLE_SANS = "Segoe UI"
+BIBLE_HEAD_LINE = 1.33          # "normal" line height of the sans head row
+BIBLE_NUM_SHARE = 0.5           # verse numbers: .5em, raised .72em, gap .22em (of their size)
+BIBLE_NUM_RISE = 0.72
+BIBLE_NUM_GAP = 0.22
+# The two forms at 1920 × 1080: text sizes (largest, smallest), line height,
+# the text's highest box, the head row's size.
+BIBLE_FULL = {"sizes": (74, 40), "line": 1.36, "max_h": 760, "head": 34, "gap": 34, "side": 160}
+BIBLE_BAND = {"sizes": (50, 32), "line": 1.32, "max_h": 266, "head": 28, "gap": 10, "side": 96, "bottom": 72,
+              "pad": (26, 40, 30, 44), "bar": (6, 22)}
+# kind of run: (family, weight, colour as white over the background or a colour)
+BIBLE_RUNS = {
+    "text": (BIBLE_SERIF, "normal", 1.0), "more": (BIBLE_SERIF, "normal", 0.6),
+    "num": (BIBLE_SANS, "bold", BIBLE_ACCENT), "ref": (BIBLE_SANS, "bold", BIBLE_ACCENT),
+    "part": (BIBLE_SANS, "bold", 0.55), "tr": (BIBLE_SANS, "bold", 0.45),
+}
+_bible_windows: dict[int, tk.Toplevel] = {}
+
+
+def _known_bible_fields(body) -> bool:
+    """Only fields this agent knows (else 400: a newer service then sends
+    an older form); a known request with a bad value is 422."""
+    def known(value, keys) -> bool:
+        return not isinstance(value, dict) or set(value) <= keys
+
+    def known_all(values, keys) -> bool:
+        return not isinstance(values, list) or all(known(v, keys) for v in values)
+
+    if not isinstance(body, dict) or not set(body) <= BIBLE_KEYS:
+        return False
+    page = body.get("page")
+    return (known_all(body.get("screens"), BIBLE_SCREEN_KEYS) and known(page, BIBLE_PAGE_KEYS)
+            and (not isinstance(page, dict) or known_all(page.get("verses"), BIBLE_VERSE_KEYS)))
+
+
+def _valid_bible_verse(verse) -> bool:
+    return (isinstance(verse, dict) and set(verse) == BIBLE_VERSE_KEYS
+            and (verse["n"] is None or (type(verse["n"]) is int and 0 <= verse["n"] <= 9999))
+            and isinstance(verse["text"], str) and len(verse["text"]) <= 2000
+            and isinstance(verse["cont"], bool))
+
+
+def _valid_bible_request(body) -> bool:
+    if not isinstance(body, dict) or body.get("action") not in ("show", "hide"):
+        return False
+    if body["action"] == "hide":
+        return set(body) == {"action"}
+    if set(body) != BIBLE_KEYS:
+        return False
+    screens, page = body["screens"], body["page"]
+    return (
+        isinstance(screens, list) and 1 <= len(screens) <= MAX_MONITORS
+        and all(isinstance(e, dict) and set(e) == BIBLE_SCREEN_KEYS and type(e["monitor"]) is int
+                and 1 <= e["monitor"] <= MAX_MONITORS and isinstance(e["band"], bool) for e in screens)
+        and len({e["monitor"] for e in screens}) == len(screens)
+        and isinstance(page, dict) and set(page) == BIBLE_PAGE_KEYS
+        and isinstance(page["label"], str) and len(page["label"]) <= 200
+        and isinstance(page["translation"], str) and len(page["translation"]) <= 40
+        and type(page["part"]) is int and type(page["parts"]) is int and 1 <= page["part"] <= page["parts"]
+        and isinstance(page["numbers"], bool) and isinstance(page["more"], bool)
+        and isinstance(page["verses"], list) and 1 <= len(page["verses"]) <= BIBLE_MAX_VERSES
+        and all(_valid_bible_verse(v) for v in page["verses"])
+    )
+
+
+def _bible_tokens(page: dict) -> list[list[tuple[str, str]]]:
+    """The page's text as words that do not break, each a list of runs
+    (kind, text): a verse number stays with its first word."""
+    tokens: list[list[tuple[str, str]]] = []
+    for verse in page["verses"]:
+        if verse["cont"]:
+            tokens.append([("more", "…")])
+        first = [("num", str(verse["n"]))] if page["numbers"] and verse["n"] is not None else []
+        words = verse["text"].split()
+        if words:
+            tokens.append(first + [("text", words[0])])
+            tokens.extend([("text", word)] for word in words[1:])
+        elif first:
+            tokens.append(first)
+    if page["more"]:
+        tokens.append([("more", "…")])
+    return tokens
+
+
+def _bible_runs(measure, token, px: float) -> tuple[list[tuple[str, str, float, float]], float]:
+    """(runs as (kind, text, x, size), width) of one word at text size px."""
+    runs, x = [], 0.0
+    for kind, text in token:
+        size = px * BIBLE_NUM_SHARE if kind == "num" else px
+        runs.append((kind, text, x, size))
+        x += measure(kind, text, size) + (BIBLE_NUM_GAP * size if kind == "num" else 0)
+    return runs, x
+
+
+def _bible_join(runs: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Neighbouring runs of one kind as one."""
+    out: list[tuple[str, str]] = []
+    for kind, text in runs:
+        if out and out[-1][0] == kind:
+            out[-1] = (kind, out[-1][1] + text)
+        else:
+            out.append((kind, text))
+    return out
+
+
+def _bible_split(measure, token, px: float, width: float) -> list[list[tuple[str, str]]]:
+    """A word wider than the line, broken between letters (overflow-wrap)."""
+    pieces, piece = [], []
+    for kind, text in token:
+        for char in text:
+            candidate = _bible_join(piece + [(kind, char)])
+            if piece and _bible_runs(measure, candidate, px)[1] > width:
+                pieces.append(piece)
+                candidate = [(kind, char)]
+            piece = candidate
+    pieces.append(piece)
+    return pieces
+
+
+def _bible_wrap(measure, tokens, px: float, width: float) -> list[tuple[list, float]]:
+    """Greedy lines of the words at text size px: (runs with x, width) each."""
+    space = measure("text", " ", px)
+    words = []
+    for token in tokens:
+        runs, w = _bible_runs(measure, token, px)
+        if w > width and sum(len(t) for _k, t in token) > 1:
+            words.extend(_bible_runs(measure, piece, px) for piece in _bible_split(measure, token, px, width))
+        else:
+            words.append((runs, w))
+    lines: list[tuple[list, float]] = []
+    line, x = [], 0.0
+    for runs, w in words:
+        if line and x + space + w > width:
+            lines.append((line, x))
+            line, x = [], 0.0
+        start = x + space if line else 0.0
+        line.extend((kind, text, start + rx, size) for kind, text, rx, size in runs)
+        x = start + w
+    if line:
+        lines.append((line, x))
+    return lines
+
+
+def _bible_head(measure, page: dict, px: float, gap: float):
+    """The head row at size px, from x 0: (runs of the reference and the
+    part as (kind, text, x, size), their width, the translation's letters
+    (upper case, spaced .12em, from x 0), its width or None)."""
+    named, x = [], 0.0
+    for kind, text in [("ref", page["label"])] + (
+            [("part", f"{page['part']}/{page['parts']}")] if page["parts"] > 1 else []):
+        if named:
+            x += gap
+        named.append((kind, text, x, px))
+        x += measure(kind, text, px)
+    if not page["translation"]:
+        return named, x, [], None
+    letters, tx = [], 0.0
+    for char in page["translation"].upper():
+        letters.append(("tr", char, tx, px))
+        tx += measure("tr", char, px) + 0.12 * px
+    return named, x, letters, tx
+
+
+def _bible_layout(measure, page: dict, band: bool, width: int, height: int) -> dict:
+    """Where everything of a page goes on a monitor of width × height.
+    measure(kind, text, size) is the width of text in that kind's font at
+    that pixel size. Returns {"box": (x, y, w, h) of the window on the
+    monitor, "size": the text's size at 1920, "px": its pixel size, "rows":
+    [{"top", "height", "base": (kind, size), "items": [(kind, text, x, size,
+    rise)]}] in the window, "bar": the accent bar or None, "clipped": text
+    cut off even at the smallest size}."""
+    form = BIBLE_BAND if band else BIBLE_FULL
+    scale = width / 1920 if band else min(width / 1920, height / 1080)
+    if band:
+        side = round(form["side"] * scale)
+        pad_t, pad_r, pad_b, pad_l = (p * scale for p in form["pad"])
+        box_w = max(1, width - 2 * side)
+        text_x, text_w = pad_l, box_w - pad_l - pad_r
+    else:
+        box_w = width
+        text_w = (1920 - 2 * form["side"]) * scale
+        text_x = (width - text_w) / 2
+    tokens = _bible_tokens(page)
+    max_h = form["max_h"] * scale
+    largest, smallest = form["sizes"]
+    size = largest
+    while True:
+        px = size * scale
+        line_h = form["line"] * px
+        lines = _bible_wrap(measure, tokens, px, text_w)
+        if len(lines) * line_h <= max_h + 1 or size - 2 < smallest:
+            break
+        size -= 2
+    keep = max(1, int((max_h + 1) // line_h))
+    clipped = len(lines) > keep
+    lines = lines[:keep]
+    text_h = len(lines) * line_h
+
+    head_px = form["head"] * scale
+    head_h = BIBLE_HEAD_LINE * head_px
+    gap = form["gap"] * scale
+    row_gap = 18 * scale
+    named, named_w, letters, tr_w = _bible_head(measure, page, head_px, row_gap)
+    if band:
+        head_top = pad_t
+        text_top = head_top + head_h + gap
+        box_h = -int(-(text_top + text_h + pad_b) // 1)
+        named_x = pad_l
+        tr_x = box_w - pad_r - (tr_w or 0)
+        bar_w, bar_inset = (v * scale for v in form["bar"])
+        bar = (0.0, bar_inset, bar_w, box_h - bar_inset)
+        box = (side, height - round(form["bottom"] * scale) - box_h, box_w, box_h)
+    else:
+        card_h = text_h + gap + head_h
+        text_top = (height - card_h) / 2
+        head_top = text_top + text_h + gap
+        total = named_w + (row_gap + tr_w if tr_w is not None else 0)
+        named_x = (width - total) / 2
+        tr_x = named_x + total - (tr_w or 0)
+        bar = None
+        box = (0, 0, width, height)
+
+    rows = []
+    for i, (runs, line_w) in enumerate(lines):
+        left = text_x if band else text_x + (text_w - line_w) / 2
+        rows.append({"top": text_top + i * line_h, "height": line_h, "base": ("text", px),
+                     "items": [(kind, text, left + x, size_,
+                                BIBLE_NUM_RISE * size_ if kind == "num" else 0.0)
+                               for kind, text, x, size_ in runs]})
+    head_items = [(k, t, named_x + x, s, 0.0) for k, t, x, s in named]
+    head_items += [(k, t, tr_x + x, s, 0.0) for k, t, x, s in letters]
+    rows.append({"top": head_top, "height": head_h, "base": ("ref", head_px), "items": head_items})
+    return {"box": box, "size": size, "px": px, "rows": rows, "bar": bar, "clipped": clipped}
+
+
+def _bible_font(canvas: tk.Canvas, kind: str, size: float) -> tkfont.Font:
+    """The font of a kind of run, kept with the canvas (sizes repeat)."""
+    family, weight, _colour = BIBLE_RUNS[kind]
+    key = (family, weight, max(1, round(size)))
+    fonts = canvas.__dict__.setdefault("bible_fonts", {})
+    if key not in fonts:
+        fonts[key] = tkfont.Font(root=canvas, family=family, size=-key[2], weight=weight)
+    return fonts[key]
+
+
+def _bible_measure(canvas: tk.Canvas):
+    widths: dict[tuple, int] = {}
+
+    def measure(kind: str, text: str, size: float) -> int:
+        key = (kind, text, max(1, round(size)))
+        if key not in widths:
+            widths[key] = _bible_font(canvas, kind, size).measure(text)
+        return widths[key]
+
+    return measure
+
+
+def _draw_bible(canvas: tk.Canvas, layout: dict, background: str) -> None:
+    """A laid-out page on the window's canvas (new items first, then the old
+    ones go). Each row's runs stand on its baseline: that of its base font,
+    centred in the row like CSS does it."""
+    old = canvas.find_all()
+    canvas.configure(background=background)
+    try:
+        if layout["bar"]:
+            canvas.create_rectangle(*layout["bar"], fill=BIBLE_ACCENT, width=0, tags=("bar",))
+        for row in layout["rows"]:
+            base = _bible_font(canvas, *row["base"])
+            ascent, descent = base.metrics("ascent"), base.metrics("descent")
+            baseline = row["top"] + (row["height"] - ascent - descent) / 2 + ascent
+            for kind, text, x, size, rise in row["items"]:
+                font = _bible_font(canvas, kind, size)
+                colour = BIBLE_RUNS[kind][2]
+                fill = colour if isinstance(colour, str) else _mix_color("#ffffff", background, colour)
+                canvas.create_text(x, baseline - rise - font.metrics("ascent"), text=text, anchor="nw",
+                                   fill=fill, font=font, tags=(kind,))
+    finally:
+        if old:
+            canvas.delete(*old)
+
+
+def _close_bible_windows(keep: set[int] = frozenset()) -> None:
+    for monitor in [m for m in _bible_windows if m not in keep]:
+        window = _bible_windows.pop(monitor)
+        _window_style.pop(str(window), None)
+        try:
+            window.destroy()
+        except tk.TclError:
+            pass
+
+
+def _show_bible(root: tk.Tk, body: dict) -> None:
+    """A Bible page on its monitors (or, for "hide", none any more)."""
+    if body["action"] == "hide":
+        _close_bible_windows()
+        logger.info("Bible windows closed")
+        return
+    page = body["page"]
+    screens = {e["monitor"]: e["band"] for e in body["screens"]}
+    bounds = {monitor: monitor_bounds(monitor) for monitor in screens}
+    _close_bible_windows(set(screens))
+    for monitor, band in screens.items():
+        background = BIBLE_BAND_BG if band else BIBLE_FULL_BG
+        window = _bible_windows.get(monitor)
+        if window is None:
+            window = tk.Toplevel(root, background=background)
+            window.withdraw()
+            window.protocol("WM_DELETE_WINDOW", _close_bible_windows)
+            window.bind("<Escape>", lambda _event: _close_bible_windows())
+            window.canvas = tk.Canvas(window, highlightthickness=0, borderwidth=0, background=background)
+            window.canvas.pack(fill="both", expand=True)
+            window.bible_place = None
+            _bible_windows[monitor] = window
+        left, top, right, bottom = bounds[monitor]
+        layout = _bible_layout(_bible_measure(window.canvas), page, band, right - left, bottom - top)
+        box_x, box_y, width, height = layout["box"]
+        x, y = left + box_x, top + box_y
+        place = (band, width, height, x, y)
+        kept = window.bible_place == place and _keeps_style(window, True)
+        if not kept:
+            restyled = _set_style(window, True)
+            window.geometry(f"{width}x{height}+{x}+{y}")
+        window.configure(background=background)
+        _draw_bible(window.canvas, layout, background)
+        if not kept:
+            window.deiconify()
+            window.update_idletasks()
+            window.geometry(f"{width}x{height}+{x}+{y}")
+            window.lift()
+            if sys.platform == "win32":
+                _place_song_window(window, x, y, width, height, restyled)
+            window.bible_place = place
+        else:
+            window.lift()
+    logger.info("Bible page %r %s/%s on monitors %s", page["label"], page["part"], page["parts"], sorted(screens))
 
 
 # -- the agent's own clock ------------------------------------------------------
@@ -4318,7 +4757,7 @@ def _place_song_window(root, x: int, y: int, width: int, height: int, restyled: 
 
 class DisplayHandler(BaseHTTPRequestHandler):
     def do_POST(self):
-        if self.path not in ("/display", "/audio", "/close", "/song", "/song/metrics", "/songs/library",
+        if self.path not in ("/display", "/audio", "/close", "/song", "/bible", "/song/metrics", "/songs/library",
                              "/songs/save", "/power", "/info", "/update", "/restart", "/pick-file",
                              "/document", "/media"):
             self.send_error(404)
@@ -4332,7 +4771,7 @@ class DisplayHandler(BaseHTTPRequestHandler):
 
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            limit = {"/song": SONG_REQUEST_BYTES, "/song/metrics": 65536, "/songs/save": MAX_SONG_FILE_BYTES + 8192,
+            limit = {"/song": SONG_REQUEST_BYTES, "/song/metrics": 65536, "/bible": BIBLE_REQUEST_BYTES, "/songs/save": MAX_SONG_FILE_BYTES + 8192,
                      "/update": MAX_UPDATE_BYTES}.get(self.path, 8192)
             if not 0 < length <= limit:
                 raise ValueError("invalid request size")
@@ -4415,6 +4854,23 @@ class DisplayHandler(BaseHTTPRequestHandler):
                 if windows:
                     answer["windows"] = windows
             self._send_json(202, answer)
+            return
+        if self.path == "/bible":
+            if not _valid_bible_request(body):
+                if _known_bible_fields(body):
+                    self._send_json(422, {"ok": False, "reason": "invalid bible request"})
+                else:
+                    self.send_error(400)
+                return
+            if body["action"] == "show":
+                try:   # every monitor there, or nothing is shown
+                    for screen in body["screens"]:
+                        monitor_bounds(screen["monitor"])
+                except Exception as exc:  # noqa: BLE001 - said in the answer
+                    self._send_json(409, {"ok": False, "reason": f"Monitor fehlt: {exc}"})
+                    return
+            requests.put({"kind": "bible", "id": "bible", **body})
+            self._send_json(202, {"ok": True, "action": body["action"], "started_at": STARTED_AT})
             return
         if self.path == "/power":
             self._handle_power(body)
@@ -4656,7 +5112,7 @@ class DisplayHandler(BaseHTTPRequestHandler):
             self._send_json(503, {"ok": False, "reason": "the font could not be measured"})
             return
         self._send_json(200, {"ok": True, "width": width, "height": height, "ref": METRICS_REF_PX, "widths": widths,
-                              "started_at": STARTED_AT})
+                              "slide_style": SLIDE_STYLE, "started_at": STARTED_AT})
 
     def _handle_song_library(self, body: dict) -> None:
         if not isinstance(body, dict) or set(body) != {"path"} or not isinstance(body["path"], str):
@@ -4857,6 +5313,8 @@ def handle_request(root, image_label, canvas, profile: dict) -> None:
     if profile["kind"] == "song":
         _shown_image = None  # the window shows the song now
         _show_song(root, canvas, profile)
+    elif profile["kind"] == "bible":
+        _show_bible(root, profile)
     elif profile["kind"] == "measure":
         try:
             profile["reply"].put_nowait(_measure_chars(profile["font"], profile["chars"]))

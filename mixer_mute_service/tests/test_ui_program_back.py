@@ -169,6 +169,33 @@ class ZurueckStateTest(unittest.TestCase):
                 self.assertEqual(self.state(row_song, page_live, count if page_live else 0, next_id, back_id),
                                  service_back(row_song, live, count, next_id, back_id, screens))
 
+    def test_the_rows_bible_text_first(self):
+        """Same steps and key as app/api/bible.py bible_step_state("back"),
+        and before the song (Zurück undoes Weiter's last step first)."""
+        from app.api.bible import bible_step_state
+        page = {"label": "Psalm 23,1–2"}
+        for on_air, row, page_no, pages in [(True, "a", 0, 3), (True, "a", 2, 3), (False, "a", 1, 3),
+                                            (True, "x", 1, 3), (True, "a", 0, 1)]:
+            live = {"on_air": on_air, "row": row, "version": 7, "page": page_no, "pages": pages, "current": page,
+                    "labels": [f"S{i}" for i in range(pages)]}
+            service = SimpleNamespace(on_air=on_air, source_row=row, version=7, page=page_no, pages=[page] * pages,
+                                      current=lambda: page)
+            with self.subTest(live=live):
+                js = json.loads(self.js.eval(
+                    f"JSON.stringify(programZurueckState(null, null, 0, 'b', 'c', 'a', {json.dumps(live)}))"))
+                js.pop("label", None)
+                expected = bible_step_state(service, "a", "back") or {"step": "row", "key": "row:b", "back_id": "c"}
+                self.assertEqual(js, expected)
+        song = {"song_id": "lied.foil", "slide": 2, "blank": False, "screens": [{"ok": True}]}
+        live = {"on_air": True, "row": "a", "version": 7, "page": 1, "pages": 2, "current": page, "labels": ["S0", "S1"]}
+        js = json.loads(self.js.eval(
+            f"JSON.stringify(programZurueckState('lied.foil', {json.dumps(song)}, 3, 'b', 'c', 'a', {json.dumps(live)}))"))
+        self.assertEqual((js["step"], js["page"]), ("page", 0))
+        said = self.text(js, None)
+        self.assertEqual(said["sub"], "Seite 1/2")
+        said = self.text({**js, "step": "start", "page": 0}, None)
+        self.assertEqual(said["sub"], "Erste Seite")
+
     def test_what_the_key_says(self):
         live = {"song_id": "lied.foil", "slide": 2, "blank": False, "screens": [{"ok": True}]}
         self.assertEqual(self.text(self.state("lied.foil", live, 3, "c", "a"), None)["sub"], "Folie 2/3")

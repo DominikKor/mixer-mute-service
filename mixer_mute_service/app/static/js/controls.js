@@ -244,6 +244,8 @@ function obsKeyRole(info) {
   }
   if (!action) return {};
   if (action.type === "obs-transition-adjust") return { transition: true };
+  // "Bibel ein/aus": red while the Bible text is on air (GET /obs/status "bible").
+  if (action.type === "bible-toggle") return { overlay: { scene: "@live", source: "@bibel" } };
   // The Bibel keys: whether their text is visible (GET /obs/status, overlays).
   if (action.type === "obs-overlay-toggle" && action.scene && action.source) {
     return { overlay: { scene: action.scene, source: action.source } };
@@ -267,18 +269,24 @@ function applyObsStatus() {
   // Bibel keys: red while the text shows in the scene on air ("@live": the
   // "Bibeltext live" key, always the scene on air), green while it shows in
   // a named scene that is not on air; no colour while hidden or unknown.
+  // Our own Bible text: red while "Bibeltext live" is on (the service says,
+  // whichever outputs show it); with OBS among them also while OBS shows it.
   const overlays = status && Array.isArray(status.overlays) ? status.overlays : [];
+  const bible = OBS_STATUS && OBS_STATUS.bible ? OBS_STATUS.bible : null;
   for (const key of document.querySelectorAll("button.companion-key[data-obs-overlay-scene]")) {
     const entry = overlays.find(o => o.scene === key.dataset.obsOverlayScene && o.source === key.dataset.obsOverlaySource);
-    const shown = !!entry && entry.shown === true;
-    const onAir = shown && (entry.scene === "@live" || status.program === entry.scene);
+    let shown = !!entry && entry.shown === true;
+    let onAir = shown && (entry.scene === "@live" || status.program === entry.scene);
+    if (bible && key.dataset.obsOverlaySource === "@bibel" && key.dataset.obsOverlayScene === "@live") {
+      if (bible.on_air === true) shown = onAir = true;   // on an output (perhaps not OBS)
+      else if (!bible.obs || !status) shown = onAir = false;
+    }
     key.classList.toggle("obs-program", onAir);
     key.classList.toggle("obs-preview", shown && !onAir);
     if (onAir) key.setAttribute("aria-description", "Bibeltext live");
     else if (shown) key.setAttribute("aria-description", "Bibeltext eingeblendet, Szene nicht live");
     else key.removeAttribute("aria-description");
   }
-  if (typeof syncBibleCamKeys === "function") syncBibleCamKeys();   // js/bible.js
   const ms = status && status.transition ? status.transition.duration_ms : null;
   for (const key of document.querySelectorAll("button.companion-key[data-obs-transition]")) {
     if (typeof ms === "number") key.dataset.value = `${ms} ms`;

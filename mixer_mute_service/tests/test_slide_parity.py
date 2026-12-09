@@ -65,6 +65,9 @@ function drawn(slide, settings) {
 
 LONG_VERSE = "\n".join([f"Erste Strophe, Zeile {i}." for i in range(1, 8)] + [""]
                        + [f"Zweite Strophe, Zeile {i}" for i in range(1, 8)])
+LONG_COPYRIGHT = ("Text und Melodie: Erste Autorin, Zweiter Autor und Dritte Person; deutsche Übertragung: "
+                  "Vierte Person. © 2003 Ein Musikverlag mit langem Namen, für D, A, CH: Noch ein Verlag, "
+                  "Musterstadt. Alle Rechte vorbehalten. CCLI-Liednummer 1234567")
 SONG = {"title": "Allein deine Gnade", "copyright": "Text: Test",
         "books": [{"name": "Feiern & Loben", "number": "12"}, {"name": "Glauben Hoffen Singen", "number": "440"}],
         "slides": [{"key": "Ref", "text": "Refrain"}, {"key": "1", "text": LONG_VERSE},
@@ -73,7 +76,8 @@ SONG = {"title": "Allein deine Gnade", "copyright": "Text: Test",
 
 async def fake_agent(cfg, ip, path, payload, timeout=3.0):
     if path == "/song/metrics":
-        return {"ok": True, "width": 1920, "height": 1080, "ref": 100, "widths": [60] * len(payload["chars"])}
+        return {"ok": True, "width": 1920, "height": 1080, "ref": 100, "widths": [60] * len(payload["chars"]),
+                "slide_style": L.STYLE_TOP}
     return {"ok": True}
 
 
@@ -82,7 +86,7 @@ class SlideParityTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         source = SONGS_JS.read_text(encoding="utf-8")
-        parts = [re.search(rf"const {name} = \{{.*?\}};", source, re.S).group(0) for name in ("SLIDE", "PREVIEW", "SUBTITLE")]
+        parts = [re.search(rf"const {name} = \{{.*?\}};", source, re.S).group(0) for name in ("SLIDE", "PREVIEW", "SUBTITLE", "COPY")]
         for name in JS_NAMES:
             # A one-line function, or one that ends with "}" alone on a line.
             found = (re.search(rf"function {name}\([^\n]*\}}\n", source)
@@ -106,6 +110,10 @@ class SlideParityTests(unittest.TestCase):
         self.assertEqual(subtitle, {"scale": L.SUBTITLE_SCALE, "gap": L.SUBTITLE_GAP, "mix": L.SUBTITLE_MIX})
         self.assertEqual((L.SUBTITLE_SCALE, L.SUBTITLE_GAP, L.SUBTITLE_MIX),
                          (agent.SUBTITLE_SCALE, agent.SUBTITLE_GAP, agent.SUBTITLE_MIX))
+        self.assertEqual(self.call("COPY"), {"gap": L.COPY_GAP})
+        self.assertEqual((L.COPY_PX, L.COPY_MIN_PX, L.COPY_LINES, L.COPY_GAP, L.COPY_MAX_H, L.COPY_CUT),
+                         (agent.COPY_PX, agent.COPY_MIN_PX, agent.COPY_LINES, agent.COPY_GAP, agent.COPY_MAX_H,
+                          agent.COPY_CUT))
         self.assertEqual((L.PREVIEW_SCALE, L.PREVIEW_MIN, L.PREVIEW_GAP, L.SLIDE_MIN_PX),
                          (agent.PREVIEW_SCALE, agent.PREVIEW_MIN, agent.PREVIEW_GAP, agent.SLIDE_MIN_PX))
 
@@ -148,8 +156,13 @@ class SlideParityTests(unittest.TestCase):
                         self.assertEqual((page["text"], page["title"], page["copyright"]),
                                          (sent["text"], sent["title"], sent["copyright"]), index)
                         self.assertEqual(page["screen"], sent["layout"]["screen"])
-                        self.assertEqual((page["draw"]["px"], page["draw"]["lines"], page["draw"]["preview"]),
-                                         (sent["layout"]["px"], sent["layout"]["lines"], sent["layout"]["preview"]))
+                        self.assertEqual((page["draw"]["px"], page["draw"]["lines"], page["draw"]["preview"],
+                                          page["draw"]["top"]),
+                                         (sent["layout"]["px"], sent["layout"]["lines"], sent["layout"]["preview"],
+                                          sent["layout"]["top"]))
+                        self.assertEqual(page["pad"], [L.SLIDE_PAD_X, L.SLIDE_PAD_Y])
+                        self.assertEqual(page["draw"].get("copy"), sent["layout"].get("copy"))
+                        self.assertEqual(bool(sent["copyright"]), "copy" in sent["layout"])
                         self.assertEqual(page.get("subtitle", ""), sent.get("subtitle", ""), index)
                     self.assertEqual(shown[0].get("subtitle") if title_slide else None,
                                      "GHS 440" if title_slide else None)
@@ -162,16 +175,71 @@ class SlideParityTests(unittest.TestCase):
                 self.assertEqual(self.call(f"songNumberText({json.dumps({'books': books})})"),
                                  songs.song_number_text({"books": books}))
 
+    def test_the_page_draws_lyrics_at_one_height_and_an_older_agents_screen_centred(self):
+        cfg = SimpleNamespace(desktop_display=SimpleNamespace(enabled=True, token_env="DESKTOP_AGENT_TOKEN"))
+
+        async def older_agent(cfg, ip, path, payload, timeout=3.0):
+            answer = await fake_agent(cfg, ip, path, payload, timeout)
+            return {k: v for k, v in answer.items() if k != "slide_style"}
+
+        for agent_call, pad in ((fake_agent, [L.SLIDE_PAD_X, L.SLIDE_PAD_Y]), (older_agent, [0.06, 0.07])):
+            with self.subTest(pad=pad), tempfile.TemporaryDirectory() as d:
+                service = SongService(Path(d))
+                service.songs = {"a.foil": SONG}
+                request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(cfg=cfg, songs=service)))
+                with patch("app.display_agent.call", agent_call):
+                    asyncio.run(songs.ensure_layout(request, "a.foil"))
+                view = json.loads(json.dumps(songs._song_view("a.foil", SONG, service.layouts["a.foil"],
+                                                              service.slides("a.foil"))))
+                settings = json.dumps(service.settings.model_dump())
+                self.assertEqual(view["layout"]["pad"], pad)
+                firsts = []
+                for index in range(1, len(SONG["slides"]) + 1):
+                    page = self.call(f"drawn(songSlide({json.dumps(view)}, {index}, {settings}), {settings})")
+                    expected = view["layout"]["slides"][index]["top"]
+                    self.assertAlmostEqual(page[0][1], expected, places=6)
+                    firsts.append(page[0][1])
+                if pad[1] == L.SLIDE_PAD_Y:
+                    self.assertEqual(set(firsts), {L.SLIDE_PAD_Y * 1080})     # one height for every verse
+                else:
+                    self.assertGreater(len(set(firsts)), 1)                    # the old look: centred
+
+    def test_the_page_draws_a_long_copyright_on_the_screen(self):
+        cfg = SimpleNamespace(desktop_display=SimpleNamespace(enabled=True, token_env="DESKTOP_AGENT_TOKEN"))
+        with tempfile.TemporaryDirectory() as d:
+            service = SongService(Path(d))
+            song = {**SONG, "copyright": LONG_COPYRIGHT * 3}
+            service.songs = {"a.foil": song}
+            request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(cfg=cfg, songs=service)))
+            with patch("app.display_agent.call", fake_agent):
+                asyncio.run(songs.ensure_layout(request, "a.foil"))
+            view = json.loads(json.dumps(songs._song_view("a.foil", song, service.layouts["a.foil"],
+                                                          service.slides("a.foil"))))
+            settings = json.dumps(service.settings.model_dump())
+            copy = view["layout"]["slides"][0]["copy"]
+            self.assertGreater(len(copy["lines"]), 2)
+            page = self.call(f"drawn(songSlide({json.dumps(view)}, 0, {settings}), {settings})")
+            drawn = {text: (top, px) for text, top, px, _colour in page}
+            bottom = 1080 - L.SLIDE_PAD_Y * 1080
+            for i, text in enumerate(copy["lines"]):
+                top, px = drawn[text]
+                self.assertAlmostEqual(px, copy["px"])
+                self.assertAlmostEqual(top, bottom - (len(copy["lines"]) - i) * copy["px"] * L.SLIDE_LINE)
+            # The title (and its number) end above the copyright and its gap.
+            title_bottom = max(top + px * L.SLIDE_LINE for text, (top, px) in drawn.items() if text not in copy["lines"])
+            self.assertLessEqual(title_bottom, bottom - L.copyright_height(copy) + 1e-6)
+
     def test_page_and_agent_draw_the_same_place_size_and_colour(self):
         cfg = SimpleNamespace(desktop_display=SimpleNamespace(enabled=True, token_env="DESKTOP_AGENT_TOKEN"))
         root = make_tk_root(self)
         with tempfile.TemporaryDirectory() as d:
             service = SongService(Path(d))
-            service.songs = {"a.foil": SONG}
+            song = {**SONG, "copyright": LONG_COPYRIGHT}
+            service.songs = {"a.foil": song}
             request = SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(cfg=cfg, songs=service)))
             with patch("app.display_agent.call", fake_agent):
                 asyncio.run(songs.ensure_layout(request, "a.foil"))
-            view = json.loads(json.dumps(songs._song_view("a.foil", SONG, service.layouts["a.foil"],
+            view = json.loads(json.dumps(songs._song_view("a.foil", song, service.layouts["a.foil"],
                                                           service.slides("a.foil"))))
             settings = json.dumps(service.settings.model_dump())
             for index in (0, 1, 2):   # the title slide (with its number), the refrain, a verse
@@ -194,7 +262,7 @@ class SlideParityTests(unittest.TestCase):
                              for i in canvas.find_all()}
                     self.assertTrue(page)
                     if index == 0:
-                        self.assertEqual(page[-1][0], "GHS 440")
+                        self.assertIn("GHS 440", [item[0] for item in page])
                     for text, top, px, colour in page:
                         agent_top, agent_px, agent_colour = drawn[text]
                         self.assertAlmostEqual(top, agent_top, places=3, msg=text)

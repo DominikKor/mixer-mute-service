@@ -103,7 +103,7 @@ async def _save_profile(request: Request, profile_id: str, body: dict, create: b
     profile_type = body.get("type")
     if profile_type is not None and profile_type not in PROFILE_TYPES:
         return fail(f"type must be one of {', '.join(PROFILE_TYPES)}", 400)
-    if profile_type in ("spotlight", "clock", "bible"):
+    if profile_type in ("spotlight", "clock"):
         # Picked in the dialog: no path from the user (the Spotlight folder
         # is the service's setting); path and kind are fixed by the type.
         if fields.get("path") or fields.get("kind") or fields.get("mission_spotlight") is not None:
@@ -276,6 +276,12 @@ async def _move_targets(request: Request, moves: dict) -> dict:
             await relayout_live(request)
     if state.power_control is not None:
         result["power"] = await state.power_control.retarget(moves)
+    bible = getattr(state, "bible", None)
+    if bible is not None:
+        try:
+            result["bible"] = await asyncio.to_thread(bible.retarget, moves)
+        except OSError as exc:
+            result["problems"].append(f"Bibel: {exc}")
     if state.program_items is not None:
         result["program_rows"] = await state.program_items.retarget_files(moves)
     if getattr(state, "shortcuts", None) is not None:

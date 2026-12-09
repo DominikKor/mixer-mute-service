@@ -82,7 +82,8 @@ class TypeTests(unittest.TestCase):
 
     def test_fixed_fields_of_the_special_types(self):
         self.assertEqual(type_fields("clock"), {"path": "clock:", "kind": "image", "mission_spotlight": False})
-        self.assertEqual(type_fields("bible"), {"path": "bible:", "kind": "image", "mission_spotlight": False})
+        with self.assertRaises(ValueError):   # Bibeltext keys are gone (Bibel → Einstellungen → Ausgaben)
+            type_fields("bible")
         # A new Spotlight key: the week's file (a video), no folder of its own.
         self.assertEqual(type_fields("spotlight"), {"path": "", "kind": "file", "mission_spotlight": True})
         # One from before keeps its kind and its old folder (lossless).
@@ -92,7 +93,7 @@ class TypeTests(unittest.TestCase):
         self.assertEqual(type_fields("spotlight", {"path": r"I:\a.png", "kind": "image"})["kind"], "file")
         with self.assertRaises(ValueError):
             type_fields("path")
-        self.assertEqual(PROFILE_TYPES, ("path", "spotlight", "clock", "bible"))
+        self.assertEqual(PROFILE_TYPES, ("path", "spotlight", "clock"))
 
 
 class NormaliseLinkTests(unittest.TestCase):
@@ -165,7 +166,7 @@ class PageAgreesTests(unittest.TestCase):
         for profile, expected in TYPED:
             with self.subTest(profile=profile):
                 self.assertEqual(self.call(f"profileTypeOf({json.dumps(profile)})"), expected)
-        for profile_type in ("spotlight", "clock", "bible"):
+        for profile_type in ("spotlight", "clock"):
             for stored, _ in TYPED + [(None, None)]:
                 with self.subTest(profile_type=profile_type, stored=stored):
                     self.assertEqual(self.call(f"profileTypeKind({json.dumps(profile_type)}, {json.dumps(stored)})"),

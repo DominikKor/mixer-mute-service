@@ -464,6 +464,12 @@ class SongService:
                 drawn = layout["slides"][slide]
                 extra = {"layout": {"screen": [layout["width"], layout["height"]], "px": drawn["px"],
                                     "lines": drawn["lines"], "preview": drawn["preview"]}}
+                if layout["style"] != layout_engine.STYLE_CENTRED:
+                    # Where the text starts and the copyright's size and lines (an
+                    # agent from before them centres every slide, with a fixed row).
+                    extra["layout"]["top"] = drawn["top"]
+                    if drawn.get("copy"):
+                        extra["layout"]["copy"] = drawn["copy"]
         if slides[slide].get("title_slide"):
             # Sent as an ordinary slide (the title as its text, always
             # centred), so every display agent version can show it; the
@@ -578,6 +584,14 @@ def note_agent(memory: dict, ip: str, answer) -> None:
             memory[(ip, "window", monitor)] = ((width, height), now)
 
 
+def slide_style(answer: dict) -> int:
+    """How the agent draws slides, from its /song/metrics answer
+    ("slide_style"): agents from before it draw every slide centred with the
+    old margins (STYLE_CENTRED)."""
+    style = answer.get("slide_style")
+    return style if type(style) is int and style in layout_engine.STYLES else layout_engine.STYLE_CENTRED
+
+
 def _valid_metrics(answer, asked: str) -> bool:
     widths = answer.get("widths") if isinstance(answer, dict) else None
     return (
@@ -653,13 +667,15 @@ async def _screen_for(request: Request, target: "SongTarget", settings: "SongSet
                 widths = {**(entry["metrics"].widths if entry else {}), **dict(zip(asked, answer["widths"]))}
                 default = sum(widths.values()) / len(widths) if widths else 60.0
                 entry = {"metrics": layout_engine.Metrics(widths, default), "width": answer["width"],
-                         "height": answer["height"], "generation": generation, "at": time.monotonic()}
+                         "height": answer["height"], "generation": generation, "at": time.monotonic(),
+                         "style": slide_style(answer)}
                 _keep_metrics(service, key, entry)
             else:
                 log.warning("Display agent %s sent invalid font widths", target.ip)
                 service.agent_memory[(target.ip, "metrics_failed")] = (True, time.monotonic())
     if entry:
-        return layout_engine.Screen(entry["metrics"], entry["width"], entry["height"]), "agent"
+        return layout_engine.Screen(entry["metrics"], entry["width"], entry["height"], entry["style"]), "agent"
+    # An agent that fits the slides itself: a current one draws them like STYLE_TOP.
     width, height = ESTIMATE_SCREEN[settings.fullscreen]
     return layout_engine.Screen(layout_engine.estimate_metrics(), width, height), "estimate"
 
@@ -673,12 +689,13 @@ async def plan_layout(request: Request, song_id: str, song: dict, settings: "Son
     chars = set("".join(slide.text for slide in inputs)) | {" "}
     found = await asyncio.gather(*(_screen_for(request, t, settings, chars) for t in settings.displays()))
     inputs_key = SongService._inputs_key(song_id, song, settings)
-    metrics_key = [(source, screen.width, screen.height, len(screen.metrics.widths)) for screen, source in found]
+    metrics_key = [(source, screen.width, screen.height, len(screen.metrics.widths), screen.style)
+                   for screen, source in found]
     if known is not None and known["inputs"] == inputs_key and known["metrics"] == metrics_key:
         return known
     screens = [screen for screen, _source in found]
     layouts = await asyncio.to_thread(layout_engine.plan_song, screens, inputs, settings.font_size,
-                                      settings.show_next_preview)
+                                      settings.show_next_preview, song["copyright"])
     # One slide per verse: the song's slides, with the rows each one has.
     entries = [{**origin, "title_row": slide.title, "copyright_row": slide.copyright}
                for origin, slide in zip(service.base_slides(song_id, song, settings), inputs)]
@@ -686,8 +703,8 @@ async def plan_layout(request: Request, song_id: str, song: dict, settings: "Son
         "inputs": inputs_key,
         "metrics": metrics_key,
         "shown": entries,
-        "screens": [{"width": l.width, "height": l.height, "px": l.px, "slides": l.slides, "source": source}
-                    for l, (_screen, source) in zip(layouts, found)],
+        "screens": [{"width": l.width, "height": l.height, "px": l.px, "slides": l.slides, "source": source,
+                     "style": l.style} for l, (_screen, source) in zip(layouts, found)],
     }
 
 
@@ -1038,6 +1055,8 @@ def _song_view(song_id: str, song: dict, plan: Optional[dict], slides: list) -> 
     if plan is not None and plan["shown"] is slides and plan["screens"]:
         first = plan["screens"][0]
         view["layout"] = {k: first[k] for k in ("width", "height", "px", "slides", "source")}
+        # The margins that screen's agent draws with (renderSlide()).
+        view["layout"]["pad"] = list(layout_engine.STYLES[first["style"]][:2])
         view["layout_rev"] = plan["rev"]
     return view
 
@@ -1347,7 +1366,7 @@ async def song_step(request: Request, song_id: Optional[str], direction: str, ex
 
 # The song as a stepper of Weiter / Zurück (app/program_steps.py).
 program_steps.register(program_steps.FunctionStepper(
-    "song",
+    "song", 10,
     lambda app_state, item, direction: song_step_state(app_state.songs, item.get("song"), direction),
     lambda request, item, direction, expected: song_step(request, item.get("song"), direction, expected)))
 

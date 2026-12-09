@@ -40,7 +40,7 @@ log = logging.getLogger("mixer.program_file")
 
 # Names of the Desktop steps that are no key (app/row_files.py).
 STEP_NAMES = {STEP_FREEZE: "Beamer einfrieren", STEP_UNFREEZE: "Beamer auftauen", STEP_SONG: "Liedtext",
-              STEP_BIBLE: "Bibel einblenden"}
+              STEP_BIBLE: "Bibeltext"}
 
 _KEY_FIELDS = PROGRAM_ACTION_FIELDS  # playback, translation, lyrics: a key or "desktop:<profile>"
 
@@ -307,6 +307,7 @@ async def resolve(row: dict, names: Names) -> Tuple[dict, List[dict]]:
     if isinstance(steps, list):
         titles = row.get("desktop_names") if isinstance(row.get("desktop_names"), list) else []
         kept = []
+        bible_keys = None   # the Bibeltext keys deleted here (read when a step is not found)
         for index, step in enumerate(steps):
             title = _text(titles[index]) if index < len(titles) else None
             if not isinstance(step, str) or step in PSEUDO_STEPS or is_file_action(step):
@@ -338,6 +339,19 @@ async def resolve(row: dict, names: Names) -> Tuple[dict, List[dict]]:
             if profile_id in names.profiles:
                 kept.append(step)
                 continue
+            if path is None:
+                # A Bibeltext key from before (deleted, its monitors are Bible
+                # outputs now): the row step "Bibeltext", once.
+                if bible_keys is None:
+                    from .api.bible import deleted_bible_keys  # api imports this module
+                    bible_keys = deleted_bible_keys()
+                if profile_id in bible_keys or (title and profile_id not in names.profiles
+                                                and any(t and _same(t, title) for t in bible_keys.values())):
+                    log.info("Program file: Desktop step %r -> %r (Bibeltext key, now the Bible outputs)",
+                             step, STEP_BIBLE)
+                    if STEP_BIBLE not in kept and STEP_BIBLE not in steps:
+                        kept.append(STEP_BIBLE)
+                    continue
             found, problem, name = _lookup(profile_id, title,
                                            lambda n: [i for i, t in names.profiles.items() if _same(t, n)])
             if found:

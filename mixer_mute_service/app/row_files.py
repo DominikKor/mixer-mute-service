@@ -48,7 +48,7 @@ from typing import Iterable, Optional, Tuple
 from urllib.parse import urlsplit
 
 from .file_actions import MAX_PATH, THIS_PC, is_file_action, parse_file_action, runs_from_network_share
-from .profile_kind import detect_kind, is_web_url
+from .profile_kind import detect_kind, is_bible, is_web_url
 from .youtube import is_youtube_url, normalize_youtube_url
 
 log = logging.getLogger("mixer.row_files")
@@ -243,7 +243,7 @@ def fold_lower_third(steps) -> Tuple[list, list]:
     kept, notes = [], []
     for step in steps:
         if isinstance(step, str) and step.startswith(LEGACY_LOWER_THIRD_PREFIX):
-            notes.append(f"{step!r} -> {STEP_BIBLE!r} (Bibel einblenden; the OBS text source is no longer used)")
+            notes.append(f"{step!r} -> {STEP_BIBLE!r} (Bibeltext; the OBS text source is no longer used)")
             if STEP_BIBLE in kept or STEP_BIBLE in steps:
                 continue
             step = STEP_BIBLE
@@ -251,13 +251,38 @@ def fold_lower_third(steps) -> Tuple[list, list]:
     return kept, notes
 
 
-def fold_legacy(row: dict, profiles: dict, this_pc: Iterable[str] = (), song_slot: bool = False) -> list:
+def fold_bible_keys(steps, profiles: dict, keys: Optional[list] = None) -> Tuple[list, list]:
+    """(steps with every Bibeltext key step, a Desktop key with "bible:",
+    as the one row step "@bible", notes for the log). A row has one Bible
+    step: it shows the row's passage on every Bible output (Bibel →
+    Ausgaben); the keys' monitors are added there (``keys`` collects the
+    key IDs, app/api/bible.py add_key_monitors)."""
+    if not isinstance(steps, list):
+        return steps, []
+    kept, notes = [], []
+    for step in steps:
+        profile = profiles.get(step) if isinstance(step, str) and step_profile(step) == step else None
+        if profile is not None and is_bible(getattr(profile, "path", "")):
+            notes.append(f"{step!r} -> {STEP_BIBLE!r} (Bibeltext: one step for all Bible outputs)")
+            if keys is not None and step not in keys:
+                keys.append(step)
+            if STEP_BIBLE in kept or STEP_BIBLE in steps:
+                continue
+            step = STEP_BIBLE
+        kept.append(step)
+    return kept, notes
+
+
+def fold_legacy(row: dict, profiles: dict, this_pc: Iterable[str] = (), song_slot: bool = False,
+                bible_keys: Optional[list] = None) -> list:
     """Move a row's (template row's, shortcut's) Playback / Übersetzung /
     Liedtext into its Desktop steps and add "@song" for a row with a song;
-    a Lower Third step becomes "@bible"; in place. Returns what changed as
-    text (for the log), [] if nothing."""
+    a Lower Third step and a Bibeltext key step become "@bible"; in place.
+    Returns what changed as text (for the log), [] if nothing."""
     this_pc = tuple(this_pc)
     steps, notes = fold_lower_third(list(row.get("desktop") or []))
+    steps, bible_notes = fold_bible_keys(steps, profiles, bible_keys)
+    notes += bible_notes
     front = []
     for field in FIELDS:
         value = row.get(field)
@@ -296,13 +321,14 @@ async def migrate_stores(state) -> dict:
     profiles = state.cfg.desktop_display.profiles
     this_pc = await streaming_pc_ips(state)
     summary = {"program": 0, "templates": 0, "shortcuts": 0, "legacy": 0}
+    bible_keys: list = []
     for name, attr in (("program", "program_items"), ("templates", "program_templates"), ("shortcuts", "shortcuts")):
         store = getattr(state, attr, None)
         if store is None:
             continue
 
         def change(row, where, song_slot=False, _name=name):
-            notes = fold_legacy(row, profiles, this_pc, song_slot=song_slot)
+            notes = fold_legacy(row, profiles, this_pc, song_slot=song_slot, bible_keys=bible_keys)
             for note in notes:
                 log.info("Desktop steps %s %s: %s", _name, where, note)
             for step in row.get("desktop") or []:
@@ -314,6 +340,9 @@ async def migrate_stores(state) -> dict:
             return bool(notes)
 
         summary[name] = await store.map_rows(change)
+    if bible_keys:   # the monitors those keys showed the passage on keep showing it
+        from .api.bible import add_key_monitors  # api imports this module
+        summary["bible_outputs"] = add_key_monitors(state, bible_keys)
     if any(summary.values()):
         log.info("Desktop steps migration: %s", summary)
     return summary

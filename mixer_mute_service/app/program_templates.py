@@ -22,6 +22,10 @@ GET    /program/templates                     [{id, name, rows, slot_count}]
 POST   /program/templates {name, slots, replace}
                                               save the current program; slots
                                               are the ids of its song-slot rows
+GET    /program/templates/{id}/slots          {slots: {program row id: song slot}}
+                                              the song-slot choice stored with
+                                              the template, for the current
+                                              program rows (stored_slots)
 DELETE /program/templates/{id}
 POST   /program/templates/{id}/apply {songs: [{song_id, text}], persons, dry_run}
                                               dry_run: only return the rows;
@@ -139,8 +143,12 @@ class ProgramTemplateStore:
                     rows.append(row)
                     if status:
                         unlinked.append(status)
+                row_ids = entry.get("row_ids")
+                valid_ids = (isinstance(row_ids, list) and len(row_ids) == len(rows)
+                             and all(rid is None or isinstance(rid, str) for rid in row_ids))
                 self._templates.append({"id": str(entry["id"]), "name": _clean_name(entry["name"]), "rows": rows,
                                         **({"slot_names": "place"} if entry.get("slot_names") == "place" else {}),
+                                        **({"row_ids": list(row_ids)} if valid_ids else {}),
                                         "person_mapping": {key: value for key, value in entry.get("person_mapping", {}).items()
                                                            if isinstance(key, str) and isinstance(value, str)
                                                            and (not value or valid_person_source(value))}
@@ -184,6 +192,9 @@ class ProgramTemplateStore:
         if len(items) > MAX_ROWS:
             raise TemplateError(f"at most {MAX_ROWS} rows")
         rows = [_template_row(item, item["id"] in slot_ids) for item in items]
+        # The program rows they were saved from: the song-slot choice is
+        # restored by them when the template is saved again (stored_slots).
+        row_ids = [item["id"] for item in items]
         keys, number = _song_keys(songs), 0
         for item, row in zip(items, rows):
             if row["song_slot"]:
@@ -195,12 +206,13 @@ class ProgramTemplateStore:
             if existing and not replace:
                 raise KeyError(name)
             if existing:
-                existing.update({"name": name, "rows": rows, "slot_names": "place"})
+                existing.update({"name": name, "rows": rows, "slot_names": "place", "row_ids": row_ids})
                 template = existing
             else:
                 if len(self._templates) >= MAX_TEMPLATES:
                     raise TemplateError(f"at most {MAX_TEMPLATES} templates")
-                template = {"id": uuid.uuid4().hex, "name": name, "rows": rows, "slot_names": "place"}
+                template = {"id": uuid.uuid4().hex, "name": name, "rows": rows, "slot_names": "place",
+                            "row_ids": row_ids}
                 self._templates.append(template)
             self._persist()
             return self._view(template)
@@ -409,6 +421,44 @@ def song_rows(template_rows: List[dict], items: List[dict]) -> List[int]:
                                     anchor[after] if after is not None else len(items)) if j not in taken]
         found += [j for j in between if song_like(j)]  # a row like "Kinderansprache" never gets a song
     return found
+
+
+def stored_slots(template_rows: List[dict], row_ids: Optional[list], items: List[dict]) -> dict:
+    """{program row id: song slot} for the program rows the template's stored
+    choice reaches, to show it again when the template is saved anew. A
+    program row is matched to a template row, in this order:
+    1. by the program row it was saved from (row_ids): the same row even if
+       its title changed since (a slot is renamed "Lied 1" ... by applying);
+    2. by title (in order, as the order's rows: _row_key, _lcs_pairs);
+    3. by position: between two matched rows, as many unmatched template rows
+       as program rows are paired in order (a row renamed in a program whose
+       rows are new, e.g. imported).
+    Rows left (new since) are not in the result: the page guesses for them."""
+    n = len(template_rows)
+    ids = row_ids if isinstance(row_ids, list) and len(row_ids) == n else [None] * n
+    by_id = {rid: i for i, rid in enumerate(ids) if rid}
+    pairs = {}  # template index -> program index
+    for j, item in enumerate(items):
+        i = by_id.get(item.get("id"))
+        if i is not None:
+            pairs[i] = j
+    rest_t = [i for i in range(n) if i not in pairs]
+    used = set(pairs.values())
+    rest_p = [j for j in range(len(items)) if j not in used]
+    for a, b in _lcs_pairs([_row_key(template_rows[i]["title"]) for i in rest_t],
+                           [_row_key(items[j]["title"]) for j in rest_p]).items():
+        pairs[rest_t[a]] = rest_p[b]
+    # Position: the gaps between matched rows, only where the matches are in order.
+    ordered = sorted(pairs.items())
+    if all(a[1] < b[1] for a, b in zip(ordered, ordered[1:])):
+        bounds = [(-1, -1), *ordered, (n, len(items))]
+        used = set(pairs.values())
+        for (t0, p0), (t1, p1) in zip(bounds, bounds[1:]):
+            gap_t = [i for i in range(t0 + 1, t1) if i not in pairs]
+            gap_p = [j for j in range(p0 + 1, p1) if j not in used]
+            if gap_t and len(gap_t) == len(gap_p):
+                pairs.update(zip(gap_t, gap_p))
+    return {items[j]["id"]: bool(template_rows[i].get("song_slot")) for i, j in pairs.items()}
 
 
 def person_row_keys(rows: List[dict]) -> List[str]:
@@ -678,6 +728,17 @@ async def save_template(request: Request, body: dict = Body(...)):
     log.info("Program template saved: %s (%s rows, %s song slots)",
              template["name"], len(template["rows"]), template["slot_count"])
     return {"ok": True, "template": template}
+
+
+@router.get("/program/templates/{template_id}/slots")
+async def get_template_slots(template_id: str, request: Request):
+    """The song-slot choice stored with the template, for the current program
+    (the "Speichern" tab shows it when this template is saved again)."""
+    template = await request.app.state.program_templates.get(template_id)
+    if template is None:
+        return fail("unknown template", 404)
+    items = await request.app.state.program_items.list()
+    return {"ok": True, "slots": stored_slots(template["rows"], template.get("row_ids"), items)}
 
 
 @router.delete("/program/templates/{template_id}")

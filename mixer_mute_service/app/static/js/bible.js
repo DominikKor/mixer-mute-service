@@ -3,49 +3,34 @@
 // of index.html; main.js runs last and starts everything.
 
 // ---- Bibel ----------------------------------------------------------------------
-// Our own Bible overlay (app/bible/): a reference typed here, picked in the
-// book picker below (book, chapter, verses), or a row's key under its
-// Bibelverse field goes live as pages; OBS shows the live page with the
-// "Bibeltext live" key (in the scene on air, here too, with its live
-// colour), the screens of the Bibeltext Desktop keys show it as well. The screen on the left
-// is the overlay page itself (overlay/bible.html?preview), so it looks
-// exactly like OBS: "Vorschau" while a reference is typed and not live yet,
-// otherwise "Live" (what the overlay shows). The live state comes by
-// long-poll (GET /bible/live?after=), so every iPad / PC follows at once.
+// "Antippen ist live": a passage tapped here (the running row's, a recent
+// one, a verse in the book picker, a typed one + Enter) shows at once on
+// every output of the Bibel settings (OBS, monitors), replacing the one
+// shown. The live bar at the top says what is on air, pages it (◀ ▶) and
+// hides it (✕); its chips leave an output out for the moment. Weiter in
+// the program cue pages the running row's text, then hides it
+// (js/program.js programWeiterState). The live state comes by long-poll
+// (GET /bible/live?after=), so every iPad / PC follows at once.
 
 const BIBLE_DEFAULT_TRANSLATION = "sch2000";   // app/bible/store.py DEFAULT_TRANSLATION
 
 const BIBLE = {
   status: null,          // GET /bible/status
   live: null,            // GET /bible/live
-  preview: null,         // lookup of the typed reference (not live)
-  previewError: "",
+  previewError: "",      // the typed reference cannot be found
+  liveError: "",         // the last show / page / hide failed (OBS refused ...); gone with the next success
   lookupSeq: 0,
   lookupTimer: null,
-  frameReady: false,
   busy: false,
   plan: null,            // OBS setup plan waiting for its confirmation
+  pcs: null,             // GET /target-pcs: names for the output chips
   books: null,           // GET /bible/books: the picker's books of the translation in use
   booksFor: null,        // ... for this translation id
   // The picker: the book and chapter on screen, the verses chosen (to null:
   // one verse so far, the next tap makes it a range), the reference built.
   pick: { book: null, chapter: null, from: null, to: null, ref: "" },
 };
-const BIBLE_RECENT_KEY = "mixer.bible.recent";
-const BIBLE_RECENT_MAX = 8;
 const BIBLE_LOOKUP_DELAY_MS = 250;
-
-function bibleRecent() {
-  try {
-    const list = JSON.parse(localStorage.getItem(BIBLE_RECENT_KEY) || "[]");
-    return Array.isArray(list) ? list.filter(entry => typeof entry === "string").slice(0, BIBLE_RECENT_MAX) : [];
-  } catch (_) { return []; }
-}
-
-function rememberBibleReference(value) {
-  const list = [value, ...bibleRecent().filter(entry => entry !== value)].slice(0, BIBLE_RECENT_MAX);
-  try { localStorage.setItem(BIBLE_RECENT_KEY, JSON.stringify(list)); } catch (_) {}
-}
 
 // The references of the running program row (its Bibelverse field).
 function bibleRowReferences() {
@@ -58,61 +43,68 @@ function bibleRowReferences() {
 
 // ---- drawing --------------------------------------------------------------------
 
-function bibleFrameState() {
-  const live = BIBLE.live || {};
-  const settings = (BIBLE.status && BIBLE.status.settings) || {};
-  if (BIBLE.preview && BIBLE.preview.pages.length) {
-    const pages = BIBLE.preview.pages;
-    return { current: pages[0], next: pages[1] || null, layout: settings.layout || live.layout,
-             numbers: settings.numbers !== false, translation: BIBLE.preview.translation };
-  }
-  return { current: live.current || null, next: live.next || null, layout: live.layout || settings.layout,
-           numbers: live.numbers !== false, translation: live.translation };
+// What the live bar says: "Johannes 3,16–18" and "Seite 1/2", or "Kein Bibeltext".
+function bibleNowText(live, anyOutput) {
+  if (!live || !live.on_air || !live.current) return { label: "Kein Bibeltext", page: "" };
+  if (anyOutput === false) return { label: "Keine Ausgabe an", page: live.current.label || live.value };
+  return { label: live.current.label || live.value, page: live.pages > 1 ? `Seite ${live.page + 1}/${live.pages}` : "" };
 }
 
-function postBibleFrame() {
-  const frame = $("bible-frame");
-  if (!BIBLE.frameReady || !frame.contentWindow) return;
-  frame.contentWindow.postMessage(bibleFrameState(), location.origin);
+// The chips of the live bar: one per output of the settings, "on" unless
+// left out for the moment (live.off). Names: OBS, the PC's name and the monitor.
+function bibleOutChips(live, pcs) {
+  const targets = (live && live.targets) || [];
+  const off = new Set((live && live.off) || []);
+  const screensOf = ip => targets.filter(t => t.kind !== "obs" && t.ip === ip).length;
+  return targets.map(t => {
+    const pc = (pcs || []).find(entry => entry.ip === t.ip);
+    const name = t.kind === "obs" ? "OBS" : `${(pc && pc.name) || t.ip}${screensOf(t.ip) > 1 || t.monitor > 1 ? ` · Monitor ${t.monitor}` : ""}`;
+    return { key: t.key, name, mode: t.mode === "full" ? "Vollbild" : "Bauchbinde", on: !off.has(t.key) };
+  });
 }
 
 function renderBible() {
   const live = BIBLE.live || { pages: 0, page: 0, labels: [] };
-  const previewing = !!(BIBLE.preview && BIBLE.preview.pages.length);
-  const tag = $("bible-tag");
-  tag.textContent = previewing ? "Vorschau" : live.current ? "Live" : "Leer";
-  tag.className = "bible-tag" + (previewing ? " preview" : live.current ? " live" : "");
-  $("bible-panel").classList.toggle("bible-idle", !live.current && !previewing);
-  postBibleFrame();
+  const chips = bibleOutChips(live, BIBLE.pcs);
+  // On air: shown, and at least one output not switched off for the moment.
+  const onAir = !!(live.on_air && live.current) && chips.some(chip => chip.on);
+  const now = bibleNowText(live, onAir);
+  $("bible-livebar").classList.toggle("on-air", onAir);
+  $("bible-now-label").textContent = now.label;
+  $("bible-now-page").textContent = now.page;
+  $("bible-prev").disabled = !onAir || live.page <= 0;
+  $("bible-next").disabled = !onAir || live.page + 1 >= live.pages;
+  $("bible-hide").disabled = !onAir;
 
-  // The line under the field: the error, the preview's references, or the live passage.
-  const status = $("bible-status");
-  if (BIBLE.previewError) {
-    status.textContent = BIBLE.previewError;
-    status.className = "bible-status err";
-  } else if (previewing) {
-    const count = BIBLE.preview.pages.length;
-    status.textContent = `${BIBLE.preview.references.join(" · ")} · ${count} ${count === 1 ? "Seite" : "Seiten"} · Enter = live`;
-    status.className = "bible-status preview";
-  } else if (live.current) {
-    status.textContent = `Live: ${live.value}`;
-    status.className = "bible-status live";
-  } else {
-    status.textContent = "Stelle eingeben oder unten wählen, Live drücken, dann mit „Bibeltext live“ einblenden.";
-    status.className = "bible-status";
+  const outs = $("bible-outs");
+  const outSignature = JSON.stringify(chips);
+  if (outs.dataset.signature !== outSignature) {
+    outs.dataset.signature = outSignature;
+    outs.replaceChildren(...chips.map(chip => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "bible-out";
+      button.dataset.bibleOut = chip.key;
+      button.setAttribute("aria-pressed", String(chip.on));
+      button.title = chip.on ? `${chip.name}: zeigt den Bibeltext – antippen: jetzt nicht` : `${chip.name}: gerade aus – antippen: wieder zeigen`;
+      button.append(chip.name, Object.assign(document.createElement("span"), { className: "bible-out-mode", textContent: chip.mode }));
+      return button;
+    }));
   }
+
+  // The line under the field: the error of a typed reference, else a hint.
+  const status = $("bible-status");
+  const error = BIBLE.previewError || BIBLE.liveError;
+  status.textContent = error || "";
+  status.className = "bible-status" + (error ? " err" : "");
   $("bible-ref").setAttribute("aria-invalid", String(!!BIBLE.previewError));
 
-  $("bible-pos").textContent = live.pages ? `${live.page + 1} / ${live.pages}` : "";
-  $("bible-prev").disabled = !live.pages || live.page <= 0;
-  $("bible-next").disabled = !live.pages || live.page + 1 >= live.pages;
-  $("bible-clear").disabled = !live.pages;
-
   const pages = $("bible-pages");
-  const signature = JSON.stringify([live.version, live.labels, live.page]);
+  const labels = onAir ? live.labels || [] : [];
+  const signature = JSON.stringify([live.version, labels, live.page]);
   if (pages.dataset.signature !== signature) {
     pages.dataset.signature = signature;
-    pages.replaceChildren(...(live.labels || []).map((label, index) => {
+    pages.replaceChildren(...labels.map((label, index) => {
       const chip = document.createElement("button");
       chip.type = "button";
       chip.className = "bible-page" + (index === live.page ? " current" : "");
@@ -122,12 +114,13 @@ function renderBible() {
       if (index === live.page) chip.setAttribute("aria-current", "true");
       return chip;
     }));
-    pages.hidden = (live.labels || []).length < 2;
+    pages.hidden = labels.length < 2;
   }
   renderBibleRefs();
   renderBibleHint();
   renderBibleTranslations();
   renderBiblePicker();
+  if (typeof updateProgramCue === "function") updateProgramCue();   // Weiter pages the row's text
 }
 
 // The translation select next to the field (only with two or more installed).
@@ -152,38 +145,38 @@ function renderBibleTranslations(force) {
 }
 
 // Quick keys: the running row's references first, then the recent ones.
+// The running row's passages, big, then the recently shown ones; red: on air.
 function renderBibleRefs() {
   const row = bibleRowReferences();
   const rowRefs = new Set(row.map(entry => entry.reference));
-  const recent = bibleRecent().filter(reference => !rowRefs.has(reference));
-  const signature = JSON.stringify([row.map(entry => [entry.row.id, entry.reference]), recent, BIBLE.live && BIBLE.live.value]);
+  const live = BIBLE.live || {};
+  const recent = (live.recent || []).filter(reference => !rowRefs.has(reference));
+  const anyOn = (live.targets || []).some(t => !(live.off || []).includes(t.key));
+  const shown = live.on_air && live.current && anyOn ? live.value : null;
+  const signature = JSON.stringify([row.map(entry => [entry.row.id, entry.reference]), recent, shown]);
   const box = $("bible-refs");
   if (box.dataset.signature === signature) return;   // never replace a key under a finger
   box.dataset.signature = signature;
-  const liveValue = BIBLE.live && BIBLE.live.value;
   const chip = (reference, kind, rowId) => {
     const button = document.createElement("button");
     button.type = "button";
-    button.className = `bible-ref ${kind}` + (reference === liveValue ? " current" : "");
+    button.className = `bible-ref ${kind}` + (reference === shown ? " current" : "");
     button.dataset.bibleRef = reference;
     if (rowId) button.dataset.bibleRow = rowId;
+    if (reference === shown) button.setAttribute("aria-current", "true");
     button.textContent = reference;
-    button.title = kind === "row" ? `${reference} aus dem laufenden Programmpunkt live schalten` : `${reference} live schalten`;
+    button.title = `${reference} jetzt zeigen${kind === "row" ? " (aus dem laufenden Programmpunkt)" : ""}`;
     return button;
   };
+  const group = (title, chips) => {
+    const div = document.createElement("div");
+    div.className = "bible-refs-group";
+    div.append(Object.assign(document.createElement("span"), { className: "bible-refs-label", textContent: title }), ...chips);
+    return div;
+  };
   const children = [];
-  if (row.length) {
-    const label = document.createElement("span");
-    label.className = "bible-refs-label";
-    label.textContent = "Programm";
-    children.push(label, ...row.map(entry => chip(entry.reference, "row", entry.row.id)));
-  }
-  if (recent.length) {
-    const label = document.createElement("span");
-    label.className = "bible-refs-label";
-    label.textContent = "Zuletzt";
-    children.push(label, ...recent.map(reference => chip(reference, "recent")));
-  }
+  if (row.length) children.push(group("Programmpunkt", row.map(entry => chip(entry.reference, "row", entry.row.id))));
+  if (recent.length) children.push(group("Zuletzt gezeigt", recent.map(reference => chip(reference, "recent"))));
   box.replaceChildren(...children);
   box.hidden = !children.length;
 }
@@ -194,29 +187,11 @@ function renderBibleHint() {
   $("bible-hint-text").textContent = hint || "";
 }
 
-// The "Bibeltext live" key: "ausblenden" while the text shows in the scene
-// on air (the colour comes from applyObsStatus in controls.js, as on the
-// Steuerung key); its title names that scene.
-function syncBibleCamKeys() {
-  const status = typeof OBS_STATUS !== "undefined" && OBS_STATUS && OBS_STATUS.ok ? OBS_STATUS : null;
-  const overlays = status && Array.isArray(status.overlays) ? status.overlays : [];
-  document.querySelectorAll("[data-bible-cam]").forEach(key => {
-    const entry = overlays.find(o => o.scene === key.dataset.obsOverlayScene && o.source === key.dataset.obsOverlaySource);
-    const shown = !!entry && entry.shown === true;
-    const scene = entry && entry.live_scene ? `„${entry.live_scene}“` : "der Live-Szene";
-    key.querySelector(".bible-cam-state").textContent = shown ? "ausblenden" : "einblenden";
-    key.title = entry && entry.shown === null
-      ? `${scene} hat keine Bibel-Quelle (Bibel → Einstellungen… → OBS einrichten)`
-      : `Bibeltext in ${scene} ${shown ? "ausblenden" : "einblenden"} (bleibt bei jedem Schnitt)`;
-  });
-}
-
 // ---- book picker (BibleShow-like) ----------------------------------------------------
-// Book, then chapter, then verse: the reference goes into the field above,
-// so preview, Live and paging work as with a typed one. One tap on a verse
-// chooses it; a second tap on another verse makes the range between them
-// (either order); the next tap starts anew. "Ganzes Kapitel" takes the
-// chapter. Books, chapters and verse counts come from the translation in use.
+// Book, then chapter, then verse: a verse tap shows it at once; a second tap
+// on another verse shows the range between them (either order: 16, then 18
+// → 16–18); the next tap starts anew. "Ganzes Kapitel" shows the chapter.
+// Books, chapters and verse counts come from the translation in use.
 
 const BIBLE_TESTAMENTS = [["at", "Altes Testament"], ["nt", "Neues Testament"]];
 
@@ -291,11 +266,10 @@ function renderBiblePicker() {
   $("bp-back").disabled = step === "books";
   $("bp-whole").hidden = step !== "verses";
   $("bp-whole").setAttribute("aria-pressed", String(step === "verses" && !pick.from && pick.ref !== ""));
-  $("bp-live").hidden = !pick.ref || step === "books";
   $("bp-hint").textContent = step === "books" ? "Buch wählen"
     : step === "chapters" ? `${book.name}: Kapitel wählen`
-    : pick.from && pick.to === null ? "Noch einen Vers antippen für einen Bereich – oder Live"
-    : pick.from ? "Live drücken, oder neu wählen" : "Vers antippen (oder ganzes Kapitel)";
+    : pick.from && pick.to === null ? "Wird gezeigt – noch einen Vers antippen für einen Bereich"
+    : pick.from ? "Wird gezeigt – ein Vers beginnt neu" : "Vers antippen: wird sofort gezeigt (oder ganzes Kapitel)";
 
   const grid = $("bp-grid");
   if (step === "books") {
@@ -351,16 +325,12 @@ function bibleGenreLegend(data) {
   return legend;
 }
 
-// The choice goes into the field; the preview follows at once.
+// The choice is shown at once (it replaces the one on air).
 function applyBiblePick() {
   const ref = bibleReferenceOf(biblePickBook(), BIBLE.pick.chapter, BIBLE.pick.from, BIBLE.pick.to);
   BIBLE.pick.ref = ref;
-  if (ref) {
-    $("bible-ref").value = ref;
-    clearTimeout(BIBLE.lookupTimer);
-    lookupBible(ref);
-  }
   renderBiblePicker();
+  if (ref) showBible(ref);
 }
 
 function biblePickGo(step) {
@@ -452,11 +422,11 @@ function applyBibleLive(state) {
   renderBible();
 }
 
+// A typed reference is checked while typing (said under the field); Enter shows it.
 function scheduleBibleLookup() {
   clearTimeout(BIBLE.lookupTimer);
   const value = $("bible-ref").value.trim();
   if (!value) {
-    BIBLE.preview = null;
     BIBLE.previewError = "";
     renderBible();
     return;
@@ -468,16 +438,11 @@ async function lookupBible(value) {
   const seq = ++BIBLE.lookupSeq;
   const result = await api("GET", `/bible/lookup?ref=${encodeURIComponent(value)}`);
   if (seq !== BIBLE.lookupSeq || $("bible-ref").value.trim() !== value) return;  // typed on meanwhile
-  if (result.ok && result.data.ok !== false) {
-    BIBLE.preview = result.data;
-    BIBLE.previewError = "";
-  } else {
-    BIBLE.preview = null;
-    BIBLE.previewError = result.data.reason || "Stelle nicht gefunden";
-  }
+  BIBLE.previewError = result.ok && result.data.ok !== false ? "" : result.data.reason || "Stelle nicht gefunden";
   renderBible();
 }
 
+// Show a passage now on every output that is on (rowId: one of the running row's).
 async function showBible(value, rowId) {
   if (!value || BIBLE.busy) return;
   BIBLE.busy = true;
@@ -489,43 +454,42 @@ async function showBible(value, rowId) {
   $("bible-go").disabled = false;
   if (result.data && typeof result.data.version === "number") applyBibleLive(result.data);
   if (!result.ok || result.data.ok === false) {
-    if (!rowId) {
-      BIBLE.previewError = result.data.reason || "Stelle nicht gefunden";
-      renderBible();
-    }
-    toast(result.data.reason || "Bibelstelle konnte nicht live geschaltet werden", false);
+    const reason = result.data.reason || "Bibelstelle konnte nicht gezeigt werden";
+    // Not found (400): said under the typed reference; anything else (OBS
+    // refused, no output reached) until the next action that works.
+    if (result.status === 400 && !rowId && $("bible-ref").value.trim() === value) BIBLE.previewError = reason;
+    else if (result.status !== 400) BIBLE.liveError = reason;
+    renderBible();
+    toast(reason, false);
     return;
   }
-  rememberBibleReference(value);
+  BIBLE.liveError = "";
+  const problems = [result.data.warning, ...(result.data.screen_failures || [])].filter(Boolean);
+  if (problems.length) toast(problems.join("; "), false);
   if ($("bible-ref").value.trim() === value) {
     $("bible-ref").value = "";
-    BIBLE.preview = null;
     BIBLE.previewError = "";
   }
   renderBible();
 }
 
-async function turnBiblePage(body) {
-  const result = await api("POST", "/bible/page", body);
+async function bibleLiveCall(path, body, failed) {
+  const result = await api("POST", path, body);
   if (result.data && typeof result.data.version === "number") applyBibleLive(result.data);
-  if (!result.ok || result.data.ok === false) toast(result.data.reason || "Seite nicht gewechselt", false);
-  else if (result.data.screen_failures) toast(result.data.screen_failures.join("; "), false);
+  if (!result.ok || result.data.ok === false) {
+    BIBLE.liveError = result.data.reason || failed;
+    toast(BIBLE.liveError, false);
+  } else {
+    BIBLE.liveError = "";
+    const problems = [result.data.warning, ...(result.data.screen_failures || [])].filter(Boolean);
+    if (problems.length) toast(problems.join("; "), false);
+  }
+  renderBible();
 }
 
-async function clearBible() {
-  const result = await api("POST", "/bible/clear");
-  if (result.data && typeof result.data.version === "number") applyBibleLive(result.data);
-  if (!result.ok || result.data.ok === false) toast(result.data.reason || "Nicht geleert", false);
-}
-
-async function pressBibleCam(key) {
-  if (key.disabled) return;
-  key.disabled = true;
-  const result = await api("POST", `/companion/buttons/${encodeURIComponent(key.dataset.bibleCam)}/press`);
-  key.disabled = false;
-  if (!result.ok || result.data.ok === false) toast(result.data.reason || "OBS hat nicht reagiert", false);
-  if (typeof refreshObsStatus === "function") await refreshObsStatus();
-}
+const turnBiblePage = body => bibleLiveCall("/bible/page", body, "Seite nicht gewechselt");
+const hideBible = () => bibleLiveCall("/bible/hide", undefined, "Nicht ausgeblendet");
+const setBibleOut = (key, on) => bibleLiveCall("/bible/output", { key, on }, "Ausgabe nicht umgeschaltet");
 
 // ---- settings dialog --------------------------------------------------------------
 
@@ -570,10 +534,117 @@ function renderBibleDialog() {
   $("bd-import").hidden = !manage;
   list.querySelectorAll("[data-bd-delete]").forEach(button => { button.hidden = !manage; });
   $("bd-folder").textContent = status.folder ? `Oder die .json-Dateien in diesen Ordner kopieren: ${status.folder}` : "";
-  document.querySelectorAll("[data-bd-layout]").forEach(b => b.setAttribute("aria-checked", String(settings.layout === b.dataset.bdLayout)));
+  renderBibleOutputs();
   document.querySelectorAll("[data-bd-numbers]").forEach(b => b.setAttribute("aria-checked", String(String(settings.numbers !== false) === b.dataset.bdNumbers)));
   document.querySelectorAll("[data-bd-overlay]").forEach(b => b.setAttribute("aria-checked", String(settings.overlay === b.dataset.bdOverlay)));
   $("bd-url").textContent = `http://127.0.0.1:${location.port || "80"}/overlay/bible.html`;
+}
+
+// ---- outputs: OBS and the monitors of one PC, each off / lower third / full -------------
+
+const BIBLE_MONITORS = 5;   // app/config.py MAX_DESKTOP_MONITORS
+const BIBLE_MODES = [["off", "Aus"], ["lower", "Bauchbinde"], ["full", "Vollbild"]];
+
+function bibleOutputs() {
+  const settings = BIBLE.status && BIBLE.status.settings;
+  return settings && Array.isArray(settings.outputs) ? settings.outputs : [];
+}
+
+// The PC whose monitors are listed: picked in the dialog, else the one of the
+// first monitor output, else the Anzeige PC.
+function bibleOutputPc(outputs, pcs, picked) {
+  if (picked) return picked;
+  const screen = outputs.find(o => o.kind === "screen");
+  if (screen) return screen.ip;
+  const display = (pcs || []).find(pc => pc.id === "display") || (pcs || [])[0];
+  return display ? display.ip : "";
+}
+
+// target: "obs" or a monitor number of pc; mode "off" takes the output away.
+function bibleOutputsWith(outputs, pc, target, mode) {
+  const isTarget = o => target === "obs" ? o.kind === "obs" : o.kind === "screen" && o.ip === pc && o.monitor === Number(target);
+  const entry = mode === "off" ? null
+    : target === "obs" ? { kind: "obs", mode } : { kind: "screen", ip: pc, monitor: Number(target), mode };
+  const at = outputs.findIndex(isTarget);
+  const out = outputs.filter(o => !isTarget(o));
+  if (entry) out.splice(at >= 0 ? at : out.length, 0, entry);
+  return out;
+}
+
+// Another PC chosen: the monitors set on the old one move to it.
+function bibleOutputsMoved(outputs, from, to) {
+  const seen = new Set();
+  return outputs.map(o => o.kind === "screen" && o.ip === from ? { ...o, ip: to } : o).filter(o => {
+    const key = o.kind === "obs" ? "obs" : `${o.ip}#${o.monitor}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+function bibleOutputMode(outputs, pc, target) {
+  const found = outputs.find(o => target === "obs" ? o.kind === "obs" : o.kind === "screen" && o.ip === pc && o.monitor === Number(target));
+  return found ? found.mode : "off";
+}
+
+function renderBibleOutputs() {
+  const box = $("bd-outputs");
+  if (!box) return;
+  const outputs = bibleOutputs();
+  const pcs = BIBLE.pcs || [];
+  const pc = bibleOutputPc(outputs, pcs, BIBLE.outputPc);
+  const row = (label, target) => {
+    const name = Object.assign(document.createElement("div"), { className: "bd-out-label", textContent: label });
+    const seg = Object.assign(document.createElement("div"), { className: "bd-seg" });
+    seg.setAttribute("role", "radiogroup");
+    seg.setAttribute("aria-label", label);
+    const mode = bibleOutputMode(outputs, pc, target);
+    for (const [value, text] of BIBLE_MODES) {
+      const button = Object.assign(document.createElement("button"), { type: "button", textContent: text });
+      button.setAttribute("role", "radio");
+      button.setAttribute("aria-checked", String(mode === value));
+      button.dataset.bdOut = String(target);
+      button.dataset.bdMode = value;
+      seg.appendChild(button);
+    }
+    return [name, seg];
+  };
+  const pick = Object.assign(document.createElement("select"), { id: "bd-pc", className: "pf-input" });
+  pick.setAttribute("aria-label", "PC mit den Monitoren");
+  const options = pcs.map(item => [item.ip, `${item.name} (${item.ip})`]);
+  if (pc && !options.some(([ip]) => ip === pc)) options.push([pc, pc]);
+  for (const [ip, text] of options) pick.appendChild(Object.assign(document.createElement("option"), { value: ip, textContent: text, selected: ip === pc }));
+  const pcLabel = Object.assign(document.createElement("label"), { className: "bd-out-label", textContent: "Anzeige-PC", htmlFor: "bd-pc" });
+  const children = [...row("OBS (Stream)", "obs"), pcLabel, pick];
+  for (let monitor = 1; monitor <= BIBLE_MONITORS; monitor++) children.push(...row(`Monitor ${monitor}`, monitor));
+  box.replaceChildren(...children);
+  // Monitors of other PCs (set over the API, or before the PC was changed): kept, named here.
+  const other = outputs.filter(o => o.kind === "screen" && o.ip !== pc);
+  $("bd-outputs-other").hidden = !other.length;
+  $("bd-outputs-other").textContent = other.length
+    ? "Außerdem: " + other.map(o => `Monitor ${o.monitor} auf ${o.ip} (${o.mode === "lower" ? "Bauchbinde" : "Vollbild"})`).join(", ")
+    : "";
+}
+
+async function loadBiblePcs() {
+  const result = await api("GET", "/target-pcs");
+  if (result.ok && Array.isArray(result.data.pcs)) BIBLE.pcs = result.data.pcs;
+}
+
+function setBibleOutput(target, mode) {
+  const outputs = bibleOutputs();
+  const pc = bibleOutputPc(outputs, BIBLE.pcs, BIBLE.outputPc);
+  if (target !== "obs" && !pc) return;
+  saveBibleSettings({ outputs: bibleOutputsWith(outputs, pc, target, mode) });
+}
+
+function changeBibleOutputPc(ip) {
+  const outputs = bibleOutputs();
+  const from = bibleOutputPc(outputs, BIBLE.pcs, BIBLE.outputPc);
+  BIBLE.outputPc = ip;
+  const moved = bibleOutputsMoved(outputs, from, ip);
+  if (JSON.stringify(moved) !== JSON.stringify(outputs)) saveBibleSettings({ outputs: moved });
+  else renderBibleOutputs();
 }
 
 function bibleDialogError(message) {
@@ -582,7 +653,8 @@ function bibleDialogError(message) {
 }
 
 async function openBibleDialog(openImport) {
-  await loadBibleStatus();
+  await Promise.all([loadBibleStatus(), loadBiblePcs()]);
+  BIBLE.outputPc = null;
   bibleDialogError("");
   BIBLE.plan = null;
   $("bd-plan").hidden = true;
@@ -722,17 +794,6 @@ async function applyBibleObs() {
 // ---- events -------------------------------------------------------------------------
 
 function initBible() {
-  // The screen may have loaded before this runs, or after: either way it
-  // gets the state as soon as it can take it.
-  const frameLoaded = () => { BIBLE.frameReady = true; postBibleFrame(); };
-  window.addEventListener("message", event => {
-    if (event.origin === location.origin && event.data && event.data.bibleOverlayReady) frameLoaded();
-  });
-  $("bible-frame").addEventListener("load", frameLoaded);
-  try {
-    const doc = $("bible-frame").contentDocument;
-    if (doc && doc.readyState === "complete" && doc.URL.includes("overlay/bible.html")) frameLoaded();
-  } catch (_) {}
   $("bible-ref").addEventListener("input", () => {
     // Typed over the picker's choice: its verses are no longer what the field says.
     if (BIBLE.pick.ref && $("bible-ref").value.trim() !== BIBLE.pick.ref) {
@@ -762,7 +823,11 @@ function initBible() {
     const chip = event.target.closest("[data-bible-page]");
     if (chip) turnBiblePage({ index: Number(chip.dataset.biblePage) });
   });
-  $("bible-clear").addEventListener("click", clearBible);
+  $("bible-hide").addEventListener("click", hideBible);
+  $("bible-outs").addEventListener("click", event => {
+    const chip = event.target.closest("[data-bible-out]");
+    if (chip) setBibleOut(chip.dataset.bibleOut, chip.getAttribute("aria-pressed") !== "true");
+  });
   $("bp-grid").addEventListener("click", onBiblePickerClick);
   $("bp-crumbs").addEventListener("click", onBiblePickerClick);
   $("bp-back").addEventListener("click", biblePickBack);
@@ -770,12 +835,6 @@ function initBible() {
     Object.assign(BIBLE.pick, { from: null, to: null });
     applyBiblePick();
   });
-  $("bp-live").addEventListener("click", () => {
-    const value = $("bible-ref").value.trim() || BIBLE.pick.ref;
-    clearTimeout(BIBLE.lookupTimer);
-    showBible(value);
-  });
-  document.querySelectorAll("[data-bible-cam]").forEach(key => key.addEventListener("click", () => pressBibleCam(key)));
   $("bible-settings-btn").addEventListener("click", () => openBibleDialog(false));
   $("bible-translation").addEventListener("change", async event => {
     await saveBibleSettings({ translation: event.target.value });
@@ -784,17 +843,20 @@ function initBible() {
   $("bible-hint-btn").addEventListener("click", () => openBibleDialog(true));
   $("bd-close").addEventListener("click", () => $("bible-dialog").close());
   $("bd-import-btn").addEventListener("click", importBibleTranslation);
+  $("bd-outputs").addEventListener("change", event => {
+    if (event.target.id === "bd-pc") changeBibleOutputPc(event.target.value);
+  });
   $("bd-obs-check").addEventListener("click", checkBibleObs);
   $("bd-obs-apply").addEventListener("click", applyBibleObs);
   $("bible-dialog").addEventListener("click", event => {
     const choose = event.target.closest("[data-bd-choose]");
     const remove = event.target.closest("[data-bd-delete]");
-    const layout = event.target.closest("[data-bd-layout]");
+    const output = event.target.closest("[data-bd-out]");
     const numbers = event.target.closest("[data-bd-numbers]");
     const overlay = event.target.closest("[data-bd-overlay]");
     if (choose) saveBibleSettings({ translation: choose.dataset.bdChoose });
     else if (remove) deleteBibleTranslation(remove.dataset.bdDelete);
-    else if (layout) saveBibleSettings({ layout: layout.dataset.bdLayout });
+    else if (output) setBibleOutput(output.dataset.bdOut === "obs" ? "obs" : Number(output.dataset.bdOut), output.dataset.bdMode);
     else if (numbers) saveBibleSettings({ numbers: numbers.dataset.bdNumbers === "true" });
     else if (overlay) saveBibleSettings({ overlay: overlay.dataset.bdOverlay });
   });
@@ -809,6 +871,7 @@ function initBible() {
   });
   renderBible();
   loadBibleStatus();
+  loadBiblePcs().then(renderBible);   // names for the output chips
   followBibleLive();
   setInterval(renderBibleRefs, 2000);   // the running row changes with the program poll
 }

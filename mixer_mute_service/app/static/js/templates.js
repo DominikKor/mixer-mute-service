@@ -9,8 +9,39 @@
 // a "Wählen" key. The preview is the service's own result (dry run), so what
 // is shown is exactly what applying writes.
 
-const TEMPLATES = { list: [], selected: null, matches: [], picked: new Map(), seq: 0, timer: null, persons: [], mapping: null, mappingSeq: 0, mappingPending: 0, previewSeq: 0 };
+const TEMPLATES = { list: [], selected: null, matches: [], picked: new Map(), seq: 0, timer: null, persons: [], mapping: null, mappingSeq: 0, mappingPending: 0, previewSeq: 0,
+  slotEdits: new Map(), slotStored: null, slotSeq: 0, slotTimer: null };
 const SLOT_TITLE_RE = /lied|lobpreis|song|worship|anbetung/i;
+
+// "Liedplatz" in the "Speichern" tab, for one program row: what was switched
+// by hand in this dialog; else the choice stored with the template of that
+// name (GET /program/templates/{id}/slots: matched by the row it was saved
+// from, its title or its place); only else a guess from the row (a song, or
+// a title like "Lied", "Lobpreis").
+function templateSlotChecked(item, edits, stored) {
+  if (edits && edits.has(item.id)) return edits.get(item.id);
+  if (stored && Object.prototype.hasOwnProperty.call(stored, item.id)) return stored[item.id] === true;
+  return Boolean(item.song) || SLOT_TITLE_RE.test(item.title);
+}
+
+// The template the "Speichern" tab would replace: the one named like the name field.
+function templateNamed(name) {
+  const key = String(name || "").trim().toLocaleLowerCase("de");
+  return key ? TEMPLATES.list.find(t => t.name.toLocaleLowerCase("de") === key) || null : null;
+}
+
+async function loadTemplateSlots() {
+  const template = templateNamed($("tp-name").value);
+  const seq = ++TEMPLATES.slotSeq;
+  if (!template) {
+    TEMPLATES.slotStored = null;
+  } else if (TEMPLATES.slotStored?.id !== template.id) {
+    const result = await api("GET", `/program/templates/${encodeURIComponent(template.id)}/slots`);
+    if (seq !== TEMPLATES.slotSeq) return;
+    TEMPLATES.slotStored = result.ok && result.data.slots ? { id: template.id, slots: result.data.slots } : null;
+  }
+  if (!$("tp-save").hidden) renderTemplateRows();
+}
 
 function songById(id) { return SONG_INDEX.get(id) || null; }
 
@@ -20,7 +51,11 @@ function templateTab(save) {
   $("tp-apply").hidden = save;
   $("tp-save").hidden = !save;
   closeSongSearch();
-  if (save) renderTemplateRows();
+  if (save) {
+    TEMPLATES.slotStored = null;  // asked again: the program may have changed
+    renderTemplateRows();
+    loadTemplateSlots();
+  }
 }
 
 function renderTemplateList() {
@@ -316,7 +351,8 @@ function renderTemplateRows() {
     const input = document.createElement("input");
     input.type = "checkbox";
     input.dataset.slot = item.id;
-    input.checked = Boolean(item.song) || SLOT_TITLE_RE.test(item.title);
+    input.checked = templateSlotChecked(item, TEMPLATES.slotEdits, TEMPLATES.slotStored && TEMPLATES.slotStored.slots);
+    input.addEventListener("change", () => TEMPLATES.slotEdits.set(item.id, input.checked));
     const track = document.createElement("span");
     track.className = "track";
     label.append(input, track, "Liedplatz");
@@ -498,7 +534,10 @@ $("tp-pdf-file").addEventListener("change", event => {
 $("tp-tab-apply").addEventListener("click", () => templateTab(false));
 $("tp-tab-save").addEventListener("click", () => templateTab(true));
 $("template-dialog").querySelectorAll(".tp-close").forEach(b => b.addEventListener("click", () => $("template-dialog").close()));
-$("template-dialog").addEventListener("close", closeSongSearch);
+$("template-dialog").addEventListener("close", () => {
+  closeSongSearch();
+  TEMPLATES.slotEdits.clear();  // not saved: the stored choice counts next time
+});
 $("template-dialog").addEventListener("scroll", closeSongSearch);
 $("tp-songs").addEventListener("input", () => {
   clearTimeout(TEMPLATES.timer);
@@ -558,10 +597,17 @@ async function saveTemplate(replace) {
     templateError("tp-save-error", "");
     toast(`Vorlage „${result.data.template.name}“ gespeichert (${result.data.template.slot_count} Liedplätze)`, true);
     TEMPLATES.selected = result.data.template.id;
+    TEMPLATES.slotEdits.clear();  // stored with the template now
+    TEMPLATES.slotStored = null;
     await loadTemplates();
     templateTab(false);
   } finally {
     button.disabled = false;
   }
 }
-$("tp-name").addEventListener("input", () => templateError("tp-save-error", ""));
+$("tp-name").addEventListener("input", () => {
+  templateError("tp-save-error", "");
+  // Another template's name: its stored choice (switched rows stay as switched).
+  clearTimeout(TEMPLATES.slotTimer);
+  TEMPLATES.slotTimer = setTimeout(loadTemplateSlots, 300);
+});
