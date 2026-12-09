@@ -21,11 +21,14 @@ from __future__ import annotations
 import asyncio
 import atexit
 import contextlib
+import gc
 import os
 import shutil
 import struct
+import sys
 import tempfile
 import time
+import weakref
 from pathlib import Path
 from typing import Callable, Iterator, Optional
 from unittest.mock import patch
@@ -204,3 +207,73 @@ def require_tk():
             raise
         return None
     return tkinter
+
+
+def real_tk_skip_reason() -> Optional[str]:
+    """Why tests with real Tk windows are skipped here, or None to run them.
+
+    On macOS each Tk root makes the Python icon bounce in the Dock and windows
+    pop up, so local runs there skip them unless MIXER_TK_TESTS=1. REQUIRE_TK=1
+    (CI) always runs them.
+    """
+    if os.environ.get("REQUIRE_TK") == "1" or os.environ.get("MIXER_TK_TESTS") == "1":
+        return None
+    if sys.platform == "darwin":
+        return "real Tk windows are skipped on macOS; MIXER_TK_TESTS=1 runs them"
+    return None
+
+
+def make_tk_root(test, *attributes: str, make=None):
+    """A real Tk root for this test: tkinter.Tk(), or what make() returns (a
+    tuple with the root first, like the agent's create_root). Freed when the
+    test ends (free_tk_at_end, with the test's attributes to drop). Skips the
+    test on macOS (real_tk_skip_reason) and without a display.
+    """
+    reason = real_tk_skip_reason()
+    if reason:
+        test.skipTest(reason)
+    import tkinter
+    try:
+        made = (make or tkinter.Tk)()
+    except tkinter.TclError as exc:
+        test.skipTest(f"no display: {exc}")
+    free_tk_at_end(test, made[0] if isinstance(made, tuple) else made, *attributes)
+    return made
+
+
+def free_tk_at_end(test, root, *attributes: str) -> None:
+    """Destroy root when the test ends and free its Tcl interpreter right there,
+    on the main thread. Call it right after making the root (setUp or the test),
+    so it runs as the test's last cleanup.
+
+    A Tcl interpreter freed in any other thread aborts the whole process
+    ("Tcl_AsyncDelete: async handler deleted by the wrong thread"). Widgets left
+    in reference cycles (mock call records, spies on the root) are otherwise
+    freed by whichever thread runs the garbage collector next, for example the
+    TestClient's event loop in a later test. attributes: the test's own
+    attributes holding the root or its widgets, dropped first. Fails the test
+    when something still holds the interpreter (agent state, a cache).
+    """
+    root_ref = weakref.ref(root)
+    interpreter = [root.tk]
+
+    def free():
+        widget = root_ref()
+        if widget is not None:
+            with contextlib.suppress(Exception):   # already destroyed by the test
+                widget.destroy()
+        del widget
+        for name in attributes:
+            test.__dict__.pop(name, None)
+        gc.collect()
+        app = interpreter.pop()
+        holders = sys.getrefcount(app) - 2         # this name and getrefcount's argument
+        if holders:
+            kinds = sorted({repr(owner)[:60] for ref in gc.get_referrers(app) if isinstance(ref, dict)
+                            for owner in gc.get_referrers(ref) if getattr(owner, "__dict__", None) is ref})
+            del app
+            test.fail(f"the Tk interpreter outlives the test: {holders} reference(s) left, held by {kinds}; "
+                      "it would be freed in another thread later and abort the process")
+        del app                                    # the interpreter ends here, on this thread
+
+    test.addCleanup(free)

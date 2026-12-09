@@ -20,7 +20,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from desktop_agent import webpage
-from tests.helpers import app_client, require_tk
+from tests.helpers import app_client, make_tk_root, require_tk
 
 tkinter = require_tk()
 if tkinter is not None:
@@ -458,10 +458,7 @@ class ClockTests(unittest.TestCase):
             agent._clock.update(saved)
 
     def test_a_real_clock_window_ticks_on_the_second(self):
-        try:
-            root = tkinter.Tk()
-        except tkinter.TclError:
-            self.skipTest("no display here")
+        root = make_tk_root(self)
         root.withdraw()
         profile = {"id": "uhr", "monitor": 1, "fullscreen": False}
         try:
@@ -489,7 +486,6 @@ class ClockTests(unittest.TestCase):
         finally:
             agent._stop_clock(root)
             agent._clock.update(canvas=None, items=[])
-            root.destroy()
 
 
 class FakeAgents:

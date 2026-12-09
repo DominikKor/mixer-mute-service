@@ -21,7 +21,7 @@ from unittest.mock import patch
 
 from app import slide_layout as L
 from app import songs
-from tests.helpers import require_tk
+from tests.helpers import make_tk_root, require_tk
 from tests.test_song_uniform_size import SHORT, TWO_STANZAS, AgentStub, fake_request, service_with
 
 tkinter = require_tk()
@@ -216,11 +216,7 @@ class AgentTests(unittest.TestCase):
         self.assertFalse(agent._valid_song_request({**self.BODY, "subtitle": "x" * 201}))
 
     def draw(self, body):
-        try:
-            root = tkinter.Tk()
-        except tkinter.TclError as exc:
-            self.skipTest(f"no display: {exc}")
-        self.addCleanup(root.destroy)
+        root = make_tk_root(self)
         canvas = tkinter.Canvas(root, width=1920, height=1080)
         fonts = {}   # the fonts the agent made, kept (their configured pixel size)
         original = agent.tkfont.Font
