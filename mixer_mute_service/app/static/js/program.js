@@ -347,14 +347,14 @@ const ICON_EARLIER = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none
 // Steuerung key ("key:<id>"). The hidden field holds the list as JSON (paths
 // may contain commas).
 
-const STEP_FREEZE = "@freeze", STEP_UNFREEZE = "@unfreeze", STEP_SONG = "@song";
-const LOWER_THIRD_PREFIX = "lower-third:";
+const STEP_FREEZE = "@freeze", STEP_UNFREEZE = "@unfreeze", STEP_SONG = "@song", STEP_BIBLE = "@bible";
 // "Pfad zurücksetzen" (an arrow back), unlike the ✕ that removes the step.
 const ICON_PATH_RESET = `<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.4-5.7"/><path d="M4 4v4h4"/></svg>`;
 const STEP_PSEUDO = {
   [STEP_FREEZE]: "Beamer einfrieren",
   [STEP_UNFREEZE]: "Beamer auftauen",
   [STEP_SONG]: "Liedtext",
+  [STEP_BIBLE]: "Bibel einblenden",
 };
 
 function readSteps(control) {
@@ -372,14 +372,13 @@ function writeSteps(control, steps) { control.value = JSON.stringify(steps); }
 
 // The Desktop key a step runs through, else "".
 function stepProfileId(step) {
-  if (step.startsWith(LOWER_THIRD_PREFIX)) return "";
   if (isViaAction(step)) return parseViaAction(step).profile;
   if (STEP_PSEUDO[step] || isFileAction(step) || step.startsWith("key:")) return "";
   return step;
 }
 
 function stepProfile(step) {
-  const id = step.startsWith(LOWER_THIRD_PREFIX) ? step.slice(LOWER_THIRD_PREFIX.length) : stepProfileId(step);
+  const id = stepProfileId(step);
   return id ? PROGRAM_DESKTOP_PROFILES.find(p => p.id === id) || null : null;
 }
 
@@ -389,10 +388,6 @@ function programStepLabel(step, song) {
     const known = song && SONG_INDEX.get(song);
     return song ? { text: `Liedtext · ${known ? songLabel(known) : song.replace(/\.(foil|pptx)$/i, "")}`, kind: "pseudo" }
       : { text: "Liedtext · kein Lied gewählt", kind: "missing" };
-  }
-  if (step.startsWith(LOWER_THIRD_PREFIX)) {
-    const profile = stepProfile(step);
-    return { text: `Lower Third live · ${profile ? profile.title : "Desktop-Taste fehlt"}`, kind: profile ? "pseudo" : "missing" };
   }
   if (STEP_PSEUDO[step]) return { text: STEP_PSEUDO[step], kind: "pseudo" };
   if (isFileAction(step)) return { text: `${fileBaseName(parseFileAction(step).path)} · Desktop-Taste wählen`, kind: "warn" };
@@ -517,9 +512,7 @@ function syncProgramDesktop(box) {
       ...profiles.map(profile => ({ step: profile.id, text: profile.title, kind: "" })),
       { step: STEP_FREEZE, text: STEP_PSEUDO[STEP_FREEZE], kind: "pseudo" },
       { step: STEP_UNFREEZE, text: STEP_PSEUDO[STEP_UNFREEZE], kind: "pseudo" },
-      ...profiles.filter(profile => profile.obs_output && profile.obs_lower_third_source).map(profile => ({
-        step: `${LOWER_THIRD_PREFIX}${profile.id}`, text: `Lower Third live · ${profile.title}`, kind: "pseudo",
-      })),
+      ...(steps.includes(STEP_BIBLE) ? [] : [{ step: STEP_BIBLE, text: STEP_PSEUDO[STEP_BIBLE], kind: "pseudo" }]),
       ...(steps.includes(STEP_SONG) ? [] : [{ step: STEP_SONG, text: song ? "Liedtext" : "Liedtext (Lied oben wählen)", kind: "pseudo" }]),
     ];
     pick.replaceChildren(...choices.map(choice => {
@@ -1455,7 +1448,7 @@ function syncProgramBibleChips(box) {
     chip.dataset.bibleReference = reference;
     chip.textContent = reference;
     chip.disabled = !saved;
-    chip.title = saved ? `${reference} jetzt über die Desktop-Tasten dieser Zeile zeigen` : "Erst speichern, dann anzeigen";
+    chip.title = saved ? `${reference} live schalten (Bibel-Einblendung und Bild-Tasten dieser Zeile)` : "Erst speichern, dann anzeigen";
     return chip;
   }));
 }
@@ -1775,7 +1768,8 @@ async function showBibleReference(itemId, reference, element) {
   const result = await api("POST", `/program/items/${encodeURIComponent(itemId)}/bible/show`, { reference });
   element.removeAttribute("aria-busy");
   if (!result.ok || result.data.ok === false) toast(result.data.reason || "Bibelvers konnte nicht angezeigt werden", false);
-  else toast(`${reference} angezeigt`, true);
+  else toast(`${(result.data.current && result.data.current.label) || reference} live · mit „Bibel Cam“ einblenden`, true);
+  if (typeof applyBibleLive === "function" && result.data && result.data.version !== undefined) applyBibleLive(result.data);
 }
 
 $("program-items").addEventListener("click", event => {

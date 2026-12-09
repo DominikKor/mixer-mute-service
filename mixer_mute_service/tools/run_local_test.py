@@ -98,7 +98,10 @@ class FakeDevices:
         self.preview = "Cam 2"   # studio mode, as on the streaming PC
         self.transition_ms = 300
         self.bible = {}          # scene -> BibleShow visible
-        self.lower_third = False  # the text source "Bibeltext" (a Desktop key's OBS output)
+        # Sources made by "Bibel → OBS einrichten" (app/bible/obs_setup.py):
+        # name -> {"kind", "settings"}; scene -> [{"sceneItemId", "sourceName", "sceneItemEnabled"}].
+        self.inputs = {"BibleShow": {"kind": "window_capture", "settings": {}}}
+        self.added = {}
         self.agent_started = {}  # "ip:port" of a fake display agent -> its start time
         self.dead_agents = set()  # IPs whose display agent never answers
         self.artnet_frames = 0
@@ -165,17 +168,44 @@ class FakeDevices:
             if scene in ("Cam 1", "Cam 2"):  # the Bible text (Companion's "Bibel Cam N Beamer")
                 items.append({"sceneItemId": 2, "sourceName": "BibleShow", "isGroup": False,
                               "sceneItemEnabled": self.bible.get(scene, False)})
-            items.append({"sceneItemId": 3, "sourceName": "Bibeltext", "isGroup": False,
-                          "sceneItemEnabled": self.lower_third})
+            items += [{**item, "isGroup": False} for item in self.added.get(scene, [])]
             return {"sceneItems": items}
-        if request_type == "SetSceneItemEnabled" and data.get("sceneItemId") == 3:
-            self.lower_third = data["sceneItemEnabled"]
-            log.info("FAKE OBS Bibeltext in %s -> %s", data["sceneName"], self.lower_third)
-            return {}
         if request_type == "SetSceneItemEnabled" and data.get("sceneItemId") == 2:
             self.bible[data["sceneName"]] = data["sceneItemEnabled"]
             log.info("FAKE OBS BibleShow in %s -> %s", data["sceneName"], data["sceneItemEnabled"])
             return {}
+        if request_type == "SetSceneItemEnabled":
+            for item in self.added.get(data.get("sceneName"), []):
+                if item["sceneItemId"] == data.get("sceneItemId"):
+                    item["sceneItemEnabled"] = data["sceneItemEnabled"]
+                    log.info("FAKE OBS %s in %s -> %s", item["sourceName"], data["sceneName"], data["sceneItemEnabled"])
+                    return {}
+            raise self.native.NativeControlError("OBS request SetSceneItemEnabled failed: no such item")
+        if request_type == "GetInputList":
+            kind = data.get("inputKind")
+            return {"inputs": [{"inputName": name, "inputKind": entry["kind"]} for name, entry in self.inputs.items()
+                               if kind is None or entry["kind"] == kind]}
+        if request_type == "GetInputSettings":
+            entry = self.inputs.get(data.get("inputName"))
+            if entry is None:
+                raise self.native.NativeControlError("OBS request GetInputSettings failed: no such input")
+            return {"inputKind": entry["kind"], "inputSettings": dict(entry["settings"])}
+        if request_type == "SetInputSettings":
+            self.inputs[data["inputName"]]["settings"].update(data.get("inputSettings") or {})
+            return {}
+        if request_type in ("CreateInput", "CreateSceneItem"):
+            name = data.get("inputName") or data.get("sourceName")
+            scene = data.get("sceneName")
+            if (request_type == "CreateInput") == (name in self.inputs) or scene not in self.scenes:
+                raise self.native.NativeControlError(f"OBS request {request_type} failed")
+            if request_type == "CreateInput":
+                self.inputs[name] = {"kind": data["inputKind"], "settings": dict(data.get("inputSettings") or {})}
+            items = self.added.setdefault(scene, [])
+            item = {"sceneItemId": 10 + len(items), "sourceName": name,
+                    "sceneItemEnabled": bool(data.get("sceneItemEnabled", True))}
+            items.append(item)
+            log.info("FAKE OBS %s %s in %s", request_type, name, scene)
+            return {"sceneItemId": item["sceneItemId"]}
         if request_type == "GetCurrentSceneTransition":
             return {"transitionName": "Fade", "transitionFixed": False, "transitionDuration": self.transition_ms}
         if request_type == "SetCurrentSceneTransitionDuration":
@@ -193,7 +223,7 @@ class FakeDevices:
         return {}
 
     def verse(self, reference):
-        """The Bible API (app/bible.py): a made-up verse for every reference."""
+        """The Bible web API (app/bible/online.py, only with BIBLE_API_URL): a made-up verse."""
         log.info("FAKE Bibel-API %s", reference)
         return {"reference": reference, "text": f"Testvers für {reference}: Am Anfang war das Wort."}
 
@@ -252,7 +282,7 @@ class FakeDevices:
 
 
 def install_fakes() -> FakeDevices:
-    import app.bible as bible
+    import app.bible.online as bible_online
     import app.camera_program as camera_program
     import app.camera_streams as camera_streams
     import app.display_agent as display_agent
@@ -278,7 +308,7 @@ def install_fakes() -> FakeDevices:
     native._obs_batch = obs_batch
     camera_program._obs_request = fakes.obs
     display_agent._post = fakes.agent
-    bible.fetch_verse = fakes.verse
+    bible_online.fetch_verse = fakes.verse
     camera_streams.MediaMTXRelay._binary = staticmethod(lambda: None)
     return fakes
 
@@ -309,6 +339,9 @@ def main() -> None:
                         help="room light circuit that misses a share of the calls (repeatable)")
     parser.add_argument("--flaky-rate", type=float, default=0.3, metavar="SHARE",
                         help="share of calls a flaky Shelly misses (default 0.3)")
+    parser.add_argument("--bible-fixture", action="store_true",
+                        help="install the test Bible translation (tests/bible_fixture.py: a few real Luther 1912 "
+                             "verses, placeholders elsewhere) so the Bibel section uses its own overlay")
     parser.add_argument("--shelly-delay", type=float, default=0.0, metavar="SECONDS",
                         help="time every other fake Shelly takes to answer")
     args = parser.parse_args()
@@ -319,6 +352,10 @@ def main() -> None:
     if not config.exists():
         config.write_text(CONFIG_TEMPLATE.format(mixer_port=args.mixer_port, port=args.port), encoding="utf-8")
     os.environ["MIXER_CONFIG"] = str(config)
+    if args.bible_fixture:
+        from app.bible.store import Library
+        from tests.bible_fixture import translation
+        Library(args.data / "bibles").save(translation("test"))
     os.environ.setdefault("DESKTOP_AGENT_TOKEN", "local-test")
 
     fakes = install_fakes()

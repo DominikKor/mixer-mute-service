@@ -52,10 +52,13 @@ VIA_PREFIX = "via:"
 _PROFILE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$")
 _ABSOLUTE_RE = re.compile(r"^(?:[A-Za-z]:\\|\\\\[^\\]+\\[^\\]+|/)")
 FIELDS = ("playback", "translation", "lyrics")
-STEP_FREEZE, STEP_UNFREEZE, STEP_SONG = "@freeze", "@unfreeze", "@song"
-PSEUDO_STEPS = (STEP_FREEZE, STEP_UNFREEZE, STEP_SONG)
+STEP_FREEZE, STEP_UNFREEZE, STEP_SONG, STEP_BIBLE = "@freeze", "@unfreeze", "@song", "@bible"
+PSEUDO_STEPS = (STEP_FREEZE, STEP_UNFREEZE, STEP_SONG, STEP_BIBLE)
 KEY_PREFIX = "key:"
-LOWER_THIRD_PREFIX = "lower-third:"
+# v1.2 (briefly): "lower-third:<profile>" put the row's verses into an OBS
+# text source named at that Desktop key. Now one Bible overlay for everything
+# (app/bible/): such a step becomes "@bible" (fold_lower_third).
+LEGACY_LOWER_THIRD_PREFIX = "lower-third:"
 DESKTOP_PREFIX = "desktop:"
 MAX_STEPS = 16
 
@@ -122,17 +125,11 @@ def step_error(step) -> Optional[str]:
         return None
     if step.startswith(KEY_PREFIX) and 0 < len(step) - len(KEY_PREFIX) <= 80:
         return None
-    if step.startswith(LOWER_THIRD_PREFIX):
-        profile_id = step.removeprefix(LOWER_THIRD_PREFIX)
-        return None if _PROFILE_ID_RE.fullmatch(profile_id) else "unknown Lower Third desktop key"
     return "unknown step"
 
 
 def step_profile(step: str) -> Optional[str]:
-    """The Desktop key a step runs through ("<id>", Lower Third or "via:<id>|..."), else None."""
-    if step.startswith(LOWER_THIRD_PREFIX):
-        profile_id = step.removeprefix(LOWER_THIRD_PREFIX)
-        return profile_id if _PROFILE_ID_RE.fullmatch(profile_id) else None
+    """The Desktop key a step runs through ("<id>" or "via:<id>|..."), else None."""
     if _PROFILE_ID_RE.match(step) and step not in PSEUDO_STEPS:
         return step
     if is_via(step):
@@ -210,13 +207,30 @@ def _field_step(field: str, value, profiles: dict, this_pc) -> Optional[str]:
     return KEY_PREFIX + value
 
 
+def fold_lower_third(steps) -> Tuple[list, list]:
+    """(steps with every "lower-third:<key>" as one "@bible", notes for the
+    log). Anything else (a wrong type too) stays as it is."""
+    if not isinstance(steps, list):
+        return steps, []
+    kept, notes = [], []
+    for step in steps:
+        if isinstance(step, str) and step.startswith(LEGACY_LOWER_THIRD_PREFIX):
+            notes.append(f"{step!r} -> {STEP_BIBLE!r} (Bibel einblenden; the OBS text source is no longer used)")
+            if STEP_BIBLE in kept or STEP_BIBLE in steps:
+                continue
+            step = STEP_BIBLE
+        kept.append(step)
+    return kept, notes
+
+
 def fold_legacy(row: dict, profiles: dict, this_pc: Iterable[str] = (), song_slot: bool = False) -> list:
     """Move a row's (template row's, shortcut's) Playback / Übersetzung /
     Liedtext into its Desktop steps and add "@song" for a row with a song;
-    in place. Returns what changed as text (for the log), [] if nothing."""
+    a Lower Third step becomes "@bible"; in place. Returns what changed as
+    text (for the log), [] if nothing."""
     this_pc = tuple(this_pc)
-    steps = list(row.get("desktop") or [])
-    notes, front = [], []
+    steps, notes = fold_lower_third(list(row.get("desktop") or []))
+    front = []
     for field in FIELDS:
         value = row.get(field)
         if not value:

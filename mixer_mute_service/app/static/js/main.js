@@ -24,4 +24,5 @@ poll(pullGroupsFromBackend, 5000);
 poll(refreshObsStatus, 1500);
 poll(refreshUpdateButton, 30000);
 poll(loadChannelColors, 5000);
+initBible();
 loadLights().then(() => poll(refreshLights, LIGHT_POLL_MS));

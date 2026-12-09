@@ -11,7 +11,7 @@ from datetime import datetime, time as clock_time, timedelta
 from pathlib import Path
 from typing import List, Optional
 
-from .bible import BibleError, check_references
+from .bible import BibleError, parse as parse_references
 from .camera_program import CAMERAS, DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS, MIN_WAIT_SECONDS
 from .file_actions import file_action_error, is_file_action
 from .row_files import MAX_STEPS, STEP_SONG, is_via, step_error, via_error
@@ -119,7 +119,7 @@ def validated_actions(data: dict) -> dict:
             raise ProgramItemError("bible must be at most 1000 characters")
         if bible:
             try:
-                check_references(bible)  # at most 20, each at most 120 characters
+                parse_references(bible)  # app/bible/parse.py: at most 20, each at most 120 characters
             except BibleError as exc:
                 raise ProgramItemError(f"bible: {exc}") from exc
     result["bible"] = bible or None

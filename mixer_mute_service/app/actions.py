@@ -39,7 +39,7 @@ DESKTOP_PREFIX = "desktop:"
 PROGRAM_ACTION_FIELDS = ("playback", "translation", "lyrics")
 # Profile fields the agent's /display endpoint does not take (it refuses
 # unknown keys).
-_AGENT_EXCLUDED_FIELDS = {"target_ip", "fade", "fade_seconds", "monitors", "mission_spotlight", "obs_output", "obs_lower_third_source"}
+_AGENT_EXCLUDED_FIELDS = {"target_ip", "fade", "fade_seconds", "monitors", "mission_spotlight"}
 AUDIO_FADE_FULL_DB = 0.0  # audio fades always go up to full player volume
 # Catalog actions that change what OBS has on air.
 _OBS_PROGRAM_ACTIONS = {"obs-scene", "obs-live", "obs-overlay-toggle"}

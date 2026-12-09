@@ -158,12 +158,17 @@ class DesktopProfileConfig(BaseModel):
     # Mission Spotlight: ``path`` is a folder; in its "<year>_<Q>.Quartal"
     # subfolder the file of the current quarter week is picked when the profile runs (app/mission_spotlight.py).
     mission_spotlight: bool = False
-    # Bible verses of a program row (app/bible.py) shown through this key also
-    # go into this OBS text source of the live scene as a lower third, and the
-    # row step "lower-third:<id>" shows / hides it. Service only: never sent to
-    # the display agent (app/actions.py _AGENT_EXCLUDED_FIELDS).
-    obs_output: bool = False
-    obs_lower_third_source: str = Field(default="", max_length=100)
+
+    @model_validator(mode="before")
+    @classmethod
+    def _drop_obs_lower_third(cls, data):
+        # v1.2 (briefly) had an OBS text source per key for the row's verses;
+        # now one Bible overlay (app/bible/). Ignored, said once in the log.
+        if isinstance(data, dict) and ("obs_output" in data or "obs_lower_third_source" in data):
+            log.info("Desktop key %r: obs_output / obs_lower_third_source ignored (Bible verses go to the "
+                     "Bible overlay now: Bibel → OBS einrichten)", data.get("title"))
+            data = {k: v for k, v in data.items() if k not in ("obs_output", "obs_lower_third_source")}
+        return data
 
     @field_validator("target_ip")
     @classmethod

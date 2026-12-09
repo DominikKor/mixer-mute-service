@@ -316,7 +316,8 @@ second, and while OBS does not answer no key is coloured and OBS is asked
 only every 5 s.
 
 "Bibel Cam1 Beamer" / "Bibel Cam2 Beamer" (Companion page 7) show or hide
-the Bible text (OBS source "BibleShow") in the camera's scene and put that
+the Bible text (`@bibel`: our overlay "Bibel (Mixer)", or "BibleShow" while
+no translation is installed, see "Bibel") in the camera's scene and put that
 camera on air, then the other camera in the preview (studio mode). While the
 text shows, the projector is hidden; hiding the text brings the projector
 back (Companion ran its "Beamer hide" script on every press). The key is red
@@ -371,8 +372,19 @@ The connection closes when the service stops.
 | POST | `/shortcuts/{id}/duplicate`, `/shortcuts/{id}/play` | copy ("… (Kopie)") / run now |
 | GET  | `/program/obs-scenes` | OBS's scenes for a row's OBS scene (503 if OBS is not reachable) |
 | GET  | `/program/status` | `current_id` (started last today), `next_id` (hidden rows skipped), `live_seconds` (how long the current row runs; `null` without a start today) |
-| GET  | `/bible/verse?reference=...` | look up Bible verses (see "Bibelverse im Programm") |
-| POST | `/program/items/{item_id}/bible/show` | `{"reference": "Johannes 3,16"}`: show it now through the row's Desktop keys |
+| GET  | `/bible/status` | translation, settings, overlay source in use, hint, live state |
+| PUT  | `/bible/settings` | `{translation, overlay: mixer\|bibleshow, layout: lower\|full, numbers}` |
+| GET  | `/bible/lookup?ref=...` | preview: the pages of a reference (nothing goes live) |
+| POST | `/bible/show` | `{"ref": "Joh 3,16-18"}`: live at its first page |
+| POST | `/bible/page` | `{"delta": 1}` / `{"delta": -1}` / `{"index": n}` |
+| POST | `/bible/clear` | no passage (the overlay is empty) |
+| GET  | `/bible/live?after=<version>` | live page; with `after` waits (up to 8 s) for a change (the overlay page) |
+| GET  | `/bible/translations` | installed translations |
+| POST | `/bible/translations/import?filename=&id=&name=&abbreviation=&license=` | the file as body (.zip, .usfm, .xml, .txt) |
+| DELETE | `/bible/translations/{id}` | remove a translation |
+| GET  | `/bible/obs-setup` | what "OBS einrichten" would do (nothing changes) |
+| POST | `/bible/obs-setup` | create / repair the browser source "Bibel (Mixer)" in Cam 1 and Cam 2 |
+| POST | `/program/items/{item_id}/bible/show` | `{"reference": "Johannes 3,16"}`: live, and on the row's picture keys |
 | POST | `/program/next` | start the next row (409 `program finished` at the end) |
 | POST | `/program/reset` | forget all start times and delays |
 | GET  | `/groups` | list all groups and their channels |
@@ -998,35 +1010,72 @@ nicht gestartet), erscheint stattdessen die eingebaute Ordnerliste
 beidem ab (403); dort wird der Pfad eingetippt. Für den Windows-Dialog muss
 der Desktop-Agent auf dem Streaming-PC aktuell sein.
 
-## Bibelverse im Programm
+## Bibel
 
-Ein Programmpunkt hat das Feld **Bibelverse**: eine Stelle pro Zeile (oder mit
-`;` getrennt), höchstens 20, je höchstens 120 Zeichen. Beim Start des Punkts
-holt der Dienst die Verse einmal (`app/bible.py`) und zeigt sie **statt der
-Datei** über jede Desktop-Taste des Punkts, die ein Bild zeigt (Bild, Datei,
-Programm): im Liedtext-Fenster des Agenten auf deren PC und Monitor, im Aussehen
-der Lieder (Einstellungen der Liedanzeige). Audio-Tasten spielen weiter, Tasten
-mit anderer Datei (`via:`) laufen wie immer. Unter dem Feld steht pro Vers eine
-Taste: sie zeigt diesen Vers sofort über dieselben Tasten (erst nach dem Speichern).
+Der Dienst zeigt Bibelstellen selbst an (`app/bible/`), ohne BibleShow und
+ohne Internet: eine Übersetzung liegt als Datei auf dem Dienst, die
+Einblendung ist eine Seite des Dienstes, die OBS als Browserquelle zeigt.
 
-**OBS Lower Third:** Im Desktop-Profil schaltet die Taste **OBS** neben den
-Monitoren die OBS-Ausgabe ein (`obs_output: true`); dazu gehört der Name der
-OBS-Textquelle (`obs_lower_third_source`, z. B. `Bibeltext`). Verse, die über
-diese Taste gezeigt werden, kommen dann auch in diese Textquelle, und die
-Quelle wird in der Live-Szene eingeblendet. Der Desktop-Schritt
-„Lower Third live · <Taste>“ (`lower-third:<id>`) setzt den Text der Verse des
-Punkts und blendet ein, ohne Verse schaltet er die Quelle ein bzw. aus. Beide
-Felder bleiben im Dienst, der Agent bekommt sie nie.
+**Übersetzung:** Bereich **Bibel → Einstellungen… → Übersetzung importieren…**
+nimmt eine Datei von eBible.org oder Zefania: `.zip` (USFM oder VPL darin),
+`.usfm`, `.xml` (Zefania) oder `.txt` (VPL). Sie wird als
+`bibles/<id>.json` neben `config.yaml` gespeichert; danach wird nichts mehr
+geladen. Ohne Übersetzung arbeiten die Bibel-Tasten wie bisher mit BibleShow,
+und der Bereich sagt: „Keine Übersetzung installiert – BibleShow wird
+verwendet“.
 
-**Bibel-API:** Standard ist `https://bible-api.com/{reference}`. Eine andere
-Quelle stellt die Umgebungsvariable `BIBLE_API_URL` des Dienstes ein, mit dem
-Platzhalter `{reference}` oder ohne (dann wird `?reference=...` angehängt);
-nur `http`/`https`. Die Antwort ist JSON mit `text` (und optional
-`reference`). Jede Anfrage hat 6 s Zeit, alle Verse eines Punkts zusammen 20 s;
-ein gefundener Vers wird 6 Stunden gemerkt. Ein Fehler (API nicht erreichbar,
-Vers unbekannt, Text länger als 8000 Zeichen) wird als Grund des Schritts
-gemeldet, die anderen Schritte laufen weiter. Verse gehören zum Programmpunkt:
-ein daraus gespeicherter Shortcut übernimmt sie nicht.
+**Stellen** werden wie gewohnt geschrieben: `Joh 3,16-18`, `Johannes 3,16–4,2`,
+`Röm 8,28.31-39`, `Mk 16,8f`, `Mt 5,3ff`, `Ps 23`, `Ps 23-24`, `1. Kor 13`,
+`1Kor 13:13`, `I Kor 13`, `Hohes Lied 2,1`, `Jud 3`, auch `joh 3 16`; mehrere
+mit `;` oder je Zeile, eine Stelle ohne Buch gehört zum Buch davor
+(`Joh 3,16; 4,1`). Alle 66 Bücher mit Namen, Lutherkürzel und gängigen
+Varianten (Umlaute auch als ae/oe/ue). Unklares wird mit Grund abgelehnt
+(„Jo“ ist nicht eindeutig: Josua, Hiob, Joel, Jona, Johannes; Johannes hat
+21 Kapitel; Bereich rückwärts …).
+
+**Seiten:** Eine Stelle wird in Seiten geteilt, die in die Einblendung passen
+(Bauchbinde etwa 230 Zeichen, ganzes Bild etwa 520), so wenige wie möglich und
+gleich lang; geteilt wird zwischen Versen, ein zu langer Vers nach einem Satz.
+Jede Seite trägt ihre Verse als Titel („Psalm 23,3–4 · 2/4“).
+
+**Bereich Bibel:** Stelle eintippen; die Vorschau links zeigt sie genau so, wie
+OBS sie zeigt (oder den Grund, warum sie nicht geht). **Live** (oder Enter)
+schaltet sie live, **◀ Zurück / Weiter ▶** und die Seitentasten blättern,
+**Cam 1 / Cam 2** sind die Tasten „Bibel Cam N“ (einblenden / ausblenden,
+mit Live-Farben), **Leeren** nimmt die Stelle weg. Darüber die Stellen des
+laufenden Programmpunkts und die zuletzt gezeigten. Mehrere iPads und PCs
+sehen dasselbe sofort (Long-Poll auf `GET /bible/live`).
+
+**OBS:** **Einstellungen… → OBS einrichten…** zeigt zuerst, was angelegt
+wird, und legt es erst nach **Jetzt einrichten** an: die Browserquelle
+„Bibel (Mixer)“ (`http://127.0.0.1:<port>/overlay/bible.html`, 1920 × 1080),
+ausgeblendet in Cam 1 und Cam 2. Eine Quelle mit falscher Adresse wird
+korrigiert. Die Tasten „Bibel Cam N“ blenden dann diese Quelle ein; ohne
+gewählte Stelle lehnen sie ab („Erst eine Bibelstelle wählen“), damit nie eine
+leere Bauchbinde auf Sendung geht. In den Einstellungen lässt sich auch
+BibleShow wieder wählen, die Form (Bauchbinde / ganzes Bild) und die
+Versnummern.
+
+**Im Programm:** Ein Programmpunkt hat das Feld **Bibelverse** (eine Stelle
+pro Zeile oder mit `;`, höchstens 20, je höchstens 120 Zeichen). Beim Start
+des Punkts wird die Stelle live (erste Seite), und jede Desktop-Taste des
+Punkts, die ein Bild zeigt, zeigt **statt ihrer Datei** dieselbe Seite im
+Liedtext-Fenster des Agenten (Aussehen der Lieder); Blättern und Leeren folgen
+dort. Audio-Tasten spielen weiter. Der Desktop-Schritt **Bibel einblenden**
+(`@bible`) blendet die Einblendung in der Kamera-Szene ein, die gerade auf
+Sendung ist (eine andere Szene: abgelehnt, es wird nie auf eine Kamera
+geschnitten). Unter dem Feld steht pro Stelle eine Taste, die sie sofort live
+schaltet. Ein daraus gespeicherter Shortcut übernimmt die Stellen nicht.
+
+Die frühere Lower-Third-Textquelle je Desktop-Taste ist entfallen: ein
+Schritt `lower-third:<id>` wird beim Start, beim Speichern und beim Import zu
+`@bible` (mit Logzeile), `obs_output` / `obs_lower_third_source` einer Taste
+werden ignoriert (Logzeile).
+
+**Web-API (nur ohne Übersetzung):** Ist `BIBLE_API_URL` gesetzt (http/https,
+mit Platzhalter `{reference}` oder ohne, dann `?reference=...`), holt der
+Dienst den Text dort, solange keine Übersetzung installiert ist. Antwort JSON
+mit `text`; 6 s je Anfrage, 10 s je Stelle, 6 Stunden gemerkt.
 
 ## Lieder (FoilPresenter) im Programm
 

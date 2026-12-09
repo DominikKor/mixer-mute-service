@@ -93,7 +93,7 @@ class CatalogTests(unittest.TestCase):
             path = Path(folder) / "buttons.json"
             store = CompanionButtonStore(path, COMPANION_BUTTONS)
             stored = json.loads(path.read_text(encoding="utf-8"))
-        self.assertEqual(stored["native_catalog_version"], 12)
+        self.assertEqual(stored["native_catalog_version"], 13)
         self.assertEqual([c["id"] for c in stored["categories"]], ["beamer", "obs"])
         self.assertEqual(store.removed_overall_keys, [])
 
@@ -103,7 +103,7 @@ class MigrationTests(unittest.TestCase):
         stored = v11_store()
         with self.assertLogs("mixer.companion_buttons", "INFO") as logs:
             store, again, migrated = migrate(stored)
-        self.assertEqual(migrated["native_catalog_version"], 12)
+        self.assertEqual(migrated["native_catalog_version"], 13)
         removed = {"native-overall-predigt", "native-overall-gebet", "native-overall-ende", RUNS_OVERALL["id"]}
         # Everything else stays exactly as it was, in its order.
         self.assertEqual(migrated["buttons"], [b for b in stored["buttons"] if b["id"] not in removed])

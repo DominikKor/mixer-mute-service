@@ -47,12 +47,10 @@ async def desktop_profiles(request: Request):
                 "fullscreen": profile.fullscreen,
                 "monitor": profile.monitor,
                 "monitors": profile.monitors,
-                "obs_output": profile.obs_output,
                 "position": profile.position,
                 "fade": profile.fade,
                 "fade_seconds": profile.fade_seconds,
                 "mission_spotlight": profile.mission_spotlight,
-                "obs_lower_third_source": profile.obs_lower_third_source,
                 "resolved_path": mission_spotlight.profile_path(profile),
             }
             for profile_id, profile in cfg.profiles.items()

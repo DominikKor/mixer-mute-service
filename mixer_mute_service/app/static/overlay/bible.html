@@ -1,0 +1,179 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<title>Bibel-Einblendung</title>
+<!--
+  The Bible overlay (app/bible/): an OBS browser source, 1920 × 1080,
+  transparent. OBS loads it from the service on the same PC
+  (http://127.0.0.1:<port>/overlay/bible.html, "Bibel → OBS einrichten").
+  It follows GET /bible/live by long-poll, so a new page is on air at once,
+  and cross-fades between pages. Whether it is seen is OBS's business: the
+  "Bibel Cam N" keys show / hide the source.
+
+  ?preview: no polling; the Bibel panel posts the state to show
+  (window.postMessage, same origin), so its preview is drawn exactly like
+  OBS draws it.
+-->
+<style>
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: transparent; }
+  body {
+    --serif: Georgia, "Times New Roman", "Liberation Serif", serif;
+    --sans: "Segoe UI", "Helvetica Neue", Arial, system-ui, sans-serif;
+    --accent: #e3c27a;
+    font-family: var(--serif); color: #fff;
+    -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
+  }
+  /* The page is drawn at 1920 × 1080 and scaled to the window (OBS: 1:1). */
+  .frame { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px; transform-origin: 0 0; }
+  .layer {
+    position: absolute; inset: 0; opacity: 0; transform: translateY(14px);
+    transition: opacity .45s ease, transform .45s ease; pointer-events: none;
+  }
+  .layer.on { opacity: 1; transform: none; }
+  .card { position: absolute; box-sizing: border-box; }
+  .head { display: flex; align-items: baseline; gap: 18px; font-family: var(--sans); }
+  .ref { font-weight: 700; letter-spacing: .02em; color: var(--accent); }
+  .part { font-weight: 600; color: rgba(255,255,255,.55); font-variant-numeric: tabular-nums; }
+  .tr { margin-left: auto; font-weight: 600; letter-spacing: .12em; text-transform: uppercase; color: rgba(255,255,255,.45); }
+  .text { margin: 0; overflow: hidden; overflow-wrap: break-word; hyphens: manual; text-wrap: pretty; }
+  .n {
+    font-family: var(--sans); font-weight: 700; font-size: .5em; vertical-align: .72em; line-height: 0;
+    color: var(--accent); margin-right: .22em; letter-spacing: .02em;
+  }
+  .more { color: rgba(255,255,255,.6); }
+
+  /* Lower third: a band at the bottom, three to four lines. */
+  body[data-layout="lower"] .card {
+    left: 96px; right: 96px; bottom: 72px; padding: 26px 40px 30px 44px; border-radius: 14px;
+    background: linear-gradient(180deg, rgba(14,17,24,.90), rgba(8,10,14,.92));
+    box-shadow: 0 18px 50px rgba(0,0,0,.45), inset 0 1px 0 rgba(255,255,255,.06);
+  }
+  body[data-layout="lower"] .card::before {
+    content: ""; position: absolute; left: 0; top: 22px; bottom: 22px; width: 6px; border-radius: 0 4px 4px 0;
+    background: var(--accent);
+  }
+  body[data-layout="lower"] .head { font-size: 28px; margin-bottom: 10px; }
+  body[data-layout="lower"] .text { line-height: 1.32; max-height: 266px; }
+
+  /* Full: the passage large in the middle of a darkened picture. */
+  body[data-layout="full"] .layer { background: rgba(4,6,10,.78); }
+  body[data-layout="full"] .card {
+    left: 160px; right: 160px; top: 50%; transform: translateY(-50%); text-align: center;
+  }
+  body[data-layout="full"] .head { justify-content: center; font-size: 34px; margin-top: 34px; order: 2; }
+  body[data-layout="full"] .head .tr { margin-left: 0; }
+  body[data-layout="full"] .card { display: flex; flex-direction: column; }
+  body[data-layout="full"] .text { line-height: 1.36; max-height: 760px; }
+</style>
+</head>
+<body data-layout="lower">
+<div class="frame" id="frame">
+  <div class="layer" id="layer-a"></div>
+  <div class="layer" id="layer-b"></div>
+</div>
+<script>
+"use strict";
+const PREVIEW = new URLSearchParams(location.search).has("preview");
+// Font size: the largest that fits the box, down to the smallest.
+const SIZES = { lower: [50, 32], full: [74, 40] };
+const layers = [document.getElementById("layer-a"), document.getElementById("layer-b")];
+let front = 0;
+let shownKey = null;
+
+function scaleFrame() {
+  const frame = document.getElementById("frame");
+  const scale = Math.min(window.innerWidth / 1920, window.innerHeight / 1080) || 1;
+  frame.style.transform = scale === 1 ? "" : `scale(${scale})`;
+}
+window.addEventListener("resize", scaleFrame);
+scaleFrame();
+
+function element(tag, className, text) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+
+function fill(layer, state) {
+  const page = state.current;
+  const card = element("div", "card");
+  const head = element("div", "head");
+  head.appendChild(element("span", "ref", page.label));
+  if (page.parts > 1) head.appendChild(element("span", "part", `${page.part}/${page.parts}`));
+  if (state.translation) head.appendChild(element("span", "tr", state.translation));
+  const text = element("p", "text");
+  page.verses.forEach((verse, index) => {
+    if (index) text.appendChild(document.createTextNode(" "));
+    if (verse.cont) text.appendChild(element("span", "more", "… "));
+    if (state.numbers !== false && verse.n !== null && verse.n !== undefined) text.appendChild(element("sup", "n", String(verse.n)));
+    text.appendChild(document.createTextNode(verse.text));
+  });
+  // The verse goes on on the next page.
+  const next = state.next;
+  if (next && next.verses && next.verses[0] && next.verses[0].cont && next.reference === page.reference) {
+    text.appendChild(element("span", "more", " …"));
+  }
+  card.append(head, text);
+  layer.replaceChildren(card);
+  const [max, min] = SIZES[state.layout] || SIZES.lower;
+  let size = max;
+  text.style.fontSize = `${size}px`;
+  while (size > min && text.scrollHeight > text.clientHeight + 1) {
+    size -= 2;
+    text.style.fontSize = `${size}px`;
+  }
+}
+
+function render(state) {
+  if (!state || typeof state !== "object") return;
+  const layout = state.layout === "full" ? "full" : "lower";
+  const page = state.current;
+  const key = page ? JSON.stringify([layout, state.numbers, state.translation, page,
+    state.next && state.next.verses && state.next.verses[0] && state.next.verses[0].cont]) : "";
+  if (key === shownKey) return;
+  shownKey = key;
+  const old = layers[front];
+  if (!page) { old.classList.remove("on"); return; }
+  const fresh = layers[1 - front];
+  if (document.body.dataset.layout !== layout) {
+    document.body.dataset.layout = layout;
+    old.classList.remove("on");
+  }
+  fill(fresh, { ...state, layout });
+  fresh.classList.add("on");
+  old.classList.remove("on");
+  front = 1 - front;
+}
+
+async function follow() {
+  let version = null;
+  for (;;) {
+    try {
+      const url = version === null ? "/bible/live" : `/bible/live?after=${version}`;
+      const answer = await fetch(url, { cache: "no-store" });
+      if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
+      const state = await answer.json();
+      version = state.version;
+      render(state);
+    } catch (_) {
+      // The service restarts (an update) or is not there yet: keep what is
+      // shown and try again; from scratch, since its numbering starts anew.
+      version = null;
+      await new Promise(resolve => setTimeout(resolve, 1500));
+    }
+  }
+}
+
+if (PREVIEW) {
+  window.addEventListener("message", event => {
+    if (event.origin === location.origin) render(event.data);
+  });
+  if (window.parent !== window) window.parent.postMessage({ bibleOverlayReady: true }, location.origin);
+} else {
+  follow();
+}
+</script>
+</body>
+</html>
