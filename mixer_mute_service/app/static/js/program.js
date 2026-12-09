@@ -1080,6 +1080,7 @@ function renderProgramItems() {
   renderShortcuts();
   renderSongDock();   // js/song-dock.js: verse keys at the running row
   renderDocDock();    // js/doc-dock.js: page keys for a document at the running row
+  followProgramRun(); // js/program-follow.js: the list scrolls to the running row
 }
 
 // ---- Shortcuts (app/shortcuts.py) -------------------------------------------

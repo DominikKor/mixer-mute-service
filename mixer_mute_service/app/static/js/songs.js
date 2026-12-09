@@ -664,7 +664,7 @@ function openSongSearch(anchor, onPick, allowNone = true, options = {}) {
   });
   const onOutside = event => { if (!pop.contains(event.target) && event.target !== anchor) closeSongSearch(); };
   document.addEventListener("pointerdown", onOutside, true);
-  SONG_SEARCH = { pop, onOutside };
+  SONG_SEARCH = { pop, onOutside, anchor };   // anchor: js/program-follow.js moves the popover along
   render();
   if (dialog) {
     // Below the key, or above it when there is more room there; the list

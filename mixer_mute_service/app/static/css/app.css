@@ -780,7 +780,26 @@ button.collapse-btn:active:not(:disabled) .collapse-chip { transform: translateY
      desktop profiles                             | beamer
    Every field carries its own engraved label (the table head is kept for
    screen readers only). Narrow screens fall back to two columns. */
-.program-table-wrap { min-width: 0; }
+/* The rows' own box (js/program-follow.js): head and cue bar ("Weiter")
+   stay put, the rows scroll below them -- with the finger (iOS momentum)
+   and the mouse wheel. Never taller than the screen below the header (on
+   the stage: the stage); js measures the room left (--program-list-max),
+   the dvh value only holds until then. 2 px of room around the rows keep
+   the running row's ring unclipped; the box reaches no further out of the
+   section than that (the gallery would take more as too wide content and
+   widen the section, js/app.js sectionMinSpans), so a classic scroll bar
+   sits inside the section, beside the rows. The scroll chains on to the
+   page at either end: the page stays scrollable over the list. */
+.program-table-wrap {
+  min-width: 0; max-height: var(--program-list-max, calc(100dvh - 260px));
+  overflow-x: hidden; overflow-y: auto; -webkit-overflow-scrolling: touch;
+  margin: 0 -2px; padding: 2px 2px 8px;
+  scrollbar-width: thin; scrollbar-color: #3a404a transparent;
+}
+/* Room below the last row while the list follows the run near its end. */
+.program-table-wrap::after { content: ""; display: block; height: var(--program-follow-room, 0px); }
+/* The stage clips what sticks out of the section: the box stays inside. */
+body.stage-on .program-table-wrap { max-height: var(--program-list-max-stage, calc(100dvh - 240px)); margin: 0; }
 /* The last "row": the program's placeholder ("+ Programmpunkt hinzufügen",
    look: "Placeholders" at the end), as high as a closed row. */
 button.ghost-add.program-add-row { width: 100%; min-height: 77px; margin-top: 8px; border-radius: var(--r-row); }
@@ -805,8 +824,12 @@ button.ghost-add.program-add-row { width: 100%; min-height: 77px; margin-top: 8p
 .program-table tr.program-next {
   border-color: #0d2a4d; box-shadow: 0 0 0 1px rgba(79,156,255,.7), 0 0 18px rgba(79,156,255,.18), var(--panel-shadow);
 }
-.program-table tr.program-done:not(.program-open) { opacity: .62; }
-.program-table tr.program-done:focus-within, .program-table tr.program-done:hover { opacity: 1; }
+/* The row before the running one (at the top of the list while it follows
+   the run) is dimmed a little, the rows done before it a little more. */
+.program-table tr.program-done:not(.program-open) { opacity: .55; }
+.program-table tr.program-prev:not(.program-open) { opacity: .72; }
+.program-table tr.program-done:focus-within, .program-table tr.program-done:hover,
+.program-table tr.program-prev:focus-within, .program-table tr.program-prev:hover { opacity: 1; }
 .program-sum-state::before { content: "Uhrzeit"; }
 .program-draft-row .program-sum-state::before { content: "Neu"; color: #8fc2ff; }
 .program-current .program-sum-state::before { content: "● Läuft"; color: #7ff0a8; }
@@ -1373,14 +1396,12 @@ button.program-go:disabled { opacity: .45; animation: none; }
   .program-table tr:not(.program-draft-row) .program-sum-main::before { height: 26px; }
   .program-table tr:not(.program-draft-row) .program-sum-chevron { top: 2px; }
 }
-@container section (max-width: 999px) {
+/* Below 560 px (⅓): the display gets the whole line, Stopp and Weiter go
+   below it. Wider, they stay beside it, so the cue bar stays low and the
+   rows' box keeps its height (½ on 1280 x 800). */
+@container section (max-width: 559px) {
   .program-cue { flex-wrap: wrap; }
   button.program-go { flex: 1; }
-}
-/* Below 1000 px (½, ⅓, the iPad in portrait): the display gets the whole
-   line (Weiter below it), the clock and the due time on one line, what comes
-   next on its own line below, so its title keeps room. */
-@container section (max-width: 999px) {
   .program-cue-lcd { flex: 1 1 100%; }
 }
 @container section (max-width: 1299px) {
