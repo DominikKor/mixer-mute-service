@@ -3517,12 +3517,17 @@ def _valid_size(px) -> bool:
 
 def _valid_layout(layout) -> bool:
     """"layout": what the service laid out for this screen: the window size
-    it measured ("screen"), the text size and lines, the grey preview."""
-    if not isinstance(layout, dict) or set(layout) != {"screen", "px", "lines", "preview"}:
+    it measured ("screen"), the text size and lines, the grey preview and
+    (from services that know SLIDE_STYLE) where the first line starts ("top")."""
+    if not isinstance(layout, dict) or set(layout) - {"top", "copy"} != {"screen", "px", "lines", "preview"}:
         return False
-    screen, preview = layout["screen"], layout["preview"]
+    screen, preview, top = layout["screen"], layout["preview"], layout.get("top", 0)
+    copy = layout.get("copy", {"px": 1, "lines": []})
     return (
-        isinstance(screen, list) and len(screen) == 2
+        isinstance(copy, dict) and set(copy) == {"px", "lines"} and _valid_size(copy["px"])
+        and _valid_lines(copy["lines"]) and
+        isinstance(top, (int, float)) and not isinstance(top, bool) and 0 <= top <= 20000
+        and isinstance(screen, list) and len(screen) == 2
         and all(type(v) is int and 100 <= v <= 20000 for v in screen)
         and _valid_size(layout["px"]) and _valid_lines(layout["lines"])
         and (preview is None or (isinstance(preview, dict) and set(preview) == {"px", "lines"}
@@ -3588,7 +3593,20 @@ def _valid_song_request(body) -> bool:
 
 # Slide layout. Keep in sync with renderSlide() in app/static/js/songs.js,
 # which draws the 16:9 preview the same way.
-SLIDE_PAD_X, SLIDE_PAD_Y = 0.06, 0.07
+# Margins: only a small safety inset (black margins on a wall are wasted room).
+SLIDE_PAD_X, SLIDE_PAD_Y = 0.02, 0.025
+# How this agent draws slides, told to the service with the font widths
+# (/song/metrics "slide_style", app/slide_layout.STYLES): 2 = these margins,
+# the lyrics from the top of the box at the height the service gives
+# ("top"), never centred (the first line does not jump between slides).
+SLIDE_STYLE = 2
+# The copyright at the bottom (app/slide_layout.copyright_layout): px on a
+# 1080 px screen, at most COPY_LINES lines while it can still get smaller,
+# COPY_GAP of its size free above it, its last line at the bottom margin;
+# lyrics and preview never run into it.
+COPY_PX, COPY_MIN_PX, COPY_LINES, COPY_GAP = 28, 20, 2, 0.6
+# At most this share of the screen's height; a longer one is cut, ending in COPY_CUT.
+COPY_MAX_H, COPY_CUT = 0.25, "…"
 SLIDE_TITLE_H, SLIDE_COPY_H = 0.12, 0.08
 SLIDE_LINE = 1.25
 # Smallest lyrics size in px on a 1080 px high screen (never above the set
@@ -3597,7 +3615,7 @@ SLIDE_LINE = 1.25
 SLIDE_MIN_PX = 40
 # Preview of the next slide: grey (text colour mixed into the background),
 # at most half the slide's text size and never below 20 px on 1080 lines; only
-# in the room left under the centred text, which never moves for it.
+# in the room left under the text, at the bottom of the box.
 PREVIEW_SCALE, PREVIEW_MIN, PREVIEW_GAP, PREVIEW_MIX = 0.5, 20, 0.5, 0.45
 # The song's number under the title on the title slide ("subtitle", e.g.
 # "GHS 440"): 3/4 of the title's size, the text colour only a little toward
@@ -3718,13 +3736,40 @@ def _fit_text(measure, text: str, max_px: float, min_px: float, box_w: float, bo
     return px, _wrap_lines(measure, text.split("\n"), px, box_w)
 
 
-def _slide_box(width: float, height: float, title: bool, copyright: bool):
+def _slide_box(width: float, height: float, title: bool, copyright: bool, copy_h: float | None = None):
     """(box_w, box_h) of the lyrics: the screen less the margins and the
-    title and copyright rows of this slide (app/slide_layout.slide_box)."""
+    title and copyright rows of this slide (app/slide_layout.slide_box;
+    copy_h: the laid-out copyright's height, else the fixed row)."""
     box_w = width - 2 * SLIDE_PAD_X * width
     box_h = (height - 2 * SLIDE_PAD_Y * height - (SLIDE_TITLE_H * height if title else 0)
-             - (SLIDE_COPY_H * height if copyright else 0))
+             - ((SLIDE_COPY_H * height if copy_h is None else copy_h) if copyright else 0))
     return box_w, box_h
+
+
+def _copy_layout(measure, text: str, width: int, height: int):
+    """(px, lines) of the copyright fitted here (no layout for this window):
+    as app/slide_layout.copyright_layout(); None without one."""
+    paragraphs = [line.strip() for line in text.strip().split("\n") if line.strip()]
+    if not paragraphs:
+        return None
+    box_w = width - 2 * SLIDE_PAD_X * width
+    px, low = COPY_PX * height / 1080, COPY_MIN_PX * height / 1080
+    while True:
+        lines = _wrap_lines(measure, paragraphs, px, box_w)
+        if len(lines) <= COPY_LINES or px <= low + 1e-9:
+            break
+        px = max(px * 0.94, low)   # the sizes of app/slide_layout._sizes()
+    fit = max(1, int((COPY_MAX_H * height / px - COPY_GAP) // SLIDE_LINE))
+    if len(lines) > fit:
+        lines, last = lines[:fit], lines[fit - 1].rstrip()
+        while last and measure(last + COPY_CUT, px) > box_w:
+            last = last[:-1].rstrip()
+        lines[-1] = last + COPY_CUT
+    return px, lines
+
+
+def _copy_height(copy) -> float:
+    return (COPY_GAP + len(copy[1]) * SLIDE_LINE) * copy[0]
 
 
 _LAYOUT_MISMATCH_LOGGED: set = set()
@@ -3780,7 +3825,7 @@ def _preview_layout(measure, lines: list[str], next_lines: list[str], px: float,
         return None
     pp = max(PREVIEW_SCALE * px, PREVIEW_MIN * height / 1080)
     wrapped = _wrap_lines(measure, next_lines, pp, box_w)
-    free = (box_h - len(lines) * px * SLIDE_LINE) / 2 - PREVIEW_GAP * px
+    free = box_h - len(lines) * px * SLIDE_LINE - PREVIEW_GAP * px   # the text at the top of the box
     count = min(len(wrapped), int(free // (pp * SLIDE_LINE)) if free > 0 else 0)
     return (pp, wrapped[:count]) if count >= 1 else None
 
@@ -3806,12 +3851,6 @@ def _draw_slide_items(canvas: tk.Canvas, width: int, height: int, body: dict) ->
     align = style.get("align", "center")
     pad_x, pad_y = SLIDE_PAD_X * width, SLIDE_PAD_Y * height
     title_h = SLIDE_TITLE_H * height if body["title"] else 0
-    copy_h = SLIDE_COPY_H * height if body["copyright"] else 0
-    box_w, box_h = _slide_box(width, height, bool(body["title"]), bool(body["copyright"]))
-    # x and anchors for the alignment: line tops ("n") and centred blocks
-    x = {"left": pad_x, "center": width / 2, "right": width - pad_x}[align]
-    top_anchor = {"left": "nw", "center": "n", "right": "ne"}[align]
-    mid_anchor = {"left": "w", "center": "center", "right": "e"}[align]
     fonts = {}
 
     def measure(text: str, size: float) -> int:
@@ -3820,12 +3859,34 @@ def _draw_slide_items(canvas: tk.Canvas, width: int, height: int, body: dict) ->
             fonts[key] = tkfont.Font(family=style["font"], size=-key)
         return fonts[key].measure(text)
 
+    layout = body.get("layout")
+    own_layout = layout is not None and layout["screen"] == [width, height]
+    # The copyright: as the service laid it out, or fitted here; a layout from
+    # a service before it: the fixed row.
+    copy = None
+    if body["copyright"] and own_layout and "copy" in layout:
+        copy = (layout["copy"]["px"], layout["copy"]["lines"])
+    elif body["copyright"] and not own_layout:
+        copy = _copy_layout(measure, body["copyright"], width, height)
+    copy_h = (_copy_height(copy) if copy else SLIDE_COPY_H * height) if body["copyright"] else 0
+    box_w, box_h = _slide_box(width, height, bool(body["title"]), bool(body["copyright"]), copy_h)
+    # x and anchors for the alignment: line tops ("n") and centred blocks
+    x = {"left": pad_x, "center": width / 2, "right": width - pad_x}[align]
+    top_anchor = {"left": "nw", "center": "n", "right": "ne"}[align]
+    mid_anchor = {"left": "w", "center": "center", "right": "e"}[align]
+
     px, lines, preview = _slide_layout(measure, body, width, height, box_w, box_h)
     font = tkfont.Font(family=style["font"], size=-max(1, round(px)))
     subtitle = body.get("subtitle", "")
     under = _subtitle_height(px, bool(subtitle))
-    # Centred in the box (with the number under the title); text taller than the box starts at its top.
-    top = pad_y + title_h + max(0.0, (box_h - len(lines) * px * SLIDE_LINE - under) / 2)
+    if own_layout and "top" in layout:
+        top = layout["top"]   # where the service starts this slide (the title slide: centred)
+    elif own_layout:
+        # A layout from a service before "top": centred (with the number under the
+        # title); text taller than the box starts at its top.
+        top = pad_y + title_h + max(0.0, (box_h - len(lines) * px * SLIDE_LINE - under) / 2)
+    else:
+        top = pad_y + title_h   # fitted here: from the top of the box
     # Text taller than its box is cut at the box's bottom edge (above the number).
     shown = _visible_lines(len(lines), top, px, pad_y + title_h + box_h - under)
     if subtitle:
@@ -3848,7 +3909,14 @@ def _draw_slide_items(canvas: tk.Canvas, width: int, height: int, body: dict) ->
         title_font = tkfont.Font(family=style["font"], size=-round(0.05 * height), weight="bold")
         canvas.create_text(x, pad_y + title_h / 2, text=body["title"], anchor=mid_anchor,
                            fill=style["text_color"], font=title_font, width=box_w, justify=align)
-    if body["copyright"]:
+    if copy:
+        cpx, copy_lines = copy
+        copy_font = tkfont.Font(family=style["font"], size=-max(1, round(cpx)))
+        copy_top = height - pad_y - len(copy_lines) * cpx * SLIDE_LINE   # the last line ends at the margin
+        for i, line in enumerate(copy_lines):
+            canvas.create_text(x, copy_top + i * cpx * SLIDE_LINE, text=line, anchor=top_anchor,
+                               fill=style["text_color"], font=copy_font, justify=align)
+    elif body["copyright"]:
         copy_font = tkfont.Font(family=style["font"], size=-round(0.026 * height))
         canvas.create_text(x, height - pad_y - copy_h / 2, text=body["copyright"], anchor=mid_anchor,
                            fill=style["text_color"], font=copy_font, width=box_w, justify=align)
@@ -5044,7 +5112,7 @@ class DisplayHandler(BaseHTTPRequestHandler):
             self._send_json(503, {"ok": False, "reason": "the font could not be measured"})
             return
         self._send_json(200, {"ok": True, "width": width, "height": height, "ref": METRICS_REF_PX, "widths": widths,
-                              "started_at": STARTED_AT})
+                              "slide_style": SLIDE_STYLE, "started_at": STARTED_AT})
 
     def _handle_song_library(self, body: dict) -> None:
         if not isinstance(body, dict) or set(body) != {"path"} or not isinstance(body["path"], str):

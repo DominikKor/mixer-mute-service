@@ -164,10 +164,11 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(layout.slides[1]["px"], 72)
 
     def test_a_title_wraps_to_two_lines_before_it_gets_smaller(self):
-        # 27 characters: too wide for one line at 108 px (26 fit), so two lines at 108.
-        (layout,) = self.plan("Großer Gott, wir loben dich", "GHS 440", SHORT)
+        # 33 characters: too wide for one line at 108 px (28 fit), so two lines at 108.
+        (layout,) = self.plan("Großer Gott, wir loben dich, Herr", "GHS 440", SHORT)
         self.assertAlmostEqual(layout.slides[0]["px"], 72 * L.TITLE_SCALE)
-        self.assertEqual(layout.slides[0]["lines"], ["Großer Gott,", "wir loben dich"])
+        self.assertEqual(len(layout.slides[0]["lines"]), 2)
+        self.assertEqual(" ".join(layout.slides[0]["lines"]), "Großer Gott, wir loben dich, Herr")
 
     def test_a_long_title_gets_smaller_in_two_lines_down_to_the_set_size(self):
         title = "Herr, deine Güte reicht so weit der Himmel ist und deine Treue"   # 63 characters

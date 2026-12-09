@@ -39,7 +39,12 @@ async function loadSongs() {
 // are only drawn, scaled from that screen into the box, like _draw_slide() in
 // desktop_agent/show_image_agent.py draws them on the display PC.
 // Keep SLIDE/PREVIEW in sync with both (tests/test_slide_parity.py).
-const SLIDE = { padX: 0.06, padY: 0.07, titleH: 0.12, copyH: 0.08, line: 1.25 };
+// padX/padY: the small margins of current display agents; a layout made for an
+// agent from before them carries its own ("pad", the old wider ones).
+const SLIDE = { padX: 0.02, padY: 0.025, titleH: 0.12, copyH: 0.08, line: 1.25 };
+// The copyright as the service lays it out (draw.copy: {px, lines}): gap
+// free above it in its size; its last line ends at the bottom margin.
+const COPY = { gap: 0.6 };
 // Next-slide preview: grey, the text colour mixed into the background.
 const PREVIEW = { mix: 0.45 };
 // The song's number under the title on the title slide ("GHS 440"): 3/4 of
@@ -62,8 +67,12 @@ function mixColor(fg, bg, amount) {
 
 // [boxW, boxH] of the lyrics on a W x H screen: less the margins and this
 // slide's title and copyright rows. Same as slide_box() in app/slide_layout.py.
-function slideBox(W, H, title, copyright) {
-  return [W - 2 * SLIDE.padX * W, H - 2 * SLIDE.padY * H - (title ? SLIDE.titleH * H : 0) - (copyright ? SLIDE.copyH * H : 0)];
+// pad: [padX, padY] of the screen's agent (default: SLIDE's); copyH: the
+// laid-out copyright's height (default: the fixed row).
+function slideBox(W, H, title, copyright, pad = [SLIDE.padX, SLIDE.padY], copyH = null) {
+  const [padX, padY] = pad;
+  const copyRow = copyH === null ? SLIDE.copyH * H : copyH;
+  return [W - 2 * padX * W, H - 2 * padY * H - (title ? SLIDE.titleH * H : 0) - (copyright ? copyRow : 0)];
 }
 
 // How many lines fit above bottom (the text never runs into the copyright).
@@ -76,8 +85,8 @@ function songSlideFont(px, settings, bold = false) {
   return `${bold ? "700 " : ""}${px}px "${settings.font}", Verdana, sans-serif`;
 }
 
-// slide: {text, title, copyright, subtitle, align, blank, draw, screen} from songSlide();
-// draw: {px, lines, overflow, preview} as laid out for a screen [W, H]. Without
+// slide: {text, title, copyright, subtitle, align, blank, draw, screen, pad} from songSlide();
+// draw: {px, lines, overflow, preview, top} as laid out for a screen [W, H]. Without
 // it (not laid out yet) the text is shown plainly at the set size.
 function renderSlide(box, slide, settings) {
   const W = box.clientWidth, H = box.clientHeight;
@@ -92,10 +101,13 @@ function renderSlide(box, slide, settings) {
   const [SW, SH] = slide.screen || [1920, 1080];
   const k = Math.min(W / SW, H / SH);
   const ox = (W - SW * k) / 2, oy = (H - SH * k) / 2;
-  const padX = SLIDE.padX * SW, padY = SLIDE.padY * SH;
+  const pad = slide.pad || [SLIDE.padX, SLIDE.padY];
+  const padX = pad[0] * SW, padY = pad[1] * SH;
   const titleH = slide.title ? SLIDE.titleH * SH : 0;
-  const copyH = slide.copyright ? SLIDE.copyH * SH : 0;
-  const [, boxH] = slideBox(SW, SH, !!slide.title, !!slide.copyright);
+  // The copyright as laid out (always on the screen), else the old fixed row.
+  const copy = slide.copyright && slide.draw && slide.draw.copy ? slide.draw.copy : null;
+  const copyH = !slide.copyright ? 0 : copy ? (COPY.gap + copy.lines.length * SLIDE.line) * copy.px : SLIDE.copyH * SH;
+  const [, boxH] = slideBox(SW, SH, !!slide.title, !!slide.copyright, pad, copyH);
   const place = (el, top, px, color, bold = false) => {
     el.style.top = `${oy + top * k}px`;
     el.style.font = songSlideFont(px * k, settings, bold);
@@ -115,8 +127,11 @@ function renderSlide(box, slide, settings) {
   if (slide.draw) {
     const { px, lines, preview } = slide.draw;
     const under = subtitleHeight(px, !!slide.subtitle);
-    // Centred in the box (with the number under the title); text taller than the box starts at its top and is cut.
-    const top = padY + titleH + Math.max(0, (boxH - lines.length * px * SLIDE.line - under) / 2);
+    // Where the service starts the slide ("top": lyrics at the top of the box, the
+    // title slide centred); without it (an agent from before) centred in the box.
+    // Text taller than the box starts at its top and is cut.
+    const top = typeof slide.draw.top === "number" ? slide.draw.top
+      : padY + titleH + Math.max(0, (boxH - lines.length * px * SLIDE.line - under) / 2);
     const shown = visibleSlideLines(lines.length, top, px, padY + titleH + boxH - under);
     lines.slice(0, shown).forEach((text, i) => place(line(text, "slide-line"), top + i * px * SLIDE.line, px));
     if (slide.subtitle) {
@@ -134,7 +149,10 @@ function renderSlide(box, slide, settings) {
     place(el, padY + titleH, settings.font_size * SH / 1080);
   }
   if (slide.title) place(line(slide.title, "slide-title"), padY + titleH / 2, 0.05 * SH, null, true);
-  if (slide.copyright) place(line(slide.copyright, "slide-copy"), SH - padY - copyH / 2, 0.026 * SH);
+  if (copy) {
+    const copyTop = SH - padY - copy.lines.length * copy.px * SLIDE.line;
+    copy.lines.forEach((text, i) => place(line(text, "slide-line slide-copyline"), copyTop + i * copy.px * SLIDE.line, copy.px));
+  } else if (slide.copyright) place(line(slide.copyright, "slide-copy"), SH - padY - copyH / 2, 0.026 * SH);
 }
 
 // The slides as shown: from the service ("shown": with "Titelfolie" a title
@@ -156,7 +174,7 @@ function songSlide(song, index, settings) {
   if (!slide) return { blank: true };
   const layout = song.layout;
   const drawn = layout && Array.isArray(layout.slides) && layout.slides.length === slides.length
-    ? { draw: layout.slides[index], screen: [layout.width, layout.height] } : {};
+    ? { draw: layout.slides[index], screen: [layout.width, layout.height], ...(layout.pad ? { pad: layout.pad } : {}) } : {};
   if (slide.title_slide) {
     // The song's number under the title: as the service sends it, else (not laid out yet) as the program shows it.
     const subtitle = "subtitle" in slide || Array.isArray(song.shown) ? slide.subtitle || "" : songNumberText(song);

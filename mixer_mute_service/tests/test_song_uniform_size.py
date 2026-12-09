@@ -28,6 +28,8 @@ def metrics(em=0.6):
 
 HD = L.Screen(metrics(), 1920, 1080)
 BOX_W, BOX_H = L.slide_box(1920, 1080, False, False)
+# Line breaking is shown in a fixed box: the one of the older, wider margins.
+LINE_W, LINE_H = L.slide_box(1920, 1080, False, False, L.STYLE_CENTRED)
 
 SHORT = "Halleluja,\nHalleluja"
 # One line of the file, 2.5 screen lines at 72 px.
@@ -56,44 +58,44 @@ def largest_fitting(lines, set_px=72, box_h=BOX_H):
 
 class LineBreakTests(unittest.TestCase):
     def test_a_long_line_breaks_after_punctuation(self):
-        lines = L.slide_lines(metrics(), STANZA, 72, BOX_W, BOX_H)
+        lines = L.slide_lines(metrics(), STANZA, 72, LINE_W, LINE_H)
         self.assertEqual(" ".join(lines), STANZA)
-        self.assertTrue(all(metrics().width(line, 72) <= BOX_W for line in lines))
+        self.assertTrue(all(metrics().width(line, 72) <= LINE_W for line in lines))
         # A line more than needed, for breaks after the phrases: only one
         # break inside a sentence (it is too long for one line).
         self.assertEqual(lines, ["Großer Gott, wir loben dich,", "Herr, wir preisen deine Stärke.",
                                  "Vor dir neigt die Erde sich", "und bewundert deine Werke."])
 
     def test_own_line_breaks_are_kept_and_never_joined(self):
-        lines = L.slide_lines(metrics(), SHORT, 72, BOX_W, BOX_H)
+        lines = L.slide_lines(metrics(), SHORT, 72, LINE_W, LINE_H)
         self.assertEqual(lines, ["Halleluja,", "Halleluja"])
 
     def test_a_line_that_fits_is_never_broken(self):
         line = "Großer Gott, wir loben dich, Herr, wir preisen"   # 46 characters: 1987 px... too wide
         fitting = "Großer Gott, wir loben dich, Herr"               # 33 characters: 1426 px
-        self.assertLess(metrics().width(fitting, 72), BOX_W)
-        self.assertEqual(L.slide_lines(metrics(), fitting, 72, BOX_W, BOX_H), [fitting])
-        self.assertGreater(len(L.slide_lines(metrics(), line, 72, BOX_W, BOX_H)), 1)
+        self.assertLess(metrics().width(fitting, 72), LINE_W)
+        self.assertEqual(L.slide_lines(metrics(), fitting, 72, LINE_W, LINE_H), [fitting])
+        self.assertGreater(len(L.slide_lines(metrics(), line, 72, LINE_W, LINE_H)), 1)
 
     def test_fewest_lines_when_there_is_no_room_for_nicer_breaks(self):
-        nice = L.slide_lines(metrics(), STANZA, 72, BOX_W)
-        tight = L.slide_lines(metrics(), STANZA, 72, BOX_W, box_h=3 * 72 * L.SLIDE_LINE)
+        nice = L.slide_lines(metrics(), STANZA, 72, LINE_W)
+        tight = L.slide_lines(metrics(), STANZA, 72, LINE_W, box_h=3 * 72 * L.SLIDE_LINE)
         self.assertGreater(len(nice), len(tight))
         self.assertEqual(len(tight), 3)
         self.assertEqual(" ".join(tight), STANZA)
 
     def test_repeat_marks_stay_with_their_word(self):
         text = "|: Alles ist eitel, du aber bleibst und wen du ins Buch des Lebens schreibst. Du aber bleibst. :|"
-        lines = L.slide_lines(metrics(), text, 72, BOX_W, BOX_H)
+        lines = L.slide_lines(metrics(), text, 72, LINE_W, LINE_H)
         self.assertTrue(lines[0].startswith("|: Alles") and lines[-1].endswith("bleibst. :|"), lines)
         self.assertNotIn("|:", lines)
         self.assertNotIn(":|", lines)
 
     def test_a_word_wider_than_the_line_is_split_between_letters(self):
         word = "Halleluja" * 30
-        lines = L.slide_lines(metrics(), word, 40, BOX_W)
+        lines = L.slide_lines(metrics(), word, 40, LINE_W)
         self.assertEqual("".join(lines), word)
-        self.assertTrue(all(metrics().width(line, 40) <= BOX_W for line in lines))
+        self.assertTrue(all(metrics().width(line, 40) <= LINE_W for line in lines))
 
 
 class OneSlidePerVerseTests(unittest.TestCase):
@@ -170,8 +172,8 @@ class ScreensTests(unittest.TestCase):
 
 
 class AgentStub:
-    """The display agent: 0.6 em per character, 1920 x 1080; old: no
-    /song/metrics and no layout."""
+    """The display agent: 0.6 em per character, 1920 x 1080, small margins
+    and lyrics from the top (STYLE_TOP); old: no /song/metrics and no layout."""
 
     def __init__(self, old=False):
         self.old, self.calls = old, []
@@ -181,7 +183,8 @@ class AgentStub:
         if path == "/song/metrics":
             if self.old:
                 raise songs.AgentError("not found", 502, agent_status=404)
-            return {"ok": True, "width": 1920, "height": 1080, "ref": 100, "widths": [60] * len(payload["chars"])}
+            return {"ok": True, "width": 1920, "height": 1080, "ref": 100, "widths": [60] * len(payload["chars"]),
+                    "slide_style": L.STYLE_TOP}
         if self.old and "layout" in payload:
             raise songs.AgentError("bad request", 502, agent_status=400)
         return {"ok": True, "action": payload["action"]}
