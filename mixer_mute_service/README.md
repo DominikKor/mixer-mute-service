@@ -1113,66 +1113,66 @@ bleibt dabei unverändert groß und an seiner Stelle; nach der letzten Folie gib
 es keine Vorschau. Ein Anzeige-PC mit älterem Display-Agent bekommt die Folie
 ohne Vorschau und Ausrichtung, bis der Agent aktualisiert ist (die Update-Taste
 aktualisiert die Agents aller PCs).
-**Zeilen, Schriftgröße und geteilte Strophen** (`app/slide_layout.py`): Der
-Service setzt jedes Lied selbst, für jeden Bildschirm; Display-Agent und Seite
-zeichnen nur noch die Zeilen in der Größe, die er schickt (`layout`).
-1. Alle Folien eines Liedes haben auf einem Bildschirm **dieselbe
-   Schriftgröße**: möglichst die eingestellte.
-2. Eine Zeile der Datei, die zu breit ist (FoilPresenter-Dateien haben oft eine
-   ganze Strophe in einer Zeile), wird umgebrochen – bevorzugt nach Satzende,
-   dann nach Komma, Semikolon, Doppelpunkt oder Gedankenstrich, eine Zeile nie
-   mit „und“, „die“ & Co. am Ende, die Zeilen etwa gleich lang; wo Platz ist,
-   lieber eine Zeile mehr als ein Umbruch mitten in der Wendung. Zeilen der
-   Datei werden nie zusammengezogen; Wiederholungszeichen (`|:` / `:|`) bleiben
-   an ihrem Wort.
-3. Passt eine Folie nicht, wird **das ganze Lied** kleiner, höchstens um 18 %
-   (`SHRINK_LIMIT` = 0,82).
-4. Reicht das nicht, wird die Strophe auf **zwei oder mehr Folien geteilt**: an
-   einem Zeilenumbruch der Datei (am liebsten an einer Leerzeile oder nach einem
-   Satzende), in einer langen Zeile nach Satzende oder Komma, die Teile etwa
-   gleich lang. Die Teile heißen z. B. „2.1“ und „2.2“, zählen bei Weiter/Zurück,
-   in „Folie x/y“, bei den Tasten am Programmpunkt und bei Sprüngen wie eigene
-   Folien; Titel und Copyright stehen nur auf dem ersten Teil.
-5. Nur eine Folie, die sich nicht teilen lässt (die Titelfolie, ein riesiges
-   Wort), wird bis 40 px (bei 1080p) kleiner und notfalls unten abgeschnitten;
-   die Vorschau markiert sie mit „zu lang“. Sie zieht die übrigen Folien nicht
-   mit herunter.
+**Folien, Zeilen und Schriftgröße** (`app/slide_layout.py`): Der Service setzt
+jedes Lied selbst, für jeden Bildschirm; Display-Agent und Seite zeichnen nur
+noch die Zeilen in der Größe, die er schickt (`layout`).
+1. **Jede Strophe und jeder Refrain der Datei ist genau eine Folie**; geteilt
+   wird nie.
+2. Alle Folien eines Liedes haben auf einem Bildschirm **dieselbe
+   Schriftgröße**: die eingestellte, wenn jede Strophe damit auf ihre Folie
+   passt, sonst die größte, bei der jede passt.
+3. Die Zeilen der Datei bleiben, wie sie sind. Nur eine Zeile, die zu breit
+   ist (FoilPresenter-Dateien haben oft eine ganze Strophe in einer Zeile), wird
+   umgebrochen – bevorzugt nach Satzende, dann nach Komma, Semikolon,
+   Doppelpunkt oder Gedankenstrich, eine Zeile nie mit „und“, „die“ & Co. am
+   Ende, die Zeilen etwa gleich lang; wo Platz ist, lieber eine Zeile mehr als
+   ein Umbruch mitten in der Wendung. Zeilen der Datei werden nie
+   zusammengezogen; Wiederholungszeichen (`|:` / `:|`) bleiben an ihrem Wort.
+4. Kleiner als 40 px (bei 1080p) wird nichts. Eine Strophe, die selbst dann
+   nicht passt, steht allein in dieser Größe auf ihrer Folie und wird unten
+   abgeschnitten; die Vorschau markiert sie mit „zu lang“, das Log nennt sie.
+   Sie zieht die übrigen Folien nicht mit herunter, ebenso wenig ein Titel, der
+   für die Titelfolie zu lang ist.
 
 Die Breiten misst der Display-Agent: Der Service fragt ihn einmal je Schrift
 nach den Zeichenbreiten und der Fenstergröße seines Monitors (`/song/metrics`)
 und merkt sie sich; gesetzt wird im Service (in einem eigenen Thread, auch
 300 Folien in Bruchteilen einer Sekunde) und nur neu, wenn sich Lied,
-Einstellungen oder Breiten ändern; dabei bleibt die gezeigte Folie bei ihrer
-Strophe (aus „2.2“ wird z. B. „2“, nicht die nächste Strophe), und ein Sprung
-von einer Seite mit älterer Nummerierung (`rev`) landet auf dem gemeinten Teil.
+Einstellungen oder Breiten ändern. Wird die Titelfolie ein- oder
+ausgeschaltet oder die Bibliothek neu geladen, bleibt die gezeigte Folie bei
+ihrer Strophe, und ein Sprung von einer Seite mit älterer Nummerierung (`rev`)
+landet auf der gemeinten Strophe.
 Nach dem Speichern geänderter Einstellungen zeigen die Bildschirme die
 aktuelle Folie gleich neu (nicht erst beim nächsten Weiter; nichts, solange
 schwarz oder ausgeblendet). Gemessen wird je Bildschirm für höchstens vier
 Schriften (die Einstellungs-Vorschau misst jeden getippten Schriftnamen); die
 zuletzt benutzten und die gespeicherte bleiben.
-**Mehrere Bildschirme**: Geteilt wird zuerst für den Bildschirm, der die
-meisten Folien braucht, dann weiter, wo ein anderer es noch braucht – so
-zeigen alle dieselben Folien, bleiben im Takt und keiner wird kleiner als
-seine 18 %-Grenze; jeder bekommt seine eigene einheitliche Größe. Meldet ein
+**Mehrere Bildschirme** zeigen dieselben Folien (eine je Strophe) und bleiben
+im Takt; jeder bekommt seine eigene einheitliche Größe. Meldet ein
 Agent eine andere Fenstergröße (Auflösung geändert), wird neu gesetzt.
 Die Vorschau auf der Seite zeigt den ersten Bildschirm genau so, wie der Service
 ihn setzt (`tests/test_slide_parity.py`); Einstellungs- und Neues-Lied-Vorschau
 fragen dafür `POST /songs/layout`. **Ältere Display-Agents** kennen weder
 `/song/metrics` noch `layout`: Der Service schätzt die Breiten dann (Verdana,
-1920 × 1080) und teilt die Strophen damit, schickt die Folie ohne `layout` (der
+1920 × 1080), schickt die Folie ohne `layout` (der
 Agent passt sie wie früher selbst ein) und merkt sich das je PC für 10 Minuten,
 damit jede Folie nur eine Anfrage braucht – aber nur bei einer Absage wegen
 eines unbekannten Felds (400), und vergessen, sobald der Agent mit einer
 anderen Startzeit antwortet (aktualisiert oder neu gestartet). Lehnt ein
 aktueller Agent einen Wert ab (422), bekommt er diese Folie gleich noch einmal
 ohne `layout`, statt dunkel zu bleiben; gemerkt wird das nicht. Die Liste der
-Lieder zählt Strophen und Refrains (`slide_count`), nicht die geteilten Folien.
+Lieder zählt Strophen und Refrains (`slide_count`), ohne die Titelfolie.
 **Titelfolie** (Standard: an): Jedes Lied beginnt mit einer eigenen Folie, auf
 der der Titel in der Mitte steht und das Copyright darunter (mit dem Schalter
 *Copyright*). Sie ist Folie 0, die Liedfolien zählen ab 1; ein Programmpunkt
 startet mit ihr. Der Schalter *Titel* (Titel oben auf der ersten Liedfolie) gilt
-nur ohne Titelfolie. Die Titelfolie wird als normale, zentrierte Folie geschickt,
-jeder Display-Agent zeigt sie also ohne Update.
+nur ohne Titelfolie. Unter dem Titel steht die Liednummer, wie das Programm sie
+vor den Titel setzt (z. B. „GHS 440“: GHS, sonst das erste Liederbuch mit
+Nummer), halb so groß und etwas gedämpft; ein Lied ohne Nummer zeigt nur den
+Titel. Die Titelfolie wird als normale, zentrierte Folie geschickt, die Nummer
+im eigenen Feld `subtitle`: Ein Display-Agent von davor lehnt das Feld ab (400)
+und bekommt die Titelfolie ohne Nummer (gemerkt wie bei `layout`), alle anderen
+Folien wie bisher.
 **Speichern und Bibliothek laden** liest die Bibliothek (neu) ein.
 **Mehrere Bildschirme**: Unter *Liedtext zeigen auf* wird je PC ein Schalter
 (und dann dessen Monitor) gewählt, z. B. der Beamer am Anzeige-PC und ein Monitor

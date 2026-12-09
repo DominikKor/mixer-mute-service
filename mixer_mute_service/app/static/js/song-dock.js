@@ -361,7 +361,7 @@ function renderSongDockPreview(cell) {
   box.setAttribute("aria-label", state === "off" ? "Bildschirme: kein Lied" : state === "blank" ? "Bildschirme: schwarz"
     : `Bildschirme: ${songLabel(song)}, Folie ${SONG_LIVE.slide + 1}`);
   if (!SONG_SETTINGS || !box.clientWidth) return;
-  // layout_rev: the service laid the song out anew (slide sizes, splitting).
+  // layout_rev: the service laid the song out anew (slide sizes, title slide).
   const sig = JSON.stringify([state, song && song.id, song && song.layout_rev, SONG_LIVE.slide, SONG_SETTINGS,
     box.clientWidth, box.clientHeight]);
   if (box.dataset.sig === sig) return;

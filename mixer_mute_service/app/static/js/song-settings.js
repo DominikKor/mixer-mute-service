@@ -36,7 +36,7 @@ function renderSongSample() {
   // and its first lyrics slide.
   const live = SONG_LIVE.song;
   const sample = {
-    title: "Großer Gott, wir loben dich", copyright: "Text: Ignaz Franz 1771",
+    title: "Großer Gott, wir loben dich", copyright: "Text: Ignaz Franz 1771", books: [{ name: "GHS", number: "440" }],
     slides: [{ key: "1", text: "Großer Gott, wir loben dich,\nHerr, wir preisen deine Stärke.\nVor dir neigt die Erde sich\nund bewundert deine Werke." },
              { key: "2", text: "Alles, was dich preisen kann,\nCherubim und Seraphinen" }],
   };
