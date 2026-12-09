@@ -170,20 +170,44 @@ function setRadio(groupEl, attr, value) {
   });
 }
 
-// Images and documents (PDF, PowerPoint, Word: the display agent shows their
-// pages itself) may show on several monitors at once (the same on each);
-// programs and other files open on one. Keep in step with app/documents.py.
+// Everything visible may show on several monitors at once, the same on
+// each (app/monitors.py): images, documents (PDF, PowerPoint, Word: the
+// display agent shows their pages itself), videos, web pages, the clock and
+// Mission Spotlight. Programs, audio, the Bible page and other files (they
+// open in their Windows app, one window) show on one. Keep in step with
+// app/monitors.py and app/documents.py.
 const PROFILE_DOCUMENT_RE = /\.(pdf|pptx?|pptm|ppsx?|ppsm|odp|docx?|docm|odt|rtf)$/i;
+const PROFILE_VIDEO_RE = /\.(mp4|m4v|mov|mkv|avi|wmv|webm|mpg|mpeg|ts)$/i;
+
+// What a key shows on each of several monitors ("Bild", "Video", …), or ""
+// when it shows on one only.
+function profileMultiMonitorWhat() {
+  const type = PROFILE_FORM.type;
+  const kind = PROFILE_FORM.kind;
+  if (type === "bible" || kind === "audio" || kind === "program") return "";
+  if (type === "clock") return "Uhr";
+  if (type === "spotlight") return "Spotlight";
+  const path = $("pf-path").value.trim();
+  if (isBiblePath(path)) return "";
+  if (isClockPath(path)) return "Uhr";
+  if (kind === "image") return "Bild";
+  if (kind !== "file") return "";
+  if (isWebUrl(path) || /\.url$/i.test(path)) return "Webseite";
+  if (PROFILE_DOCUMENT_RE.test(path)) return "Seite";
+  if (PROFILE_VIDEO_RE.test(path)) return "Video";
+  if (/\*$/.test(path)) return "Datei";   // the display agent fills in the name
+  return "";
+}
 
 function profileMultiMonitor() {
-  // The clock and the Bible page show on one monitor; a Spotlight image may
-  // show on several (its path is not known here, so a document cannot).
-  if (PROFILE_FORM.type === "clock" || PROFILE_FORM.type === "bible") return false;
-  if (PROFILE_FORM.type === "spotlight") return PROFILE_FORM.kind === "image";
-  if (isClockPath($("pf-path").value) || isBiblePath($("pf-path").value)) return false;
-  return PROFILE_FORM.kind === "image"
-    || (PROFILE_FORM.kind === "file" && PROFILE_DOCUMENT_RE.test($("pf-path").value.trim()));
+  return profileMultiMonitorWhat() !== "";
 }
+
+const MULTI_MONITOR_HINTS = {
+  Bild: "gleiches Bild auf jedem", Seite: "gleiche Seite auf jedem",
+  Video: "gleiches Video auf jedem, Ton nur vom ersten", Webseite: "gleiche Webseite auf jedem, Ton nur vom ersten",
+  Uhr: "gleiche Uhr auf jedem", Spotlight: "gleiches Spotlight auf jedem", Datei: "gleiche Datei auf jedem",
+};
 
 function renderMonitorKeys() {
   const wrap = $("pf-monitor");
@@ -208,7 +232,7 @@ function renderMonitorKeys() {
     b.tabIndex = multi || on ? 0 : -1;
   });
   $("pf-monitor-hint").textContent = multi
-    ? `von links gezählt · mehrere wählbar: ${PROFILE_FORM.kind === "image" ? "gleiches Bild" : "gleiche Seite"} auf jedem`
+    ? `von links gezählt · mehrere wählbar: ${MULTI_MONITOR_HINTS[profileMultiMonitorWhat()]}`
     : "von links gezählt";
 }
 

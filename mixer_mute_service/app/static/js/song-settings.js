@@ -10,7 +10,7 @@ function songFormSettings() {
   return {
     library_path: $("sg-path").value.trim(),
     target_ip: $("sg-ip").value.trim(),
-    targets: SONG_FORM_TARGETS.map(t => ({ ip: t.ip, monitor: t.monitor })),
+    targets: SONG_FORM_TARGETS.map(t => ({ ip: t.ip, monitor: t.monitors[0], monitors: t.monitors.length > 1 ? [...t.monitors] : [] })),
     fullscreen: $("sg-fullscreen").checked,
     font: $("sg-font").value.trim(),
     font_size: Number($("sg-size").value) || 72,
@@ -102,6 +102,8 @@ async function saveSongSettings() {
   if (!result.ok || result.data.ok === false) { songFormError(result.data.reason || `HTTP ${result.status}`); return false; }
   SONG_SETTINGS = result.data.settings;
   songFormError(null);
+  // Saved, but e.g. an older display agent shows one monitor only until its update.
+  for (const warning of result.data.warnings || []) toast(warning, false);
   renderSongLive();
   return true;
 }

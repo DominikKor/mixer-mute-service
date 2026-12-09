@@ -107,12 +107,17 @@ def find_browser(env=None, exists=None) -> tuple[str, str] | None:
     return next(((path, kind) for path, kind in candidates if exists(path)), None)
 
 
-def profile_folder(base: Path, start_id: str) -> Path:
+def profile_folder(base: Path, start_id: str, monitor: int | None = None) -> Path:
     """The browser's own profile folder for a desktop key (a separate
     instance: never the user's browser). One per key: a step's start id
-    "<key>--<hash of the link>" uses its key's folder (app/row_files.py)."""
+    "<key>--<hash of the link>" uses its key's folder (app/row_files.py).
+    A further monitor of the key (a second browser at the same time) has
+    its own: "<key>.m<monitor>". A key never holds a dot, so no key's folder
+    is another's ("uhr.m2" is never the key "uhr-m2" or "uhr_m2")."""
     key = start_id.split("--", 1)[0]
     safe = re.sub(r"[^A-Za-z0-9_-]", "_", key)[:64] or "page"
+    if monitor is not None:
+        safe += f".m{int(monitor)}"
     return base / safe
 
 
@@ -199,9 +204,10 @@ def end_processes(pids, run=None) -> list:
 
 
 def browser_command(browser: str, kind: str, url: str, bounds: tuple[int, int, int, int], fullscreen: bool,
-                    user_data_dir: Path) -> list:
+                    user_data_dir: Path, muted: bool = False) -> list:
     """The browser in its own window on the monitor ``bounds`` (left, top,
-    right, bottom): full screen as kiosk, or an app window of that size."""
+    right, bottom): full screen as kiosk, or an app window of that size.
+    muted: a further monitor's copy of the page, so its sound plays once."""
     left, top, right, bottom = bounds
     command = [
         browser,
@@ -218,6 +224,8 @@ def browser_command(browser: str, kind: str, url: str, bounds: tuple[int, int, i
         f"--window-position={left},{top}",
         f"--window-size={right - left},{bottom - top}",
     ]
+    if muted:
+        command.append("--mute-audio")
     if fullscreen:
         command += ["--kiosk", "--start-fullscreen"]
         if kind == "edge":

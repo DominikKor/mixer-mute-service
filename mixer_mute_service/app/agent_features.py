@@ -20,7 +20,9 @@ from fastapi import Request
 log = logging.getLogger("mixer.agent_features")
 
 CACHE_SECONDS = 300.0
-NAMES = {"clock": "die eigene Uhr", "web": "Webseiten im eigenen Fenster"}
+NAMES = {"clock": "die eigene Uhr", "web": "Webseiten im eigenen Fenster",
+         "monitors": "Videos, Webseiten und die Uhr auf mehreren Monitoren",
+         "song_monitors": "die Liedanzeige auf mehreren Monitoren"}
 
 
 def needed(path: str) -> Optional[str]:

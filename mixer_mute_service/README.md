@@ -826,6 +826,25 @@ Agent das Fenster, schließt es, wenn das Programm weitergeht, und startet nie
 zwei Player für dasselbe Profil. Befehlszeile und Monitor stehen im Agent-Log.
 Ohne mpv (oder mit einem älteren Agent) öffnet die Standard-App das Video wie bisher.
 
+**Mehrere Monitore** (`monitors: [1, 2, 3]`, im Dialog mehrere Monitor-Tasten):
+jede sichtbare Quelle zeigt auf jedem gewählten Monitor ihres PCs dasselbe, startet
+zusammen und schließt zusammen (Stopp, `/close`, Programm geht weiter, Stopp im
+Medien-Dock) – `app/monitors.py`. Bild und Uhr: ein Agent-Fenster je Monitor;
+Dokument: ein Fenster je Monitor, geblättert wird auf allen; Video: ein mpv je
+Monitor, nur der erste mit Ton (`--no-audio` für die anderen), Pause, Springen
+und Neustart im Medien-Dock setzen die anderen auf Stelle und Zustand des ersten
+(bestmöglich synchron); Webseite: ein Edge/Chrome je Monitor mit eigenem
+Profilordner (`<Taste>` für den ersten, `<Taste>.m<N>` für Monitor N; ein Punkt
+kommt in keiner Taste vor, also gibt es keine Verwechslung), nur der erste mit Ton
+(`--mute-audio`); Mission Spotlight: je nach Datei der Woche (ein Bild in einem
+Datei-Profil zeigt der Agent dann selbst). Programme, Audio, der Bibeltext und
+Dateien, die Windows mit ihrer App öffnet (ein Fenster), bleiben auf einem
+Monitor; ein Programmpunkt-Schritt nimmt die Monitore seiner Taste, wenn seine
+Datei das kann. Videos, Webseiten und die Uhr auf mehreren Monitoren braucht
+einen Agent mit dem Merkmal `monitors` (`/info` „features“); ein älterer bekommt
+nur den ersten Monitor, und die Antwort (Toast) sagt „Nur auf Monitor N gezeigt …
+bitte über UPDATE aktualisieren“.
+
 **Platzhalter `*` in Pfaden:** In allen Pfaden (Profile, Datei-Aktionen im
 Programm, Liederbibliothek) steht `*` fuer einen unbekannten Teil eines Namens,
 auch eines Ordners, z. B. `I:\Musik\Ansage_*.mp3`,
@@ -1503,7 +1522,18 @@ nennt ihn in Gelb mit Grund, die Leiste am Programmpunkt zeigt ⚠ (antippen nen
 ihn), und beim ersten Mal kommt eine Meldung (auch beim Start eines
 Programmpunkts). Erst wenn kein Bildschirm erreichbar ist, bleibt die Folie
 stehen (502); die Tasten, die keinen Bildschirm erreicht haben, zählen dann
-nicht, und zurückkommende Bildschirme zeigen dieselbe Folie wie die Seite. Ältere Einstellungen (`target_ip` + `monitor`) gelten als ein
+nicht, und zurückkommende Bildschirme zeigen dieselbe Folie wie die Seite.
+**Mehrere Monitore je PC**: Unter einem PC lassen sich mehrere Monitor-Tasten
+wählen (`targets: [{"ip": …, "monitor": 2, "monitors": [2, 3]}]`, bis zu 4).
+Alle zeigen dieselbe Folie; jeder Monitor wird einzeln vermessen und bekommt
+sein eigenes Layout (eine Schriftgröße je Lied und Monitor, mindestens 40 px).
+Der PC bekommt dabei eine `/song`-Anfrage: das Layout des ersten Monitors und
+`mirrors` (je weiterem Monitor `monitor` und sein `layout`); Weiter, Zurück,
+Schwarz, Titelfolie und Aus gehen so gleichzeitig an alle seine Monitore. Ein
+Display-Agent von davor lehnt `mirrors` ab (400): er bekommt nur den ersten
+Monitor (gemerkt wie bei `layout`), der Bildschirm wird in der Liedanzeige mit
+„nur Monitor N“ markiert, und das Speichern der Einstellungen meldet, dass der
+Agent ein UPDATE braucht (Funktion `song_monitors` in `/info`). Ältere Einstellungen (`target_ip` + `monitor`) gelten als ein
 Bildschirm; `target_ip` ist seither der PC mit der Bibliothek, `monitor` der
 des ersten Bildschirms; eine ältere Seite ändert damit nur den ersten
 Bildschirm. Ein ungültiger oder doppelter Bildschirm in `song_display.json`
