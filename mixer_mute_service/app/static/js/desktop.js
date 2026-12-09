@@ -43,7 +43,7 @@ const YOUTUBE_HINT = "YouTube-Link erkannt: der Ziel-PC spielt den Ton ohne Fens
 // app/profile_kind.py.
 const PROFILE_CLOCK_PATH = "clock:";
 const WEB_URL_RE = /^https?:\/\/[^\s"<>]+$/i;
-const CLOCK_HINT = "Die eigene Uhr des Display-Agenten: schwarzer Hintergrund, große weiße Uhrzeit mit Sekunden, ohne Bedienelemente. Schließt wie ein Bild.";
+const CLOCK_HINT = "Die eigene Uhr des Display-Agenten, wie lifeofriley.de (Darstellung „Dunkel“): dunkler Hintergrund, helle Uhrzeit mit Sekunden, ohne Bedienelemente. Schließt wie ein Bild.";
 const WEB_HINT = "Webseite: der Ziel-PC öffnet sie in einem eigenen Edge- oder Chrome-Fenster auf dem gewählten Monitor (Vollbild als Kiosk), nie als Tab im Browser des Benutzers. Eine .url-Verknüpfung wird genauso geöffnet.";
 
 function isClockPath(value) {

@@ -3497,22 +3497,30 @@ def _show_song(root: tk.Tk, canvas: tk.Canvas, body: dict) -> None:
 # -- the agent's own clock ------------------------------------------------------
 # An image profile with the path "clock:" (webpage.CLOCK_PATH), or a .url to
 # the clock page, shows a clock in the agent's own window instead of a web
-# page: black, a big white HH:MM:SS in the middle (fixed-width digits, so
-# nothing moves), nothing else. Placed like the song window (full screen on
-# its monitor and topmost, or a 1280 x 720 window in its middle) and closed
-# like an image (POST /close, Escape). Each second's text is drawn right
-# after the second begins (the next tick is timed to it, so it never drifts);
-# a full-screen clock is checked against its place every few seconds and
-# made topmost again, like a song. It fades in over a third of a second.
+# page. It looks exactly like that page (lifeofriley.de, theme "Dunkel",
+# seconds on, date off), measured there: background #0d1117, HH:MM:SS in
+# #e6edf3, the system font bold (Segoe UI on Windows: the page's
+# "-apple-system, system-ui, Segoe UI, Roboto, Helvetica, Arial" stack),
+# font size clamp(48px, 15vw, 144px), letter spacing 0.05em, every digit in
+# a box as wide as the widest digit (no jumping), centred with the room of
+# the page's hidden date line under it. No controls. Placed like the song
+# window (full screen on its monitor and topmost, or a 1280 x 720 window in
+# its middle) and closed like an image (POST /close, Escape). Each second's
+# digits are drawn right after the second begins (the next tick is timed to
+# it, so it never drifts); a full-screen clock is checked against its place
+# every few seconds and made topmost again, like a song.
 
-CLOCK_SAMPLE = "88:88:88"
-CLOCK_WIDTH_SHARE = 0.86   # of the window's width the text may take
-CLOCK_HEIGHT_SHARE = 0.42  # of its height
-CLOCK_FONTS = ("Consolas", "Lucida Console", "Courier New", "Courier")
-CLOCK_FADE_STEPS = 8
-CLOCK_FADE_MS = 40
+CLOCK_BACKGROUND = "#0d1117"
+CLOCK_COLOR = "#e6edf3"
+CLOCK_FONTS = ("Segoe UI", "Roboto", "Helvetica", "Arial")
+CLOCK_MIN_PX, CLOCK_MAX_PX, CLOCK_VW = 48, 144, 0.15   # clamp(3rem, 15vw, 9rem)
+CLOCK_LETTER_SPACING = 0.05                            # em
+# The page's date line (hidden, but it keeps its room): 0.5rem above it,
+# clamp(1rem, 3vw, 1.5rem) high with the normal line height.
+DATE_GAP_PX, DATE_MIN_PX, DATE_MAX_PX, DATE_VW, DATE_LINE = 8, 16, 24, 0.03, 1.17
+CLOCK_PATTERN = "88:88:88"
 CLOCK_CHECK_TICKS = 5      # seconds between the checks of a full-screen clock's place
-_clock: dict = {"canvas": None, "item": None, "job": None, "fade": None, "place": None, "ticks": 0, "family": None}
+_clock: dict = {"canvas": None, "items": [], "job": None, "place": None, "ticks": 0, "family": None}
 
 
 def clock_text(now: float) -> str:
@@ -3524,49 +3532,72 @@ def clock_delay_ms(now: float) -> int:
     return int((1.0 - (now % 1.0)) * 1000) + 15
 
 
-def clock_font_px(sample_width_at_ref: int, ref_px: int, width: int, height: int) -> int:
-    """The text size (px) that fills the window as far as the shares allow."""
-    by_width = width * CLOCK_WIDTH_SHARE * ref_px / max(1, sample_width_at_ref)
-    return max(10, int(min(by_width, height * CLOCK_HEIGHT_SHARE)))
+def clock_font_px(width: int) -> int:
+    """The page's font size for a window this wide: clamp(48px, 15vw, 144px)."""
+    return int(round(min(CLOCK_MAX_PX, max(CLOCK_MIN_PX, CLOCK_VW * width))))
 
 
-def clock_fade_color(step: int, steps: int = CLOCK_FADE_STEPS) -> str:
-    level = round(255 * min(1.0, max(0.0, step / steps)))
-    return f"#{level:02x}{level:02x}{level:02x}"
+def clock_positions(width: int, height: int, px: int, digit_width: float, colon_width: float) -> tuple:
+    """The centre x of each character of HH:MM:SS and the common centre y,
+    laid out as the page does: each digit in a box of the widest digit's
+    width (its text, with the letter spacing after it, centred in the box),
+    each colon at its own width plus the letter spacing; the line centred,
+    the hidden date's room under it."""
+    spacing = CLOCK_LETTER_SPACING * px
+    total = 6 * digit_width + 2 * (colon_width + spacing)
+    x = (width - total) / 2
+    centres = []
+    for char in CLOCK_PATTERN:
+        if char == ":":
+            centres.append(x + colon_width / 2)
+            x += colon_width + spacing
+        else:
+            centres.append(x + digit_width / 2 - spacing / 2)
+            x += digit_width
+    date_px = min(DATE_MAX_PX, max(DATE_MIN_PX, DATE_VW * width))
+    return centres, height / 2 - (DATE_GAP_PX + DATE_LINE * date_px) / 2
 
 
 def _clock_family(families) -> str:
     known = {name.lower(): name for name in families}
-    return next((known[name.lower()] for name in CLOCK_FONTS if name.lower() in known), "TkFixedFont")
+    return next((known[name.lower()] for name in CLOCK_FONTS if name.lower() in known), "TkDefaultFont")
 
 
 def _clock_canvas(root) -> tk.Canvas:
     if _clock["canvas"] is None:
-        canvas = tk.Canvas(root, background="black", highlightthickness=0, borderwidth=0)
+        canvas = tk.Canvas(root, background=CLOCK_BACKGROUND, highlightthickness=0, borderwidth=0)
         _clock["canvas"] = canvas
-        _clock["item"] = canvas.create_text(0, 0, text="", fill="#000000", anchor="center")
-        # A framed clock maximised, restored or resized: centred and sized again.
+        _clock["items"] = [canvas.create_text(0, 0, text=char, fill=CLOCK_COLOR, anchor="center")
+                           for char in CLOCK_PATTERN]
+        # A framed clock maximised, restored or resized: laid out again.
         canvas.bind("<Configure>", lambda event: _clock_layout(root, event.width, event.height))
     return _clock["canvas"]
 
 
 def _clock_layout(root, width: int, height: int) -> tuple:
-    """Centre the text in the window and size it to fill it; the font."""
+    """Size and place the characters for this window; the font."""
     if width < 2 or height < 2:
         return ()
-    ref = 100
     if _clock.get("family") is None:
         _clock["family"] = _clock_family(tkfont.families(root))
-    family = _clock["family"]
-    measured = tkfont.Font(root=root, family=family, size=-ref).measure(CLOCK_SAMPLE)
-    font = (family, -clock_font_px(measured, ref, width, height))
-    _clock["canvas"].coords(_clock["item"], width / 2, height / 2)
-    _clock["canvas"].itemconfigure(_clock["item"], font=font)
+    px = clock_font_px(width)
+    font = (_clock["family"], -px, "bold")
+    measuring = tkfont.Font(root=root, family=font[0], size=-px, weight="bold")
+    digit_width = max(measuring.measure(str(digit)) for digit in range(10))
+    centres, y = clock_positions(width, height, px, digit_width, measuring.measure(":"))
+    for item, x in zip(_clock["items"], centres):
+        _clock["canvas"].coords(item, x, y)
+        _clock["canvas"].itemconfigure(item, font=font)
     return font
 
 
+def _clock_draw(now: float) -> None:
+    for item, char in zip(_clock["items"], clock_text(now)):
+        _clock["canvas"].itemconfigure(item, text=char)
+
+
 def _stop_clock(root) -> None:
-    for key in ("job", "fade"):
+    for key in ("job",):
         if _clock[key] is not None:
             try:
                 root.after_cancel(_clock[key])
@@ -3591,11 +3622,11 @@ def _show_clock(root, profile: dict) -> None:
         return
     _show_widget(root, canvas)
     _stop_clock(root)
-    root.configure(background="black")
+    root.configure(background=CLOCK_BACKGROUND)
     restyled = _set_style(root, fullscreen)
     root.geometry(f"{width}x{height}+{x}+{y}")
     font = _clock_layout(root, width, height)
-    canvas.itemconfigure(_clock["item"], text=clock_text(time.time()), fill=clock_fade_color(0))
+    _clock_draw(time.time())
     root.deiconify()
     root.state("normal")
     root.update_idletasks()
@@ -3605,19 +3636,9 @@ def _show_clock(root, profile: dict) -> None:
         _place_song_window(root, x, y, width, height, restyled)
     _song_place = None  # the next song places its window again
     _clock["place"], _clock["ticks"] = place, 0
-    _clock["fade"] = root.after(CLOCK_FADE_MS, _clock_fade, root, 1)
     _clock["job"] = root.after(clock_delay_ms(time.time()), _clock_tick, root)
     logger.info("Clock shown profile=%s monitor=%s fullscreen=%s size=%sx%s font=%s", profile["id"], monitor,
                 fullscreen, width, height, font)
-
-
-def _clock_fade(root, step: int) -> None:
-    _clock["fade"] = None
-    if _clock["place"] is None:
-        return
-    _clock["canvas"].itemconfigure(_clock["item"], fill=clock_fade_color(step))
-    if step < CLOCK_FADE_STEPS:
-        _clock["fade"] = root.after(CLOCK_FADE_MS, _clock_fade, root, step + 1)
 
 
 def _clock_tick(root) -> None:
@@ -3633,7 +3654,7 @@ def _clock_tick(root) -> None:
     if not showing:
         _clock["place"] = None
         return
-    canvas.itemconfigure(_clock["item"], text=clock_text(time.time()))
+    _clock_draw(time.time())
     _clock["ticks"] += 1
     _monitor, fullscreen, width, height, x, y = place
     if fullscreen and os.name == "nt" and _clock["ticks"] % CLOCK_CHECK_TICKS == 0:

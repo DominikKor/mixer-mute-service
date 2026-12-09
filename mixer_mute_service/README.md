@@ -992,11 +992,15 @@ wie bisher die Standard-App. Eine `.url`, die nicht auf http(s) zeigt (z. B. auf
 eine Datei oder ein Programm), öffnet der Agent nie.
 
 **Eigene Uhr:** Der Pfad `clock:` (im Profil-Editor: „Eigene Uhr“) zeigt im
-Fenster des Display-Agenten eine Uhr: schwarzer Hintergrund, große weiße
-Uhrzeit mit Sekunden (HH:MM:SS) in der Mitte, ohne Bedienelemente, auf dem
-eingestellten Monitor im Vollbild (oben, wie die Liedanzeige) oder als Fenster.
-Sie springt genau zur vollen Sekunde um, blendet kurz ein und schließt wie ein
-Bild. Eine `.url`, die auf lifeofriley.de zeigt (das bisherige „Uhrzeit“-Profil),
+Fenster des Display-Agenten eine Uhr, die genau wie lifeofriley.de aussieht
+(dort ausgemessen, Darstellung „Dunkel“, mit Sekunden, ohne Datum): Hintergrund
+#0d1117, Uhrzeit HH:MM:SS in #e6edf3, Systemschrift fett (unter Windows Segoe
+UI), Größe wie auf der Seite 15 % der Fensterbreite, höchstens 144 px und
+mindestens 48 px, Zeichenabstand 0,05 em, jede Ziffer so breit wie die
+breiteste (nichts springt), mittig und wie dort ein wenig über der Mitte;
+ohne Bedienelemente und ohne Auswahl der Darstellung. Auf dem eingestellten
+Monitor im Vollbild (oben, wie die Liedanzeige) oder als Fenster. Sie springt
+genau zur vollen Sekunde um und schließt wie ein Bild. Eine `.url`, die auf lifeofriley.de zeigt (das bisherige „Uhrzeit“-Profil),
 zeigt der Agent ebenfalls als eigene Uhr; beim ersten Öffnen stellt der Dienst
 das Profil dann auf `clock:` um (PC, Monitor und Vollbild bleiben, Log-Zeile
 „switched to the own clock“). Uhr und Links gehen nur an einen Display Service,
