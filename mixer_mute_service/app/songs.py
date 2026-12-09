@@ -83,6 +83,7 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, ValidationError, field_validator, model_serializer, model_validator
 
 from . import agent_features, display_agent
+from .config import MAX_DESKTOP_MONITORS
 from . import slide_layout as layout_engine
 from .display_agent import AgentError
 from .foil import FoilError, build_foil, parse_foil, song_file_name
@@ -129,6 +130,9 @@ MAX_SONG_SCREENS = 4
 
 
 MAX_SONG_MONITORS = 4   # monitors of one PC (the settings' monitor keys 1 to 4)
+# The monitor numbers of several monitors: the same range as the display
+# agent takes (its MAX_MONITORS), so a current agent never refuses one.
+MAX_SONG_MONITOR_NUMBER = MAX_DESKTOP_MONITORS
 SONG_MONITORS_FEATURE = "song_monitors"   # the display agent's /info "features"
 
 
@@ -151,8 +155,8 @@ class SongTarget(BaseModel):
     @field_validator("monitors")
     @classmethod
     def _monitors(cls, value: List[int]) -> List[int]:
-        if any(type(m) is not int or not 1 <= m <= 8 for m in value):
-            raise ValueError("monitors must be 1 to 8")
+        if any(type(m) is not int or not 1 <= m <= MAX_SONG_MONITOR_NUMBER for m in value):
+            raise ValueError(f"monitors must be 1 to {MAX_SONG_MONITOR_NUMBER}")
         return sorted(set(value))
 
     @model_validator(mode="after")
@@ -810,6 +814,16 @@ async def _agent_call(cfg, target: str, path: str, payload: dict, timeout: float
                 return answer, 200
             except AgentError as exc:
                 plain = without_layouts(body)
+                if exc.agent_status == 422 and plain == body and "mirrors" in body:
+                    # Still refused without layouts: a value of the further
+                    # monitors (a monitor it does not take?). This slide on
+                    # the first monitor only; not an old agent (that answers
+                    # 400), so nothing is remembered.
+                    log.warning("Display agent %s refused the further song monitors (%s); this slide on "
+                                "monitor %s only", target, (exc.body or {}).get("reason") or exc.reason,
+                                body.get("monitor"))
+                    body = {k: v for k, v in body.items() if k != "mirrors"}
+                    continue
                 if exc.agent_status == 422 and plain != body:
                     # A current agent refuses a value (a layout it cannot
                     # draw?): this slide once more without the layout (the
