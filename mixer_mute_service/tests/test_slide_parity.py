@@ -111,8 +111,9 @@ class SlideParityTests(unittest.TestCase):
         self.assertEqual((L.SUBTITLE_SCALE, L.SUBTITLE_GAP, L.SUBTITLE_MIX),
                          (agent.SUBTITLE_SCALE, agent.SUBTITLE_GAP, agent.SUBTITLE_MIX))
         self.assertEqual(self.call("COPY"), {"gap": L.COPY_GAP})
-        self.assertEqual((L.COPY_PX, L.COPY_MIN_PX, L.COPY_LINES, L.COPY_GAP),
-                         (agent.COPY_PX, agent.COPY_MIN_PX, agent.COPY_LINES, agent.COPY_GAP))
+        self.assertEqual((L.COPY_PX, L.COPY_MIN_PX, L.COPY_LINES, L.COPY_GAP, L.COPY_MAX_H, L.COPY_CUT),
+                         (agent.COPY_PX, agent.COPY_MIN_PX, agent.COPY_LINES, agent.COPY_GAP, agent.COPY_MAX_H,
+                          agent.COPY_CUT))
         self.assertEqual((L.PREVIEW_SCALE, L.PREVIEW_MIN, L.PREVIEW_GAP, L.SLIDE_MIN_PX),
                          (agent.PREVIEW_SCALE, agent.PREVIEW_MIN, agent.PREVIEW_GAP, agent.SLIDE_MIN_PX))
 

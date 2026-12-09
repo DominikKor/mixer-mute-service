@@ -24,7 +24,7 @@ from unittest.mock import patch
 
 from app import slide_layout as L
 from app import songs
-from tests.helpers import require_tk
+from tests.helpers import make_tk_root, require_tk
 from tests.test_song_uniform_size import SHORT, TWELVE, AgentStub, fake_request, metrics, service_with
 
 tkinter = require_tk()
@@ -56,11 +56,23 @@ class LayoutTests(unittest.TestCase):
         block = len(title["lines"]) * title["px"] * L.SLIDE_LINE
         self.assertAlmostEqual(title["top"], L.SLIDE_PAD_Y * 1080 + (box_h - block) / 2)
 
-    def test_a_title_row_puts_the_start_under_it(self):
-        slides = [L.SlideInput(SHORT, title=True, copyright=True), L.SlideInput(SIX)]
-        layout = L.plan_song([HD], slides, 72)[0]
-        self.assertAlmostEqual(layout.slides[0]["top"], (L.SLIDE_PAD_Y + L.SLIDE_TITLE_H) * 1080)
-        self.assertAlmostEqual(layout.slides[1]["top"], L.SLIDE_PAD_Y * 1080)
+    def test_a_title_row_keeps_every_lyrics_slide_at_the_same_height(self):
+        # No title slide, "Titel" on: the row is on the first slide only, but
+        # every lyrics slide starts under it (the first line never jumps).
+        slides = [L.SlideInput(SHORT, title=True, copyright=True), L.SlideInput(SIX), L.SlideInput(TWELVE)]
+        layout = L.plan_song([HD], slides, 72, True, "(c) Test")[0]
+        tops = {slide["top"] for slide in layout.slides}
+        self.assertEqual(len(tops), 1)
+        self.assertAlmostEqual(tops.pop(), (L.SLIDE_PAD_Y + L.SLIDE_TITLE_H) * 1080)
+        # Every verse still ends above the bottom margin.
+        for slide in layout.slides:
+            self.assertFalse(slide["overflow"])
+            self.assertLessEqual(slide["top"] + len(slide["lines"]) * slide["px"] * L.SLIDE_LINE,
+                                 1080 - L.SLIDE_PAD_Y * 1080 + 1e-6)
+        # An older agent's screen: as before (only the slide with the row starts under it).
+        old = L.plan_song([OLD_HD], slides, 72)[0]
+        self.assertGreater(old.slides[0]["top"], 0.07 * 1080 + L.SLIDE_TITLE_H * 1080 - 1e-6)
+        self.assertNotEqual(old.slides[0]["top"], old.slides[1]["top"])
 
     def test_small_margins_give_more_room(self):
         new_w, new_h = L.slide_box(1920, 1080, False, False)
@@ -156,11 +168,7 @@ class AgentTests(unittest.TestCase):
         self.assertTrue(agent._valid_song_request({**self.BODY, "layout": {**self.LAYOUT, "top": 27.0}}))
 
     def draw(self, body):
-        try:
-            root = tkinter.Tk()
-        except tkinter.TclError as exc:
-            self.skipTest(f"no display: {exc}")
-        self.addCleanup(root.destroy)
+        root = make_tk_root(self)
         canvas = tkinter.Canvas(root, width=1920, height=1080)
         agent._draw_slide(canvas, 1920, 1080, body)
         return {canvas.itemcget(i, "text"): canvas.coords(i)[1] for i in canvas.find_all()}
@@ -244,6 +252,26 @@ class CopyrightTests(unittest.TestCase):
         self.assertGreater(len(copy["lines"]), L.COPY_LINES)
         self.assert_fits(layout, layout.slides[0])
         self.assertFalse(layout.slides[0]["overflow"])
+
+    def test_a_huge_copyright_is_cut_at_a_quarter_of_the_screen(self):
+        portrait = L.Screen(metrics(), 1080, 1920)
+        text = ("Text und Melodie: Jemand, Satz: Jemand anderes, Verlag: Ein Verlag in einer Stadt. " * 25)[:2000]
+        layout = with_copyright(text, SIX, SHORT, screen=portrait)
+        copy = layout.slides[0]["copy"]
+        self.assertEqual(copy["px"], L.COPY_MIN_PX * 1920 / 1080)
+        self.assertLessEqual(L.copyright_height(copy), L.COPY_MAX_H * 1920 + 1e-6)
+        self.assertTrue(copy["lines"][-1].endswith(L.COPY_CUT))
+        box_w = 1080 - 2 * L.SLIDE_PAD_X * 1080
+        self.assertTrue(all(metrics().width(line, copy["px"]) <= box_w + 1e-6 for line in copy["lines"]))
+        _w, box_h = L.slide_box(1080, 1920, False, True, L.STYLE_TOP, L.copyright_height(copy))
+        self.assertGreater(box_h, 0.5 * 1920)
+        self.assertFalse(layout.slides[0]["overflow"])
+        # Short enough: not cut.
+        self.assertFalse(with_copyright(LONG_COPYRIGHT, SIX, screen=portrait).slides[0]["copy"]["lines"][-1]
+                         .endswith(L.COPY_CUT))
+        if tkinter is not None:      # the agent cuts it the same way
+            px, lines = agent._copy_layout(lambda t, size: metrics().width(t, size), text, 1080, 1920)
+            self.assertEqual((px, lines), (copy["px"], copy["lines"]))
 
     def test_the_title_slide_keeps_room_for_it(self):
         layout = with_copyright(HUGE_COPYRIGHT, SHORT, title_slide=True)

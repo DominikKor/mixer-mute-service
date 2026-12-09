@@ -1457,8 +1457,9 @@ Schriften (die Einstellungs-Vorschau misst jeden getippten Schriftnamen); die
 zuletzt benutzten und die gespeicherte bleiben.
 **Feste Starthöhe, kleine Ränder**: Jede Liedfolie beginnt oben auf derselben
 Höhe, egal wie viele Zeilen sie hat – die erste Zeile springt zwischen zwei
-Folien nicht (nur die Titelfolie steht in der Mitte; eine Folie mit der
-Titelzeile beginnt unter ihr). Die Ränder sind klein (2 % links und rechts,
+Folien nicht (nur die Titelfolie steht in der Mitte). Ohne Titelfolie, mit
+*Titel*: Die Titelzeile steht nur auf der ersten Folie, ihr Platz bleibt aber
+auf jeder Liedfolie frei, damit alle auf derselben Höhe beginnen. Die Ränder sind klein (2 % links und rechts,
 2,5 % oben und unten), schwarze Ränder an der Wand sind verschenkter Platz; der
 Platz unter einer kurzen Strophe gehört der Vorschau. Der Service schickt dafür
 im `layout` die Höhe der ersten Zeile mit (`top`, px). Ein Display-Agent meldet
@@ -1468,7 +1469,8 @@ jede Folie mittig, ohne `top` – er sieht aus wie vorher, bis er aktualisiert i
 **Copyright** bleibt immer auf dem Bildschirm: unten, die letzte Zeile am
 unteren Rand, 28 px (bei 1080p); ist es länger, wird es umgebrochen und
 kleiner, bis es in zwei Zeilen passt (höchstens bis 20 px), darunter in so
-vielen Zeilen wie nötig. Seine Höhe hält das Layout frei, Liedtext und
+vielen Zeilen wie nötig, höchstens ein Viertel der Bildschirmhöhe (der Rest
+wird mit „…“ abgeschnitten). Seine Höhe hält das Layout frei, Liedtext und
 Vorschau laufen nie hinein (`layout.copy`: Größe und Zeilen; ein älterer Agent
 zeigt die feste Copyright-Zeile wie bisher).
 **Mehrere Bildschirme** zeigen dieselben Folien (eine je Strophe) und bleiben

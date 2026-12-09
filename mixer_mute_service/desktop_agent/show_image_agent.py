@@ -3603,6 +3603,8 @@ SLIDE_STYLE = 2
 # COPY_GAP of its size free above it, its last line at the bottom margin;
 # lyrics and preview never run into it.
 COPY_PX, COPY_MIN_PX, COPY_LINES, COPY_GAP = 28, 20, 2, 0.6
+# At most this share of the screen's height; a longer one is cut, ending in COPY_CUT.
+COPY_MAX_H, COPY_CUT = 0.25, "…"
 SLIDE_TITLE_H, SLIDE_COPY_H = 0.12, 0.08
 SLIDE_LINE = 1.25
 # Smallest lyrics size in px on a 1080 px high screen (never above the set
@@ -3753,8 +3755,15 @@ def _copy_layout(measure, text: str, width: int, height: int):
     while True:
         lines = _wrap_lines(measure, paragraphs, px, box_w)
         if len(lines) <= COPY_LINES or px <= low + 1e-9:
-            return px, lines
+            break
         px = max(px * 0.94, low)   # the sizes of app/slide_layout._sizes()
+    fit = max(1, int((COPY_MAX_H * height / px - COPY_GAP) // SLIDE_LINE))
+    if len(lines) > fit:
+        lines, last = lines[:fit], lines[fit - 1].rstrip()
+        while last and measure(last + COPY_CUT, px) > box_w:
+            last = last[:-1].rstrip()
+        lines[-1] = last + COPY_CUT
+    return px, lines
 
 
 def _copy_height(copy) -> float:

@@ -26,7 +26,10 @@ Rules, per screen:
    smaller, in two lines down to the set size, below that in more lines
    (title_size()).
 6. Lyrics start at one fixed height, the top of the box, never centred;
-   the room under a verse is for the next-slide preview (see below).
+   the room under a verse is for the next-slide preview (see below). If
+   one lyrics slide has the title row (no title slide, "Titel" on), every
+   lyrics slide keeps that row free: the first line is at the same height
+   on all of them.
 7. The copyright always fits on the screen: wrapped at the box width,
    smaller (COPY_PX down to COPY_MIN_PX) to keep it to COPY_LINES lines,
    at the smallest size in as many lines as it needs; its height is kept
@@ -82,6 +85,9 @@ STYLES = {STYLE_CENTRED: (0.06, 0.07, False), STYLE_TOP: (SLIDE_PAD_X, SLIDE_PAD
 # size free above it; its last line ends at the bottom margin. (STYLE_CENTRED:
 # the old fixed row of SLIDE_COPY_H.)
 COPY_PX, COPY_MIN_PX, COPY_LINES, COPY_GAP = 28, 20, 2, 0.6
+# At most this share of the screen's height (gap included): a longer
+# copyright is cut after the last line that fits, ending in COPY_CUT.
+COPY_MAX_H, COPY_CUT = 0.25, "…"
 SLIDE_TITLE_H, SLIDE_COPY_H = 0.12, 0.08
 SLIDE_LINE = 1.25
 # Smallest lyrics size in px on a 1080 px high screen: smaller is unreadable
@@ -223,7 +229,8 @@ def copyright_layout(metrics: Metrics, text: str, width: float, height: float) -
     """{px, lines} of the copyright on a STYLE_TOP screen (rule 7), or None
     without one: its lines wrapped at the box width, the largest size from
     COPY_PX down to COPY_MIN_PX at which it takes at most COPY_LINES lines;
-    else at COPY_MIN_PX in as many lines as it needs."""
+    else at COPY_MIN_PX in as many lines as it needs, at most COPY_MAX_H of
+    the screen's height (cut, ending in COPY_CUT)."""
     text = "\n".join(line.strip() for line in text.strip().split("\n") if line.strip())
     if not text:
         return None
@@ -232,6 +239,12 @@ def copyright_layout(metrics: Metrics, text: str, width: float, height: float) -
         lines = _greedy_lines(metrics, text, px, box_w)
         if len(lines) <= COPY_LINES:
             break
+    fit = max(1, int((COPY_MAX_H * height / px - COPY_GAP) // SLIDE_LINE))
+    if len(lines) > fit:
+        lines, last = lines[:fit], lines[fit - 1].rstrip()
+        while last and metrics.width(last + COPY_CUT, px) > box_w:
+            last = last[:-1].rstrip()
+        lines[-1] = last + COPY_CUT
     return {"px": px, "lines": lines}
 
 
@@ -538,13 +551,17 @@ def lay_out(screen: Screen, slides: List[SlideInput], set_px: float, previews: L
     copy = (copyright_layout(metrics, copyright, screen.width, screen.height)
             if from_top and any(s.copyright for s in slides) else None)
     copy_h = copyright_height(copy) if copy else None
-    boxes = [slide_box(screen.width, screen.height, s.title, s.copyright, screen.style, copy_h) for s in slides]
+    # The title row's height kept free on every lyrics slide where one has it (rule 6).
+    rows = [s.title or (from_top and not s.title_slide and any(o.title for o in slides if not o.title_slide))
+            for s in slides]
+    boxes = [slide_box(screen.width, screen.height, row, s.copyright, screen.style, copy_h)
+             for s, row in zip(slides, rows)]
     own = [None if s.title_slide else _best_size(metrics, s.text, sizes, *box, subtitle=bool(s.subtitle))
            for s, box in zip(slides, boxes)]
     core = [px for px, s in zip(own, slides) if px is not None and not s.title_slide]
     song_px = min(core) if core else None
     out = ScreenLayout(screen.width, screen.height, song_px, style=screen.style)
-    for slide, box, best, upcoming in zip(slides, boxes, own, previews):
+    for slide, box, best, upcoming, row in zip(slides, boxes, own, previews, rows):
         if slide.title_slide:
             title = title_size(metrics, slide, max_px, min_px, *box)
             best = title and title[0]
@@ -555,7 +572,7 @@ def lay_out(screen: Screen, slides: List[SlideInput], set_px: float, previews: L
             px, lines = (best if song_px is None or best < song_px else song_px), None
         if lines is None:
             lines = slide_lines(metrics, slide.text, px, box[0], box[1] - subtitle_height(px, bool(slide.subtitle)))
-        box_top = pad_y * screen.height + (SLIDE_TITLE_H * screen.height if slide.title else 0)
+        box_top = pad_y * screen.height + (SLIDE_TITLE_H * screen.height if row else 0)
         block = len(lines) * px * SLIDE_LINE + subtitle_height(px, bool(slide.subtitle))
         lyrics_top = from_top and not slide.title_slide
         out.slides.append({
