@@ -463,6 +463,63 @@ class Controller:
             all_muted = all(states[ch].muted for ch in toggle_channels)  # type: ignore[union-attr]
             return await self._group_set_locked(group, channels, not all_muted)
 
+    async def group_recall_faders(self, group: str, stored: dict) -> dict:
+        """Move a group's channels to their stored fader values ("Use" for
+        each channel with a value in app/group_presets.py; a program row with
+        that group does this before it unmutes the group).
+
+        All or nothing, before the first byte: every channel must be in the
+        group, its stored value a real fader position (0..1000), and its
+        fader, mute and solo observed on the current connection (a fader
+        write also writes mute and solo, sent back as observed); no panic, a
+        live link. One unknown or unsafe channel blocks them all. Then each
+        goes through channel_recall_fader, the path of the "Use" key, with
+        its own check again at sending; if one is refused then (the link
+        dropped meanwhile), the rest is not sent and the answer says how far
+        it came. Channels with no stored value are left as they are.
+        ``stored``: {channel: fader_hex}."""
+        async with self._group_lock:
+            channels = await self._group_channels(group)
+            if channels is None:
+                return self._group_blocked(group, "faders", "unknown group")
+            wanted = {}
+            for key, fader_hex in stored.items():
+                try:
+                    channel = int(key)
+                except (TypeError, ValueError):
+                    return self._group_blocked(group, "faders", "invalid stored channel", channel=key)
+                if channel not in channels:
+                    continue  # left the group since its value was saved
+                if fader_hex_to_value(fader_hex) is None:
+                    return self._group_blocked(group, "faders", "invalid stored fader value", channel=channel)
+                wanted[channel] = fader_hex
+            if not wanted:
+                return {"ok": True, "group": group, "results": [], "channels": []}
+            reason = self._global_block_reason()
+            if reason:
+                return self._group_blocked(group, "faders", reason)
+            order = sorted(wanted)
+            unsafe, _ = await self._evaluate_group(order, require_mute_state=True)
+            if unsafe:
+                # Never partial, whatever allow_partial_groups says.
+                log.warning("BLOCKED group=%s action=faders reason=unsafe details=%s", group, unsafe)
+                return {"ok": False, "group": group, "reason": "unsafe group operation", "details": unsafe}
+            delay = self._cfg.safety.group_send_delay_ms / 1000.0
+            results: List[dict] = []
+            for channel in order:
+                if results:
+                    await asyncio.sleep(delay)
+                result = await self.channel_recall_fader(channel, wanted[channel])
+                results.append(result)
+                if not result.get("ok"):
+                    log.warning("group=%s action=faders stopped at channel=%s (%s of %s sent): %s",
+                                group, channel, len(results) - 1, len(order), result.get("reason"))
+                    return {"ok": False, "group": group, "channels": order, "results": results,
+                            "sent": len(results) - 1,
+                            "reason": f"stopped at channel {channel}: {result.get('reason', 'refused')}"}
+            log.info("group=%s action=faders channels=%s set to their stored values", group, order)
+            return {"ok": True, "group": group, "channels": order, "results": results, "sent": len(results)}
+
     async def create_group_from_current_status(self, name: str) -> dict:
         if not self._client.connected:
             return {"ok": False, "reason": "no mixer connection"}

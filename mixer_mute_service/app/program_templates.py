@@ -60,7 +60,7 @@ MAX_TEMPLATES = 50
 MAX_ROWS = 100
 MAX_SONGS = 40
 _ROW_FIELDS = (
-    "time", "title", "person", "group", "playback", "translation", "lyrics",
+    "time", "title", "person", "group", "group_faders", "playback", "translation", "lyrics",
     "playback_description", "translation_description", "lyrics_description", "song", "light",
     "cam1_preset", "cam2_preset", "camera_wait_seconds", "desktop", "cam1_scene", "cam2_scene", "beamer",
 )

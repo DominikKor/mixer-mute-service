@@ -148,7 +148,20 @@ miniatures, and **Standard** restores the original one.
   does, Play / hide / "⋮"); tapping the line opens its fields for editing
   (one row at a time, Esc or another tap closes it).
   Play activates the group first, then runs
-  the rest **best effort per area**: the light, the cameras and the content
+  the rest **best effort per area**. **Fader übernehmen** (key under the
+  row's mute group, on unless switched off; the summary chip then says
+  "· ohne Fader"): before the group unmutes, its channels with a stored
+  fader value (Mute Gruppen, **Use**) are set to it, the same commands as
+  the Use key, while they are still muted (so a video's channel never opens
+  at −∞ or at an old level); then the group unmutes at the new values.
+  The fader part is all or nothing on its own (area `faders`): every
+  channel with a stored value must have its fader, mute and solo observed
+  on the current connection (no panic, a live link), the value must be a
+  real position (0..1000); one unknown or unsafe channel blocks all of the
+  fader part with a reason ("unsafe group operation" + `details`) and
+  nothing of it is sent. The group still unmutes as before and the rest of
+  the row runs. A group without stored values: only the mutes, as before,
+  and no message. Then: the light, the cameras and the content
   (beamer, the file / key fields, the desktop profiles, the song) side by
   side, each on its own, so a light that does not answer or a mixer that is
   not connected costs only that part (steps on the same PC keep their

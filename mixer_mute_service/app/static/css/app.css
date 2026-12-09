@@ -920,6 +920,22 @@ dialog.shortcut-dialog { width: min(1000px, calc(100vw - 32px)); }
   box-shadow: inset 0 2px 4px rgba(0,0,0,.8), 0 0 0 1px rgba(231,76,60,.55);
 }
 .program-table td.pc-group select option { color: var(--lcd-text); }
+.program-group-box { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
+.program-group-box > select, .program-group-box > button.program-single { flex: 1 1 140px; min-width: 0; width: auto; }
+/* "Fader übernehmen": a check key, on by default (app/api/program.py) */
+.program-table button.program-group-faders {
+  flex: 0 0 auto; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; min-width: 44px;
+  padding: 0 12px; font-size: 12px; font-weight: 700; white-space: nowrap;
+}
+.program-group-faders .pgf-box {
+  width: 16px; height: 16px; border-radius: 4px; border: 2px solid currentColor; flex-shrink: 0;
+  display: grid; place-items: center; opacity: .7;
+}
+.program-group-faders[aria-pressed="true"] .pgf-box { opacity: 1; background: var(--accent); border-color: var(--accent); }
+.program-group-faders[aria-pressed="true"] .pgf-box::after {
+  content: ""; width: 4px; height: 8px; border: solid #0b1418; border-width: 0 2px 2px 0; transform: translateY(-1px) rotate(45deg);
+}
+.program-table button.program-group-faders:disabled { opacity: .45; }
 .program-sum-chevron { display: grid; place-items: center; color: #6f8a93; transition: transform .2s; }
 .program-open .program-sum-chevron { transform: rotate(180deg); color: #e6f4f8; }
 .program-draft-row .program-sum-chevron { visibility: hidden; }
