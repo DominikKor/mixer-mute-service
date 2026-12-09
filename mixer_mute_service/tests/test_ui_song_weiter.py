@@ -126,6 +126,39 @@ class WeiterStateTest(unittest.TestCase):
                                  service_state(row_song, live, count, next_id, screens))
         self.assertEqual(self.js.eval("PROGRAM_SONG_DOWN"), SONG_DOWN_REASON)
 
+    def test_the_rows_bible_text_after_its_song(self):
+        """Same steps and key as app/api/bible.py bible_weiter_state."""
+        from types import SimpleNamespace
+        from app.api.bible import bible_weiter_state
+        page = {"label": "Psalm 23,1–2"}
+        for on_air, row, page_no, pages in [(True, "a", 0, 3), (True, "a", 2, 3), (False, "a", 0, 3), (True, "x", 0, 3),
+                                            (True, None, 0, 3), (True, "a", 0, 1)]:
+            live = {"on_air": on_air, "row": row, "version": 7, "page": page_no, "pages": pages, "current": page,
+                    "labels": [f"S{i}" for i in range(pages)]}
+            service = SimpleNamespace(on_air=on_air, source_row=row, version=7, page=page_no, pages=[page] * pages,
+                                      current=lambda: page)
+            with self.subTest(live=live):
+                js = json.loads(self.js.eval(
+                    f"JSON.stringify(programWeiterState(null, null, 0, 'b', 'a', {json.dumps(live)}))"))
+                expected = bible_weiter_state(service, "a") or {"step": "row", "key": "row:b", "next_id": "b"}
+                js.pop("label", None)
+                self.assertEqual(js, expected)
+        # The song first: its slides, then the Bible text
+        live = {"on_air": True, "row": "a", "version": 7, "page": 0, "pages": 2, "current": page, "labels": ["S0", "S1"]}
+        song = {"song_id": "lied.foil", "slide": 0, "blank": False}
+        state = json.loads(self.js.eval(
+            f"JSON.stringify(programWeiterState('lied.foil', {json.dumps(song)}, 3, 'b', 'a', {json.dumps(live)}))"))
+        self.assertEqual(state["step"], "slide")
+        state = json.loads(self.js.eval(
+            f"JSON.stringify(programWeiterState(null, null, 0, 'b', 'a', {json.dumps(live)}))"))
+        said = self.text(state, [], {"time": "10:15", "title": "Predigt"})
+        self.assertEqual((said["label"], said["text"], said["sub"]), ("Nächste Seite", "2/2 · S1", "Seite 2/2"))
+        state = json.loads(self.js.eval(
+            f"JSON.stringify(programWeiterState(null, null, 0, 'b', 'a', {json.dumps({**live, 'page': 1})}))"))
+        said = self.text(state, [], {"time": "10:15", "title": "Predigt"})
+        self.assertEqual((said["label"], said["text"], said["sub"]),
+                         ("Ausblenden", "Bibeltext ausblenden – danach: 10:15 · Predigt", "Ausblenden"))
+
     def test_what_the_key_says(self):
         slides = [{"text": "Titel"}, {"text": "Großer Gott\nwir loben dich"}, {"text": "Alles was dich preisen kann"}]
         nxt = {"time": "10:15", "title": "Predigt"}

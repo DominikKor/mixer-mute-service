@@ -8,8 +8,10 @@
   transparent. OBS loads it from the service on the same PC
   (http://127.0.0.1:<port>/overlay/bible.html, "Bibel → OBS einrichten").
   It follows GET /bible/live by long-poll, so a new page is on air at once,
-  and cross-fades between pages. Whether it is seen is OBS's business: the
-  "Bibeltext live" key shows / hides the source in the scene on air.
+  and cross-fades between pages. It shows the passage only while it is shown
+  on OBS ("obs": true) and is transparent otherwise: the source stays enabled
+  in every scene and nothing in OBS is switched, so OBS's studio mode (its
+  program is a copy of the scene) and the preview do not matter.
 
   ?preview: no polling; the Bibel panel posts the state to show
   (window.postMessage, same origin), so its preview is drawn exactly like
@@ -129,7 +131,8 @@ function fill(layer, state) {
 function render(state) {
   if (!state || typeof state !== "object") return;
   const layout = state.layout === "full" ? "full" : "lower";
-  const page = state.current;
+  // Not shown on OBS (hidden, or OBS left out): transparent.
+  const page = state.obs === false ? null : state.current;
   const key = page ? JSON.stringify([layout, state.numbers, state.translation, page,
     state.next && state.next.verses && state.next.verses[0] && state.next.verses[0].cont]) : "";
   if (key === shownKey) return;
@@ -147,8 +150,13 @@ function render(state) {
   front = 1 - front;
 }
 
+// The service away for this long (stopped, not just restarting for an
+// update): nothing stays on the stream.
+const AWAY_HIDE_MS = 20000;
+
 async function follow() {
   let version = null;
+  let failingSince = 0;
   for (;;) {
     try {
       const url = version === null ? "/bible/live" : `/bible/live?after=${version}`;
@@ -156,11 +164,17 @@ async function follow() {
       if (!answer.ok) throw new Error(`HTTP ${answer.status}`);
       const state = await answer.json();
       version = state.version;
+      failingSince = 0;
       render(state);
     } catch (_) {
       // The service restarts (an update) or is not there yet: keep what is
       // shown and try again; from scratch, since its numbering starts anew.
+      // The page itself never failing to load is the service's job: it
+      // reloads this browser source when OBS connects (app/api/bible.py
+      // refresh_overlay), the body stays transparent meanwhile.
       version = null;
+      failingSince = failingSince || Date.now();
+      if (Date.now() - failingSince > AWAY_HIDE_MS) render({ current: null });
       await new Promise(resolve => setTimeout(resolve, 1500));
     }
   }

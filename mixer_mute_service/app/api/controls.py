@@ -113,8 +113,15 @@ async def companion_button_delete(button_id: str, request: Request):
 async def obs_status(request: Request):
     """What OBS has on air and in the preview, and its transition time, for
     the live colours of the keys. Cached for a second; ok=false (with
-    program/preview null) while OBS does not answer."""
-    return await request.app.state.obs_status.get()
+    program/preview null) while OBS does not answer. "bible": whether
+    the Bible text is on air and whether OBS is one of its outputs (without
+    OBS, or while OBS does not answer, its key takes its colour from here)."""
+    status = await request.app.state.obs_status.get()
+    bible = getattr(request.app.state, "bible", None)
+    if bible is not None and bible.overlay_mode() == "mixer":
+        status = {**status, "bible": {"on_air": bible.on_air,
+                                      "obs": any(o["kind"] == "obs" for o in bible.outputs())}}
+    return status
 
 
 @router.post("/companion/buttons/{button_id}/press")

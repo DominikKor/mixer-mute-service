@@ -257,7 +257,7 @@ const STEP_PSEUDO = {
   [STEP_FREEZE]: "Beamer einfrieren",
   [STEP_UNFREEZE]: "Beamer auftauen",
   [STEP_SONG]: "Liedtext",
-  [STEP_BIBLE]: "Bibel einblenden",
+  [STEP_BIBLE]: "Bibeltext",
 };
 
 function readSteps(control) {
@@ -359,7 +359,9 @@ function syncProgramDesktop(box) {
     steps = [...steps, STEP_SONG];
     writeSteps(control, steps);
   }
-  const profiles = PROGRAM_DESKTOP_PROFILES.map(p => ({ id: p.id, title: p.title }));
+  // A Bibeltext key is no row step: the one step "Bibeltext" shows the passage on every Bible output.
+  const profiles = PROGRAM_DESKTOP_PROFILES.filter(p => p.type !== "bible" && p.path !== "bible:")
+    .map(p => ({ id: p.id, title: p.title }));
   const known = song && SONG_INDEX.get(song);
   const sig = JSON.stringify([steps, song, known ? songLabel(known) : "", profiles, PROGRAM_BUTTONS.length]);
   const add = box.querySelector(".program-desktop-add");
@@ -1375,7 +1377,7 @@ function updateProgramCue() {
   $("program-go-sub").hidden = !said.sub;
   go.setAttribute("aria-label", said.sub ? `Weiter: ${said.title}` : "Weiter");
   go.disabled = weiter.step === "end" || PROGRAM_BUSY.size > 0;
-  if (weiter.step === "slide" || weiter.step === "blank") {
+  if (["slide", "blank", "page", "hide"].includes(weiter.step)) {
     $("program-cue-label").textContent = said.label;
     $("program-cue-title").textContent = said.text;
     count.textContent = "";
@@ -1418,16 +1420,39 @@ function syncProgramBibleChips(box) {
   const key = JSON.stringify([saved, references]);
   if (target.dataset.references === key) return;
   target.dataset.references = key;
-  target.replaceChildren(...references.map(reference => {
+  const chips = references.map(reference => {
     const chip = document.createElement("button");
     chip.type = "button";
     chip.className = "program-bible-input-chip";
     chip.dataset.bibleReference = reference;
     chip.textContent = reference;
     chip.disabled = !saved;
-    chip.title = saved ? `${reference} live schalten (Bibel-Einblendung und Bibeltext-Tasten dieser Zeile)` : "Erst speichern, dann anzeigen";
+    chip.title = saved ? `${reference} sofort live auf allen Bibel-Ausgaben` : "Erst speichern, dann anzeigen";
     return chip;
-  }));
+  });
+  // Next to the verses: their stop, the Bible text off on every output again
+  // (the stop key of the running row's steps).
+  if (saved && references.length) {
+    const stop = document.createElement("button");
+    stop.type = "button";
+    stop.className = "program-step-stop program-bible-stop";
+    stop.dataset.bibleStop = "";
+    stop.title = "Bibeltext auf allen Ausgaben ausblenden";
+    stop.setAttribute("aria-label", stop.title);
+    chips.push(stop);
+  }
+  target.replaceChildren(...chips);
+}
+
+async function hideBibleText(element) {
+  if (element.getAttribute("aria-busy") === "true") return;
+  element.setAttribute("aria-busy", "true");
+  const result = await api("POST", "/bible/hide");
+  element.removeAttribute("aria-busy");
+  if (!result.ok || result.data.ok === false) toast(result.data.reason || "Bibeltext nicht ausgeblendet", false);
+  else if (result.data.warning) toast(`Bibeltext ausgeblendet · ${result.data.warning}`, false);
+  else toast("Bibeltext ausgeblendet", true);
+  if (typeof refreshObsStatus === "function") refreshObsStatus();
 }
 
 function readProgramRow(row) {
@@ -1664,7 +1689,7 @@ async function startProgram(key, path, button) {
   }
 }
 
-// ---- Weiter in the running row's song -------------------------------------------
+// ---- Weiter in the running row's song (and its Bible text) -------------------------
 // While the running row's song is on screen, Weiter (this key, the song
 // dock's, Bild ab, Companion) shows its next slide, after the last one black,
 // and only the press after black starts the next row; PLAY on a row still
@@ -1672,7 +1697,7 @@ async function startProgram(key, path, button) {
 // the page shows what the next press does. Same rules as song_weiter_state
 // and _weiter_view (app/api/program.py), also the "key" sent back as
 // "expected_step".
-function programWeiterState(rowSong, live, slideCount, nextId) {
+function programWeiterState(rowSong, live, slideCount, nextId, rowId, bible) {
   // No song window answers (every screen failed its last request): Weiter
   // goes on to the next row, as the service does (song_screens_down).
   const screens = (live && live.screens) || [];
@@ -1686,6 +1711,16 @@ function programWeiterState(rowSong, live, slideCount, nextId) {
       return { step: "slide", key, slide: slide + (blank ? 0 : 1), slide_count: slideCount };
     }
   }
+  // Then the row's Bible text while shown (bible_weiter_state, app/api/bible.py):
+  // every page, after the last one Ausblenden.
+  if (rowId && bible && bible.on_air && bible.row === rowId && bible.current && bible.pages > 0) {
+    const key = `bible:${rowId}:${bible.version}:${bible.page}`;
+    if (bible.page + 1 < bible.pages) {
+      return { step: "page", key, page: bible.page + 1, page_count: bible.pages,
+        label: (bible.labels || [])[bible.page + 1] || "" };
+    }
+    return { step: "hide", key, page_count: bible.pages };
+  }
   return nextId ? { step: "row", key: `row:${nextId}`, next_id: nextId, ...said } : { step: "end", key: "end", ...said };
 }
 const PROGRAM_SONG_DOWN = "Liedfenster nicht erreichbar – Weiter startet den nächsten Programmpunkt";
@@ -1695,7 +1730,8 @@ function programWeiter() {
   const rowSong = current ? current.song : null;
   const live = SONG_LIVE.song && SONG_LIVE.song_id === rowSong ? SONG_LIVE : null;
   const count = live ? songDisplaySlides(live.song, SONG_SETTINGS || {}).length : 0;
-  return programWeiterState(rowSong, live, count, PROGRAM_STATUS.next_id);
+  const bible = typeof BIBLE !== "undefined" ? BIBLE.live : null;   // js/bible.js
+  return programWeiterState(rowSong, live, count, PROGRAM_STATUS.next_id, current ? current.id : null, bible);
 }
 
 // What the cue bar and the song dock say the next Weiter does:
@@ -1710,6 +1746,14 @@ function programWeiterText(weiter, slides, nextItem) {
   if (weiter.step === "blank") {
     return { label: "Schwarz", text: `Ende des Lieds${row ? " – danach: " + row : ""}`, sub: "Schwarz",
       title: "Bildschirm schwarz (Ende des Lieds); das Liedfenster bleibt" };
+  }
+  if (weiter.step === "page") {
+    return { label: "Nächste Seite", text: `${weiter.page + 1}/${weiter.page_count}${weiter.label ? " · " + weiter.label : ""}`,
+      sub: `Seite ${weiter.page + 1}/${weiter.page_count}`, title: "Nächste Seite des Bibeltexts zeigen" };
+  }
+  if (weiter.step === "hide") {
+    return { label: "Ausblenden", text: `Bibeltext ausblenden${row ? " – danach: " + row : ""}`, sub: "Ausblenden",
+      title: "Bibeltext auf allen Ausgaben ausblenden (Ende der Lesung)" };
   }
   if (weiter.step === "row" && weiter.song_down) {
     return { label: "Liedfenster nicht erreichbar – weiter zum nächsten Punkt", text: row, sub: "Nächster Punkt",
@@ -1727,6 +1771,14 @@ function programWeiterGo() {
 // state, as songAction takes it; true if it was one (no row started).
 function programWeiterSongAnswer(result) {
   const data = result.data || {};
+  // A Bible step (page or Ausblenden): its live state, as the Bibel section takes it.
+  if (data.weiter_step === "page" || data.weiter_step === "hide") {
+    if (data.bible && typeof applyBibleLive === "function") applyBibleLive(data.bible);
+    const problems = [data.reason, data.warning, ...(data.screen_failures || [])].filter(Boolean);
+    if (!result.ok || data.ok === false) toast(`Bibeltext: ${problems.join("; ") || "HTTP " + result.status}`, false);
+    else if (problems.length) toast(`Bibeltext: ${problems.join("; ")}`, false);
+    return true;
+  }
   if (result.ok && data.weiter_step) {
     SONG_LIVE = data;
     SONG_LIVE_STEPS++;
@@ -1867,8 +1919,10 @@ async function showBibleReference(itemId, reference, element) {
   element.setAttribute("aria-busy", "true");
   const result = await api("POST", `/program/items/${encodeURIComponent(itemId)}/bible/show`, { reference });
   element.removeAttribute("aria-busy");
+  const label = (result.data.current && result.data.current.label) || reference;
   if (!result.ok || result.data.ok === false) toast(result.data.reason || "Bibelvers konnte nicht angezeigt werden", false);
-  else toast(`${(result.data.current && result.data.current.label) || reference} live · mit „Bibeltext live“ einblenden`, true);
+  else if (result.data.warning) toast(`${label} live · ${result.data.warning}`, false);   // an output did not follow
+  else toast(`${label} live`, true);
   if (typeof applyBibleLive === "function" && result.data && result.data.version !== undefined) applyBibleLive(result.data);
 }
 
@@ -1911,6 +1965,8 @@ function programMenuItems(itemId) {
 }
 // Keys inside the fields, the same in program rows and in the shortcut editor.
 onProgramEditors("click", event => {
+  const bibleStop = event.target.closest("[data-bible-stop]");
+  if (bibleStop) return hideBibleText(bibleStop);
   const verse = event.target.closest("[data-bible-reference]");
   if (verse) {
     const row = verse.closest("tr[data-program-id]");

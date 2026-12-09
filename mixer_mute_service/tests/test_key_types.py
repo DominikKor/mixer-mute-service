@@ -1,10 +1,10 @@
 """Desktop key types (app/profile_kind.py PROFILE_TYPES, app/api/desktop.py):
-the dialog picks Datei / Link, Mission Spotlight, Uhr or Bibeltext; only
-Datei / Link carries a path from the user.
+the dialog picks Datei / Link, Mission Spotlight or Uhr; only Datei / Link
+carries a path from the user. Bibeltext keys are gone (their monitors are
+Bible outputs, tests/test_bible_live.py): the type and "bible:" are refused.
 
 Verifies: each special type is saved without a path and listed with its
-type, in the fields config.yaml always had ("clock:", "bible:",
-mission_spotlight); a path, kind or Spotlight flag sent with a special type
+type, in the fields config.yaml always had ("clock:", mission_spotlight); a path, kind or Spotlight flag sent with a special type
 is refused, as are "clock:" / "bible:" / Spotlight as a plain path; a page
 from before the types still saves as it did. Mission Spotlight uses one
 folder (mission_spotlight.json): set and checked over the API, taken over at
@@ -44,9 +44,9 @@ def listed(client, profile_id):
 
 
 class SpecialTypeTests(unittest.TestCase):
-    def test_clock_and_bible_are_saved_without_a_path(self):
+    def test_the_clock_is_saved_without_a_path(self):
         with app_client(DESKTOP, env=ENV) as (client, folder):
-            for type_, path in (("clock", "clock:"), ("bible", "bible:")):
+            for type_, path in (("clock", "clock:"),):
                 with self.subTest(type_=type_):
                     r = client.post("/desktop/profiles", json={**BASE, "id": type_, "title": type_.title(), "type": type_})
                     self.assertEqual(r.status_code, 200, r.text)
@@ -55,13 +55,14 @@ class SpecialTypeTests(unittest.TestCase):
                                      (type_, "image", path, False))
             text = (folder / "config.yaml").read_text(encoding="utf-8")
             self.assertIn('path: "clock:"', text)
-            self.assertIn('path: "bible:"', text)
+            r = client.post("/desktop/profiles", json={**BASE, "id": "bible", "title": "B", "type": "bible"})
+            self.assertEqual(r.status_code, 400, "the Bibeltext type is gone")
             self.assertNotIn("type", text, "nothing new in config.yaml")
 
     def test_a_special_type_takes_no_path(self):
         with app_client(DESKTOP, env=ENV) as (client, _):
             for extra in ({"path": "I:\\x.png"}, {"kind": "file"}, {"mission_spotlight": True}):
-                for type_ in ("clock", "bible", "spotlight"):
+                for type_ in ("clock", "spotlight"):
                     with self.subTest(type_=type_, extra=extra):
                         r = client.post("/desktop/profiles", json={**BASE, "id": "x", "title": "X", "type": type_, **extra})
                         self.assertEqual(r.status_code, 400, r.text)
@@ -71,9 +72,6 @@ class SpecialTypeTests(unittest.TestCase):
                     self.assertEqual(r.status_code, 400, r.text)
             r = client.post("/desktop/profiles", json={**BASE, "id": "x", "title": "X", "type": "folder"})
             self.assertEqual(r.status_code, 400)
-            r = client.post("/desktop/profiles", json={**BASE, "id": "b", "title": "B", "type": "bible",
-                                                       "monitors": [1, 2]})
-            self.assertEqual(r.status_code, 400, "the Bible page shows on one monitor")
             self.assertEqual(client.get("/desktop/profiles").json()["profiles"], [])
 
     def test_a_file_or_link_and_a_page_from_before(self):
@@ -90,10 +88,9 @@ class SpecialTypeTests(unittest.TestCase):
             self.assertEqual((r.status_code, listed(client, "ms")["type"]), (200, "spotlight"))
 
     def test_validation(self):
-        validate_profile(DesktopProfileConfig(title="B", kind="image", path="bible:"))
         validate_profile(DesktopProfileConfig(title="MS", kind="file", path="", mission_spotlight=True))
-        for fields in ({"kind": "file", "path": "bible:"}, {"kind": "image", "path": "BIBLE:"},
-                       {"kind": "image", "path": "bible:", "monitors": [1, 2]},
+        for fields in ({"kind": "image", "path": "bible:"}, {"kind": "file", "path": "bible:"},
+                       {"kind": "image", "path": "BIBLE:"},
                        {"kind": "image", "path": "bible:", "mission_spotlight": True},
                        {"kind": "program", "path": "", "mission_spotlight": True},
                        {"kind": "file", "path": "", "mission_spotlight": False}):

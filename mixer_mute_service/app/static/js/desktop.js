@@ -18,7 +18,8 @@ const PROFILE_FORM = { mode: "create", id: null, idTouched: false, type: "path",
 // The key types of the dialog (app/profile_kind.py PROFILE_TYPES). Only
 // "path" asks for a path; the others are kept in the service's fields
 // ("clock:" / "bible:" / mission_spotlight), never typed or shown.
-const PROFILE_TYPES = ["path", "spotlight", "clock", "bible"];
+// "bible" is gone: the Bible text's monitors are set in Bibel → Einstellungen → Ausgaben.
+const PROFILE_TYPES = ["path", "spotlight", "clock"];
 const PROFILE_TYPE_INFO = {
   path: { title: "", hint: "Eine Datei auf dem Ziel-PC oder ein Link (Webseite, YouTube-Ton); die Art ergibt sich aus dem Pfad." },
   spotlight: { title: "Mission Spotlight", hint: "Zeigt das Video der aktuellen Woche aus dem Mission-Spotlight-Ordner (für alle Spotlight-Tasten gleich)." },

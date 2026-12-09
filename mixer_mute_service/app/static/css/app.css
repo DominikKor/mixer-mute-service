@@ -546,9 +546,6 @@ button.camera-zoom-key svg { width: 24px; height: 24px; }
 .camera-ptz [data-direction="out"] { grid-area: zout; }
 .camera-ptz button.camera-obs-key { min-height: 56px; height: 100%; font-size: 13px; }
 .camera-ptz .camera-obs-live { grid-area: live; font-size: 14px; }
-.camera-bible { margin-top: 10px; display: flex; }
-.camera-bible[hidden] { display: none; }
-.camera-bible button.camera-obs-key { flex: 1; min-height: 56px; font-size: 14px; }
 button.camera-move-key.active { transform: translateY(1px); }
 button.display-key {
   display: inline-grid; grid-template-columns: auto 1fr; align-items: center; gap: 4px 10px;
@@ -1054,6 +1051,9 @@ dialog.shortcut-dialog { width: min(1000px, calc(100vw - 32px)); }
 .program-bible-input-chip:focus-visible { outline: 2px solid #58bde8; outline-offset: 1px; }
 .program-bible-input-chip:disabled { opacity: .5; cursor: default; }
 .program-bible-input-chip[aria-busy="true"] { opacity: .7; cursor: progress; }
+/* Their stop: the step stop key (44 x 44 px tap area) as a real button */
+button.program-bible-stop { min-height: 44px; padding: 0; border: 0; background: transparent; box-shadow: none; }
+button.program-bible-stop[aria-busy="true"] { opacity: .6; cursor: progress; }
 .program-edit-cell textarea[data-program-field="bible"] { min-height: 72px; resize: vertical; line-height: 1.4; }
 .program-sum-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
 .program-chip {

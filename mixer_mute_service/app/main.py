@@ -51,6 +51,7 @@ from .shortcuts import ShortcutStore
 from .media import MediaPcs
 from .profile_stops import ShownProfiles
 from .row_files import migrate_stores, remove_overall_references
+from .api.bible import hide_left_over, migrate_bible_keys, obs_went_down, refresh_overlay
 from .program_templates import ProgramTemplateStore
 from .api import router
 from .songs import SongService
@@ -201,6 +202,22 @@ async def lifespan(app: FastAPI):
             app, "program camera presets", lambda: device_camera_program(app.state.native_controls))
     app.state.camera_program = camera_program
     app.state.obs_status = ObsStatus()
+    # OBS (re)connected: reload our Bible browser source once, in case it
+    # failed to load before the service ran (always enabled, app/api/bible.py).
+    app.state.background_tasks = set()
+
+    def _obs_up() -> None:
+        task = asyncio.get_running_loop().create_task(refresh_overlay(app.state, "OBS connected"))
+        app.state.background_tasks.add(task)
+        task.add_done_callback(app.state.background_tasks.discard)
+
+    app.state.obs_status.on_up = _obs_up
+    # Bible windows left open on display PCs by the last run: closed (best effort, in the background).
+    if getattr(app.state, "bible", None) is not None and app.state.bible.agent_shown:
+        left_over = asyncio.get_running_loop().create_task(hide_left_over(app.state))
+        app.state.background_tasks.add(left_over)
+        left_over.add_done_callback(app.state.background_tasks.discard)
+    app.state.obs_status.on_down = lambda: obs_went_down(app.state)
     app.state.light_scenes = _optional(app, "light scenes", lambda: LightSceneStore(data_dir / "light_scenes.json"))
     app.state.names = _optional(app, "names", lambda: NameStore(data_dir / "display_names.json"))
     app.state.light_circuits = CircuitCache()
@@ -225,6 +242,12 @@ async def lifespan(app: FastAPI):
         await migrate_stores(app.state)
     except Exception:  # noqa: BLE001 - the old values keep working
         log.exception("Desktop steps migration failed; the rows keep their fields as they are")
+    # Bibeltext keys are gone: their monitors become Bible outputs, the keys
+    # are deleted (after the rows' steps became "Bibeltext" above).
+    try:
+        await migrate_bible_keys(app.state)
+    except Exception:  # noqa: BLE001 - the keys only do nothing
+        log.exception("Moving the Bibeltext keys into the Bible outputs failed")
     app.state.companion_button_store = _optional(
         app, "control keys", lambda: CompanionButtonStore(data_dir / "companion_buttons.json", COMPANION_BUTTONS))
     # The Overall keys are gone (catalog v12): rows, templates and shortcuts
@@ -271,6 +294,8 @@ async def lifespan(app: FastAPI):
             app.state.songs.close()   # the song screens' senders
         if camera_program is not None:
             camera_program.cancel()
+        for task in list(getattr(app.state, "background_tasks", ())):
+            task.cancel()
         if app.state.native_controls is not None:
             await app.state.native_controls.stop_keepalive()
         await asyncio.to_thread(close_obs_clients)

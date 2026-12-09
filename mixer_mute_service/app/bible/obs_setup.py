@@ -2,9 +2,10 @@
 
 plan() says what is missing in OBS (nothing is changed); apply() carries
 out exactly the plan the operator confirmed (refused if OBS changed since):
-one browser source showing this service's overlay page, added hidden to
-every scene, since "Bibeltext live" shows it in whatever scene is on air
-and it follows every cut. Both run only when the operator asks for them
+one browser source showing this service's overlay page, enabled in every
+scene: the page itself shows the passage or is transparent (nothing in OBS
+is switched, so studio mode and the preview do not matter), and it follows
+every cut. An item left hidden (by the old "Bibeltext live" key) is enabled. Both run only when the operator asks for them
 (Bibel panel: "OBS einrichten").
 
 All scenes rather than one nested "Bibel" scene: every scene keeps its own
@@ -36,7 +37,7 @@ def overlay_url(port: int) -> str:
 
 def browser_settings(port: int) -> dict:
     return {"url": overlay_url(port), "width": WIDTH, "height": HEIGHT, "css": "",
-            # Kept running while hidden: the text is there the moment it is shown.
+            # Kept running: the text is there the moment it is shown.
             "shutdown": False, "restart_when_active": False, "reroute_audio": False, "fps_custom": False}
 
 
@@ -98,6 +99,10 @@ def plan(obs: Callable, port: int, on_air: Iterable[str] = ()) -> dict:
     created = exists
     for scene in order:
         if has[scene]:
+            item = next(item for item in listed[scene] if item.get("sourceName") == MIXER_SOURCE)
+            if not item.get("sceneItemEnabled", True) and isinstance(item.get("sceneItemId"), int):
+                planned[scene] = {"do": "enable", "scene": scene, "item": item["sceneItemId"],
+                                  "text": f"„{MIXER_SOURCE}“ in „{scene}“ einblenden (die Seite blendet selbst aus)"}
             continue
         if scene in nested and scene not in on_air:
             planned[scene] = {"do": "skip", "scene": scene,
@@ -111,10 +116,10 @@ def plan(obs: Callable, port: int, on_air: Iterable[str] = ()) -> dict:
         has[scene] = True
         if not created:
             planned[scene] = {"do": "create", "scene": scene,
-                              "text": f"Browserquelle „{MIXER_SOURCE}“ ({url}, {WIDTH}×{HEIGHT}) anlegen, ausgeblendet in „{scene}“"}
+                              "text": f"Browserquelle „{MIXER_SOURCE}“ ({url}, {WIDTH}×{HEIGHT}) anlegen, in „{scene}“"}
             created = True
         else:
-            planned[scene] = {"do": "add", "scene": scene, "text": f"„{MIXER_SOURCE}“ ausgeblendet zu „{scene}“ hinzufügen"}
+            planned[scene] = {"do": "add", "scene": scene, "text": f"„{MIXER_SOURCE}“ zu „{scene}“ hinzufügen"}
     # Carried out in the planned order (the source is created first), listed as OBS lists the scenes.
     work = [planned[scene] for scene in order if scene in planned and planned[scene]["do"] != "skip"]
     notes = [planned[scene] for scene in scenes if scene in planned and planned[scene]["do"] == "skip"]
@@ -137,10 +142,13 @@ def apply(obs: Callable, port: int, confirmed: str, on_air: Iterable[str] = ()) 
                                            "overlay": True}), step)
         elif step["do"] == "create":
             _must(obs("CreateInput", {"sceneName": step["scene"], "inputName": MIXER_SOURCE, "inputKind": BROWSER_KIND,
-                                      "inputSettings": browser_settings(port), "sceneItemEnabled": False}), step)
+                                      "inputSettings": browser_settings(port), "sceneItemEnabled": True}), step)
         elif step["do"] == "add":
             _must(obs("CreateSceneItem", {"sceneName": step["scene"], "sourceName": MIXER_SOURCE,
-                                          "sceneItemEnabled": False}), step)
+                                          "sceneItemEnabled": True}), step)
+        elif step["do"] == "enable":
+            _must(obs("SetSceneItemEnabled", {"sceneName": step["scene"], "sceneItemId": step["item"],
+                                              "sceneItemEnabled": True}), step)
     return done
 
 

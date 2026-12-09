@@ -400,24 +400,22 @@ OBS is red, one in the preview (studio mode) green. The page asks
 second, and while OBS does not answer no key is coloured and OBS is asked
 only every 5 s.
 
-"Bibeltext live" (`native-obs-bible-live`, catalog v14) shows or hides the
-Bible text (`@bibel`: our overlay "Bibel (Mixer)", or "BibleShow" while no
-translation is installed, see "Bibel") in whatever OBS scene is on air; it
-never cuts. The text follows the scene: the key switches the source in
-every scene that holds it, so a cut while it shows keeps it on air, and
-hiding clears it everywhere. Showing is refused with a reason when the
-scene on air has no such source ("„PC2“ hat keine Quelle „Bibel (Mixer)“
-(Bibel → OBS einrichten)"). While the text shows, the projector is hidden;
-hiding the text brings the projector back (Companion ran its "Beamer hide"
-script on every press). The key is red while the text shows in the scene
-on air (`overlays` in `GET /obs/status`: scene `@live`, with `live_scene`).
-It replaces "Bibel Cam1 Beamer" / "Bibel Cam2 Beamer" (Companion page 7):
-their IDs `native-obs-bible-cam1` / `-cam2` stay as aliases
-(`BUTTON_ALIASES`), so Companion buttons, program rows and shortcuts that
-press them run the one key. The v14 migration puts the one key where the
-first old key was (with the label the user gave it); an old key the user
-renamed or moved stays as an own key running it; old keys the user deleted
-bring nothing back.
+**Bibel** (catalog v15; text and outputs: see "Bibel"): "Bibel ein/aus"
+(`native-bible-toggle`, type `bible-toggle`) shows the last chosen passage on
+every active **output** of the Bibel settings (OBS and/or monitors of
+display-agent PCs) or hides it; it is red while the text is on air (`bible`
+in `GET /obs/status`, `{"on_air", "obs"}`). "Bibel ◀" / "Bibel ▶"
+(`native-bible-prev` / `native-bible-next`, type `bible-page`, delta -1 / +1)
+turn the page. Nothing is switched in OBS (the overlay source stays enabled
+in every scene), so it works in studio mode, and the projector is no longer
+hidden. The old IDs `native-obs-bible-live`, `native-obs-bible-cam1` and
+`native-obs-bible-cam2` ("Bibel Cam1/Cam2 Beamer", Companion page 7) stay as
+aliases (`_V15_ALIASES`, `BUTTON_ALIASES`): Companion buttons, program rows and
+shortcuts that press them run "Bibel ein/aus". The v15 migration turns the old
+key into "Bibel ein/aus" where it stood (with the label the user gave it); an
+old key the user renamed or moved stays as an own key running it; old keys the
+user deleted bring nothing back. There is no Bible key in the camera section
+any more.
 
 The service keeps ONE WebSocket connection to OBS open (`app/obs_client.py`)
 for every key, program row, camera sequence and status query; OBS no longer
@@ -471,22 +469,25 @@ The connection closes when the service stops.
 | PUT/DELETE | `/shortcuts/{id}` | edit / delete (program rows keep what they loaded from it) |
 | POST | `/shortcuts/{id}/duplicate`, `/shortcuts/{id}/play` | copy ("… (Kopie)") / run now |
 | GET  | `/program/obs-scenes` | OBS's scenes for a row's OBS scene (503 if OBS is not reachable) |
-| GET  | `/program/status` | `current_id` (started last today), `next_id` (hidden rows skipped), `live_seconds` (how long the current row runs; `null` without a start today), `weiter` (what the next Weiter does: `step` `slide`/`blank`/`row`/`end` and `key`) |
+| GET  | `/program/status` | `current_id` (started last today), `next_id` (hidden rows skipped), `live_seconds` (how long the current row runs; `null` without a start today), `weiter` (what the next Weiter does: `step` `slide`/`blank`/`page`/`hide`/`row`/`end` and `key`; `page` adds `page`, `page_count`; key `bible:<row>:<version>:<page>`) |
 | GET  | `/bible/status` | translation, settings, overlay source in use, hint, live state |
-| PUT  | `/bible/settings` | `{translation, overlay: mixer\|bibleshow, layout: lower\|full, numbers}` |
-| GET  | `/bible/lookup?ref=...` | preview: the pages of a reference (nothing goes live) |
-| POST | `/bible/show` | `{"ref": "Joh 3,16-18"}`: live at its first page |
+| PUT  | `/bible/settings` | `{translation, overlay: mixer\|bibleshow, outputs, numbers}`; `outputs`: `[{"kind": "obs", "mode": "lower"\|"full"}, {"kind": "screen", "ip", "monitor": 1-5, "mode"}]` (`layout` from older pages: the OBS output's form) |
+| GET  | `/bible/lookup?ref=...` | only checks a reference: its pages (nothing goes live) |
+| POST | `/bible/show` | `{"ref": "Joh 3,16-18"}`: shown at once on every active output, at its first page (409 no output on, 503 no output reached) |
+| POST | `/bible/toggle` | "Bibel ein/aus": show the last chosen passage or hide it |
+| POST | `/bible/output` | `{"key": "obs"\|"<ip>:<monitor>", "on": bool}`: switch one output on/off for the moment (not saved; `off` in `/bible/live`) |
 | POST | `/bible/page` | `{"delta": 1}` / `{"delta": -1}` / `{"index": n}` |
-| POST | `/bible/clear` | no passage (the overlay is empty) |
-| GET  | `/bible/live?after=<version>` | live page; with `after` waits (up to 8 s) for a change (the overlay page) |
+| POST | `/bible/clear` | no passage; off on every output |
+| POST | `/bible/hide` | off on every output, the passage stays (✕ Ausblenden; the stop next to a row's verse keys) |
+| GET  | `/bible/live?after=<version>` | live page (`on_air`, `obs`, `off`, `recent`, `targets`); with `after` waits (up to 8 s) for a change (the overlay page) |
 | GET  | `/bible/translations` | installed translations (by name; Schlachter 2000 is the default) |
 | POST | `/bible/translations/import?filename=[&id=&name=&abbreviation=&license=]` | the file as body: .json or a .zip of them (all installed), or .zip/.usfm/.xml/.txt text with `id`; only from the service PC (403 otherwise) |
 | DELETE | `/bible/translations/{id}` | remove a translation (only from the service PC) |
 | GET  | `/bible/obs-setup` | what "OBS einrichten" would do (nothing changes) |
-| POST | `/bible/obs-setup` | create / repair the browser source "Bibel (Mixer)", hidden, in every scene |
+| POST | `/bible/obs-setup` | create / repair the browser source "Bibel (Mixer)", enabled, in every scene (enables hidden ones) |
 | GET  | `/bible/books` | the book picker: books of the translation in use (`code`, `name`, `short`, `genre`, `testament`, `verses` per chapter) |
-| POST | `/program/items/{item_id}/bible/show` | `{"reference": "Johannes 3,16"}`: live, and on the row's Bibeltext keys |
-| POST | `/program/next` | Weiter: in the running row's song (on screen) its next slide, after the last one black; otherwise start the next row (409 `program finished` at the end). If no song window answers, the next row (`weiter.song_down`). `{"expected_step": key}` (from `/program/status` `weiter`) or `{"expected_next_id": id}`: 409 `program moved on` if that already happened |
+| POST | `/program/items/{item_id}/bible/show` | `{"reference": "Johannes 3,16"}`: shown at once on every active output; `outputs` / `warning` say what did not follow |
+| POST | `/program/next` | Weiter: in the running row's song (on screen) its next slide, after the last one black, then the running row's Bible text (next page, after the last one hide; a Bible text shown by hand does not hold Weiter); otherwise start the next row (409 `program finished` at the end). If no song window answers, the next row (`weiter.song_down`). `{"expected_step": key}` (from `/program/status` `weiter`) or `{"expected_next_id": id}`: 409 `program moved on` if that already happened |
 | POST | `/program/reset` | forget all start times and delays |
 | GET  | `/groups` | list all groups and their channels |
 | POST | `/groups` | create group `{name, channels}` |
@@ -690,13 +691,12 @@ Eine gehaltene Pfeiltaste wiederholt ihre Richtung jede Sekunde; kommt 3 s
 lang weder Wiederholung noch Stop an (z. B. WLAN weg), stoppt der Dienst die
 Kamera selbst.
 
-Rechts daneben steht **Cam N Live**, unter den Kameras einmal **Bibeltext
-live** (der Bibeltext in der Szene, die gerade live ist): dieselben Tasten
-wie in der Steuerung (`native-obs-camN-live`, `native-obs-bible-live`,
+Rechts daneben steht **Cam N Live**: dieselben Tasten
+wie in der Steuerung (`native-obs-camN-live`,
 gedrückt über `POST /companion/buttons/{id}/press`) mit denselben Farben aus
-`GET /obs/status` (rot = live bzw. Bibeltext in der Live-Szene, grün = in
+`GET /obs/status` (rot = live, grün = in
 der Vorschau). Eine Taste, die aus der Steuerung entfernt wurde, fehlt auch
-hier. In einer schmalen Kachel steht Cam N Live unter den Pfeiltasten.
+hier. Einen Bibel-Schlüssel gibt es in diesem Bereich nicht mehr. In einer schmalen Kachel steht Cam N Live unter den Pfeiltasten.
 
 Jede Preset-Taste zeigt ihre Nummer vor dem Namen („3 · Kanzel“), ebenso die
 Preset-Auswahl der Programmzeilen. Rechts neben „Presets“ fährt
@@ -763,19 +763,40 @@ desktop_display:
 Weitere Profile erhalten eigene IDs und Ziel-IPs.
 
 **Art der Taste:** Oben im Profilfenster wird gewählt, was die Taste ist:
-**Datei / Link** (der Pfad wie unten), **Mission Spotlight**, **Uhr** oder
-**Bibeltext**. Die drei besonderen Arten haben kein Pfadfeld; es bleiben
-Ziel-PC, Monitor, Vollbild (und, außer beim Bibeltext, die Position). Gespeichert
+**Datei / Link** (der Pfad wie unten), **Mission Spotlight** oder **Uhr**. Die
+beiden besonderen Arten haben kein Pfadfeld; es bleiben
+Ziel-PC, Monitor, Vollbild und Position. Gespeichert
 werden sie in den Feldern, die `config.yaml` schon immer hatte
-(`app/profile_kind.py`, `type_of` / `type_fields`): Uhr als `path: "clock:"`,
-Bibeltext als `path: "bible:"` (beide `kind: image`), Mission Spotlight als
+(`app/profile_kind.py`, `type_of` / `type_fields`): Uhr als `path: "clock:"`
+(`kind: image`), Mission Spotlight als
 `mission_spotlight: true`. `GET /desktop/profiles` nennt die Art als `type`
-(`path`, `spotlight`, `clock`, `bible`); beim Speichern schickt die Seite
+(`path`, `spotlight`, `clock`); beim Speichern schickt die Seite
 `type` und nur bei `path` einen Pfad (Pfad, `kind` oder `mission_spotlight`
-zu einer besonderen Art: 400; `clock:` / `bible:` / Spotlight als Datei: 400).
+zu einer besonderen Art: 400; `clock:` / Spotlight als Datei: 400).
 Eine Seite ohne `type` (ältere Seite im Cache) speichert wie bisher. An den
-Display-Agenten geht nichts Neues: `bible:` nie (die Seite geht an `/song`),
-Uhr und Spotlight wie bisher.
+Display-Agenten geht nichts Neues: Uhr und Spotlight wie bisher.
+
+Die frühere Art **Bibeltext** (`path: "bible:"`) ist entfallen: Beim Start des
+Dienstes werden vorhandene Bibeltext-Tasten zu Bibel-Ausgaben (ihr PC, ihre
+Monitore, Vollbild); ihre Schritte in Programmzeilen werden zum Schritt
+„Bibeltext“ (`@bible`). Gelöscht wird eine Taste erst, wenn ihre Ausgaben
+gespeichert sind und ihr ganzer Eintrag in `bibeltext_keys_backup.json` neben
+`config.yaml` steht (Logzeile „Bibeltext key X deleted (backup in …)“);
+sonst bleibt sie, das Log sagt warum, und der nächste Start versucht es
+wieder. Ein Schritt einer gelöschten Bibeltext-Taste in einer alten
+Programmdatei (gefunden über ihre ID oder ihren Namen in der Sicherung) wird
+beim Import ebenfalls „Bibeltext“. Eine neue anlegen: 400; eine alte drücken
+oder schließen: 410.
+
+Bibel-Fenster, die ein Neustart auf Anzeige-PCs offen gelassen hat
+(`bible_screens.json`), schließt der Dienst beim nächsten Start (best effort).
+Zeigen, Blättern, Ausblenden und das Abschalten einer Ausgabe laufen einzeln
+nacheinander; OBS und die PCs werden dabei gleichzeitig angesprochen, jedes
+mit eigener Zeitgrenze, so hält ein hängendes OBS die Monitore nicht auf. Ein
+Agent ohne das Feature `bible` (älterer Display Service) bekommt den Text im
+Liedfenster; eine Ablehnung eines aktuellen Agenten ist ein Fehler, kein
+Rückfall. In „Zuletzt gezeigt“ steht nur, was mindestens eine Ausgabe
+erreicht hat.
 
 `kind` ist `image`,
 `program`, `file` oder `audio`. Im Profilfenster wird die Art nicht mehr
@@ -1315,14 +1336,56 @@ Varianten (Umlaute auch als ae/oe/ue). Unklares wird mit Grund abgelehnt
 gleich lang; geteilt wird zwischen Versen, ein zu langer Vers nach einem Satz.
 Jede Seite trägt ihre Verse als Titel („Psalm 23,3–4 · 2/4“).
 
-**Bereich Bibel:** Stelle eintippen oder darunter auswählen; die Vorschau
-links zeigt sie genau so, wie OBS sie zeigt (oder den Grund, warum sie nicht
-geht). **Live** (oder Enter) schaltet sie live, **◀ Zurück / Weiter ▶** und
-die Seitentasten blättern, **Bibeltext live** blendet sie in der Szene ein,
-die gerade live ist (und wieder aus; rot, solange sie dort zu sehen ist),
-**Leeren** nimmt die Stelle weg. Darüber die Stellen des laufenden
-Programmpunkts und die zuletzt gezeigten. Mehrere iPads und PCs sehen
-dasselbe sofort (Long-Poll auf `GET /bible/live`).
+**Ausgaben** (**Einstellungen… → Ausgaben**, `outputs` in
+`bible_settings.json`, `app/bible/outputs.py`): wo der Text erscheint, wenn
+er live ist. **OBS (Stream)** und die **Monitore 1–5** eines gewählten
+**Anzeige-PCs** (Ziel-PCs) haben je **Aus / Bauchbinde / Vollbild**; OBS ist
+eine Ausgabe wie ein Monitor. Bauchbinde oder Vollbild wird nur hier je
+Ausgabe gewählt. Ältere Einstellungen werden beim Start zur
+Ausgabe OBS in ihrer bisherigen Form („Form“ gibt es nicht mehr). Ein anderer
+Anzeige-PC übernimmt die gewählten Monitore; ändert sich die IP eines
+Ziel-PCs, ziehen seine Monitore mit. **Antippen ist live**: jede angetippte
+Stelle (siehe „Bereich Bibel“), die Bibelvers-Tasten eines Programmpunkts und
+`@bible` zeigen die Stelle sofort auf **allen** aktiven Ausgaben
+gleichzeitig und ersetzen die gezeigte; Blättern, eine neue Stelle und
+Ausblenden folgen überall. Jede
+Ausgabe für sich (best effort): Ist OBS nicht eingerichtet oder ein PC aus,
+zeigen die anderen den Text trotzdem, und die Meldung nennt, was nicht
+folgte (`outputs`, `warning`); nur wenn keine Ausgabe ihn zeigt, wird
+abgelehnt (`POST /bible/show`: 409 keine Ausgabe an, 503 keine Ausgabe
+erreicht). Die Seitengröße richtet sich nach den Ausgaben (eine
+Bauchbinde dabei: Bauchbinden-Seiten, auch im Vollbild), damit alle immer
+dieselben Verse zeigen. Der Beamer wird beim Einblenden nicht mehr
+verborgen (`hide_beamer_while_shown` gibt es nicht mehr).
+
+Auf dem PC bekommt jeder Monitor ein eigenes Fenster des Agenten
+(`POST /bible`, ein Aufruf je PC mit allen Monitoren; das Liedfenster bleibt
+unberührt). Die Monitore zeigen den Look des Overlays (Serifenschrift,
+farbige Versnummern, **Bauchbinde** als Band über das untere Drittel über
+dem, was der Monitor zeigt, oder Vollbild), vom Agenten mit Tk gezeichnet
+(`_draw_bible` in `desktop_agent/show_image_agent.py`). Der Aufruf nimmt
+`{"action": "show", "screens": [{"monitor", "band"}], "page": {label, part,
+parts, translation, numbers, more, verses: [{n, text, cont}]}}` oder
+`{"action": "hide"}`. Die nächste Seite wird in die offenen
+Fenster gezeichnet (kein Flackern). Ein Agent von vor dieser Version kennt
+`/bible` nicht (404/400): er zeigt die Seite im Liedfenster im Vollbild auf
+einem Monitor (dem ersten Vollbild-Monitor), und die Meldung („Display Service
+zu alt…“) sagt, ihn über UPDATE zu aktualisieren. Der Agent nennt `bible` in
+`features` (`/info`).
+
+**Bereich Bibel:** **Antippen ist live.** Es gibt keine Vorschau, kein „Live“,
+kein „Leeren“ und keine Taste „Bibeltext live“ mehr: eine angetippte Stelle
+steht sofort auf allen aktiven Ausgaben (OBS und die Monitore aus
+**Einstellungen → Ausgaben**) und ersetzt die gezeigte. Das gilt für die
+Stellen des laufenden Programmpunkts (große Tasten oben, „Programmpunkt“), die
+zuletzt gezeigten („Zuletzt gezeigt“, `recent` in `GET /bible/live`, bis zu 8),
+einen Vers in der Auswahl (siehe unten) und eine eingetippte Stelle mit Enter.
+Oben im Bereich steht die **Live-Leiste**: groß, was gerade auf Sendung ist
+(„Johannes 3,16–18 · Seite 1/2“), **◀ ▶** zum Blättern und **✕ Ausblenden**;
+steht nichts im Bild, steht dort grau „Kein Bibeltext“. Je Ausgabe ein Chip
+(OBS, „PC-Name · Monitor n“) schaltet diese Ausgabe für den Moment ein oder
+aus (`POST /bible/output`, nicht gespeichert; `off` in `GET /bible/live`).
+Mehrere iPads und PCs sehen dasselbe sofort (Long-Poll auf `GET /bible/live`).
 
 **Auswahl wie in BibleShow** (unter der Eingabe): erst alle Bücher der
 gewählten Übersetzung als Tasten mit Lutherkürzel (1Mo, Joh, 1Kor …; der
@@ -1330,19 +1393,20 @@ volle Name steht im Tooltip und für Screenreader), farbig nach Art (Gesetz,
 Geschichte, Poesie, große und kleine Propheten, Evangelien,
 Apostelgeschichte, Paulusbriefe, allgemeine Briefe, Offenbarung), Altes und
 Neues Testament getrennt; dann die Kapitel, dann die Verse (Zahlen aus der
-Übersetzung, `GET /bible/books`). Ein Vers antippen wählt ihn, ein zweiter
-Vers macht den Bereich dazwischen (in beliebiger Reihenfolge), der nächste
-Tipp fängt neu an; **Ganzes Kapitel** nimmt das Kapitel. Die Wahl steht
-sofort im Eingabefeld („Johannes 3,16-18“) mit Vorschau; **Live** daneben
-schaltet sie live. Zurück-Taste und Pfad („Bücher › Johannes › 3 › 16–18“)
+Übersetzung, `GET /bible/books`). Ein Vers antippen zeigt ihn sofort, ein
+zweiter Vers macht daraus den Bereich dazwischen (16 → 16–18, in beliebiger
+Reihenfolge), der nächste Tipp fängt neu an; **Ganzes Kapitel** zeigt das
+Kapitel. Die Wahl steht im Eingabefeld („Johannes 3,16-18“). Zurück-Taste und
+Pfad („Bücher › Johannes › 3 › 16–18“)
 führen zurück; ein Buch mit einem Kapitel (Judas …) geht gleich zu den
 Versen. Ohne Übersetzung (BibleShow) fehlt die Auswahl.
 
 **OBS:** **Einstellungen… → OBS einrichten…** zeigt zuerst, was angelegt
 wird, und legt es erst nach **Jetzt einrichten** an: die Browserquelle
 „Bibel (Mixer)“ (`http://127.0.0.1:<port>/overlay/bible.html`, 1920 × 1080),
-ausgeblendet in **jeder Szene** (eine neue Szene bietet die nächste Prüfung
-an). Eine Quelle mit falscher Adresse wird korrigiert. Jede Szene bekommt
+**eingeblendet** in **jeder Szene** (eine neue Szene bietet die nächste
+Prüfung an); eine ausgeblendete Quelle wird eingeblendet (Schritt „enable“).
+Eine Quelle mit falscher Adresse wird korrigiert. Jede Szene bekommt
 ihre eigene Zeile derselben Quelle (keine verschachtelte „Bibel“-Szene): so
 bleibt der Aufbau der Szenen unverändert, eine Szene lässt sich in OBS von
 Hand ausnehmen, und eine bestehende Einrichtung (Cam 1, Cam 2) bekommt nur
@@ -1350,36 +1414,52 @@ die übrigen Szenen dazu. Ausgelassen (im Plan als Hinweis) werden
 Hilfsszenen, die nur in anderen Szenen stecken und von keiner Taste live
 geschaltet werden (z. B. „Preview Scene“), und Szenen, die den Text schon
 über eine verschachtelte Szene zeigen, damit er nie doppelt oder verkleinert
-erscheint. „Bibeltext live“ blendet dann diese Quelle in der Live-Szene und
-allen anderen ein, so bleibt der Text bei jedem Schnitt (auch in OBS von
-Hand) stehen, bis er ausgeblendet wird; ohne gewählte Stelle lehnt die Taste
-ab („Erst eine Bibelstelle wählen“), damit nie eine leere Bauchbinde auf
-Sendung geht. Steckt eine Kamera-Szene verkleinert in einer anderen
+erscheint. Die Quelle bleibt **immer eingeblendet**; die Overlay-Seite ist
+durchsichtig, solange nichts gezeigt wird (`obs` false in `GET /bible/live`).
+Beim Zeigen und Ausblenden wird in OBS nichts geschaltet, deshalb geht es auch
+im Studio-Modus (der frühere Schalter änderte nur die Vorschau-Kopie der Szene:
+der Fehler „Bibeltext live nur in der Vorschau“). Zeilen, die der alte
+Schalter ausgeblendet hatte, blendet der Dienst beim ersten Einblenden einmal
+ein (Flag `obs_items_on` in `bible_settings.json`, mit Logzeile). Weil die
+Quelle immer an ist, lädt der Dienst sie einmal je OBS-Verbindung neu
+(`PressInputPropertiesButton` „refreshnocache“): sobald OBS zum ersten Mal
+(oder nach einem Ausfall wieder) antwortet und vor dem ersten Zeigen. So
+erholt sich eine Seite, die nicht laden konnte, weil OBS vor dem Dienst
+gestartet ist (PC-Start). Die Seite selbst versucht es bei jedem Fehler
+weiter und bleibt dabei durchsichtig; ist der Dienst länger als 20 s weg,
+nimmt sie den Text vom Bild. Steckt eine
+Kamera-Szene verkleinert in einer anderen
 (Bild-in-Bild), zeigt sie den Text dort verkleinert mit: dann die Quelle in
-dieser Szene in OBS von Hand entfernen. Mit BibleShow (ohne Übersetzung oder in den
-Einstellungen gewählt) arbeitet die Taste genauso mit der Quelle
-„BibleShow“; die steckt meist nur in Cam 1 und Cam 2, in einer anderen
-Live-Szene lehnt die Taste deshalb mit Grund ab (OBS einrichten legt nur
-„Bibel (Mixer)“ an). In den Einstellungen lässt sich auch
-BibleShow wieder wählen, die Form (Bauchbinde / ganzes Bild) und die
+dieser Szene in OBS von Hand entfernen. Nur im BibleShow-Modus (ohne
+Übersetzung oder in den Einstellungen gewählt, „bibleshow“) schaltet der Dienst
+weiter die Quelle „BibleShow“ in der Szene auf Sendung ein und aus; die steckt
+meist nur in Cam 1 und Cam 2, in einer anderen Live-Szene wird deshalb mit
+Grund abgelehnt (OBS einrichten legt nur „Bibel (Mixer)“ an). Diese Quelle
+kann nicht wie unsere immer an bleiben: sie nimmt das Fenster von BibleShow
+auf, das der Dienst nicht zeichnet und das leer nicht durchsichtig ist. Im
+Studio-Modus erreicht das Umschalten deshalb erst mit dem nächsten Übergang
+das Programmbild; mit einer installierten Übersetzung gilt das nicht. In den
+Einstellungen lässt sich auch
+BibleShow wieder wählen (dann nur OBS, ohne die Monitore) und die
 Versnummern.
 
 **Im Programm:** Ein Programmpunkt hat das Feld **Bibelverse** (eine Stelle
 pro Zeile oder mit `;`, höchstens 20, je höchstens 120 Zeichen). Beim Start
-des Punkts wird die Stelle live (erste Seite), und jede **Bibeltext**-Taste
-des Punkts (Art „Bibeltext“) zeigt dieselbe Seite im Liedtext-Fenster des
-Agenten (Aussehen der Lieder) auf ihrem PC und Monitor; Blättern und Leeren
-folgen dort. Bild-, Datei- und Audio-Tasten zeigen bzw. spielen ihre eigene
-Datei. Eine Bibeltext-Taste in einem Punkt ohne Stelle, oder von Hand
-gedrückt, zeigt die Stelle, die gerade live ist (ohne: abgelehnt, „Erst eine
-Bibelstelle wählen“), und folgt dann Blättern, einer neuen Stelle aus dem
-Bibel-Bereich und Leeren; ihr Stop blendet das Liedfenster aus, danach folgt
-sie nicht mehr. Ein Punkt ohne Stelle beendet das Folgen der Bibeltext-Tasten
-des vorigen Punkts. Der Desktop-Schritt **Bibel einblenden**
-(`@bible`) blendet die Einblendung ein wie „Bibeltext live“: in der Szene,
-die gerade auf Sendung ist, egal welche, ohne Schnitt (hat sie keine
-Bibel-Quelle: abgelehnt). Unter dem Feld steht pro Stelle eine Taste, die sie sofort live
-schaltet. Ein daraus gespeicherter Shortcut übernimmt die Stellen nicht.
+des Punkts wird die Stelle live (erste Seite) auf allen aktiven Ausgaben. Ein
+Punkt hat **einen** Bibel-Schritt, **Bibeltext** (`@bible`): er zeigt die
+Stelle auf allen Ausgaben, ohne Schnitt in OBS (hat OBS keine Bibel-Quelle:
+dort abgelehnt, die Monitore zeigen den Text trotzdem); in einem Punkt ohne
+Stelle zeigt er die Stelle, die gerade live ist. Bild-, Datei- und Audio-Tasten
+zeigen bzw. spielen ihre eigene Datei. Unter dem Feld steht pro Stelle eine
+Taste, die sie sofort live schaltet (auf allen Ausgaben), und daneben ein
+**Stop**, der den Bibeltext auf allen Ausgaben wieder ausblendet (OBS und die
+Monitore; die Stelle bleibt, `POST /bible/hide`). Mit Weiter blättert der
+laufende Punkt seinen Bibeltext durch (siehe „Weiter im Lied“). Ein daraus
+gespeicherter Shortcut übernimmt die Stellen nicht.
+
+Die frühere Action-Button-Art Bibeltext ist entfallen (siehe „Art der
+Taste“): Beim Start werden ihre Tasten zu Bibel-Ausgaben, die Schritte
+solcher Tasten in Punkten zu `@bible`, mit Logzeile.
 
 Die frühere Lower-Third-Textquelle je Desktop-Taste ist entfallen: ein
 Schritt `lower-third:<id>` wird beim Start, beim Speichern und beim Import zu
@@ -1541,20 +1621,26 @@ zweites Tippen „auf PLAY“ löst nie Schwarz oder Weiter aus.
 **Weiter im Lied**: Solange das Lied des laufenden Programmpunkts auf dem
 Bildschirm ist, tun das große **Weiter** oben im Programm, das Weiter der Leiste,
 Bild ab und `POST /program/next` (Companion, Fernbedienung) dasselbe: erst jede
-Folie, nach der letzten schwarz (das Liedfenster bleibt), erst der Druck danach
-startet den nächsten Programmpunkt. Die Taste und die Zeile „Als Nächstes“ sagen,
-was der nächste Druck tut („Nächste Folie“ mit Folie und erster Zeile,
-„Schwarz“, sonst der nächste Programmpunkt). Wer das Lied nicht ganz zeigen
+Folie, nach der letzten schwarz (das Liedfenster bleibt). Danach, solange der
+Bibeltext **des laufenden Programmpunkts** zu sehen ist, zeigt Weiter dessen
+nächste Seite („Nächste Seite“), nach der letzten blendet es ihn aus
+(„Ausblenden“); erst der Druck danach startet den nächsten Programmpunkt. Ein
+von Hand gezeigter Bibeltext (nicht der des Punkts) hält Weiter nicht auf. Die
+Taste und die Zeile „Als Nächstes“ sagen, was der nächste Druck tut („Nächste
+Folie“ mit Folie und erster Zeile, „Schwarz“, „Nächste Seite“, „Ausblenden“,
+sonst der nächste Programmpunkt). Wer das Lied nicht ganz zeigen
 will, drückt PLAY an einem anderen Punkt. Der Dienst entscheidet das (eine
-Stelle: `song_weiter` in `app/songs.py`); zwei Drücke gleichzeitig von zwei
-Geräten schalten nur einen Schritt weiter (`expected_step`).
+Stelle: `song_weiter` in `app/songs.py`, Bibel in `app/api/program.py`); zwei
+Drücke gleichzeitig von zwei Geräten schalten nur einen Schritt weiter
+(`expected_step`, bei der Bibel `bible:<Zeile>:<Version>:<Seite>`; der zweite
+Druck: 409 „program moved on“).
 
 Tastatur und Presenter (immer, solange die Seite offen ist; nicht beim Tippen in
 einem Feld oder bei offenem Dialog):
 
 | Taste | Wirkung |
 |---|---|
-| Bild ab | wie das große Weiter (im Lied des laufenden Programmpunkts: nächste Folie, dann schwarz, dann der nächste Punkt); ein von Hand gezeigtes Lied wird zuerst durchgeschaltet |
+| Bild ab | wie das große Weiter (im Lied des laufenden Programmpunkts: nächste Folie, dann schwarz; zeigt er seinen Bibeltext: nächste Seite, dann ausblenden; dann der nächste Punkt); ein von Hand gezeigtes Lied wird zuerst durchgeschaltet |
 | →, Leertaste | nur nächste Liedfolie, nie ein Programmpunkt (eine versehentlich gedrückte Taste schaltet so keine Mutegruppe) |
 | Bild auf, ← | vorige Folie (im Programm geht es nie zurück) |
 | B oder . | Bildschirm schwarz / wieder an (ohne Lied: Anzeige-PC schwarz / aus) |
