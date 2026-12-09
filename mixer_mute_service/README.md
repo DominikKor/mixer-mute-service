@@ -46,7 +46,9 @@ connection raises) and keeps its data in `local-test/` (ignored by git;
 delete it to start fresh). `--dead-shelly light-front` plays a room light circuit that
 is off the network (each call hangs for the 1 s connect timeout, then fails), `--shelly-delay 0.3` slows
 the other fake Shellys' answers, `--flaky-shelly light-left --flaky-rate 0.3`
-makes one miss a share of the calls (a Shelly on poor Wi-Fi).
+makes one miss a share of the calls (a Shelly on poor Wi-Fi), `--fake-cameras` adds two
+cameras when the data folder has none (10.255.0.x, not in the mixer LAN; no picture, PTZ
+keys and presets work against the fake VISCA).
 
 ## Web UI
 
@@ -446,7 +448,7 @@ The connection closes when the service stops.
 | PUT/DELETE | `/shortcuts/{id}` | edit / delete (program rows keep what they loaded from it) |
 | POST | `/shortcuts/{id}/duplicate`, `/shortcuts/{id}/play` | copy ("… (Kopie)") / run now |
 | GET  | `/program/obs-scenes` | OBS's scenes for a row's OBS scene (503 if OBS is not reachable) |
-| GET  | `/program/status` | `current_id` (started last today), `next_id` (hidden rows skipped), `live_seconds` (how long the current row runs; `null` without a start today) |
+| GET  | `/program/status` | `current_id` (started last today), `next_id` (hidden rows skipped), `live_seconds` (how long the current row runs; `null` without a start today), `weiter` (what the next Weiter does: `step` `slide`/`blank`/`row`/`end` and `key`) |
 | GET  | `/bible/status` | translation, settings, overlay source in use, hint, live state |
 | PUT  | `/bible/settings` | `{translation, overlay: mixer\|bibleshow, layout: lower\|full, numbers}` |
 | GET  | `/bible/lookup?ref=...` | preview: the pages of a reference (nothing goes live) |
@@ -461,7 +463,7 @@ The connection closes when the service stops.
 | POST | `/bible/obs-setup` | create / repair the browser source "Bibel (Mixer)", hidden, in every scene |
 | GET  | `/bible/books` | the book picker: books of the translation in use (`code`, `name`, `short`, `genre`, `testament`, `verses` per chapter) |
 | POST | `/program/items/{item_id}/bible/show` | `{"reference": "Johannes 3,16"}`: live, and on the row's Bibeltext keys |
-| POST | `/program/next` | start the next row (409 `program finished` at the end) |
+| POST | `/program/next` | Weiter: in the running row's song (on screen) its next slide, after the last one black; otherwise start the next row (409 `program finished` at the end). If no song window answers, the next row (`weiter.song_down`). `{"expected_step": key}` (from `/program/status` `weiter`) or `{"expected_next_id": id}`: 409 `program moved on` if that already happened |
 | POST | `/program/reset` | forget all start times and delays |
 | GET  | `/groups` | list all groups and their channels |
 | POST | `/groups` | create group `{name, channels}` |
@@ -1477,13 +1479,23 @@ Wird ein Programmpunkt hier mit PLAY gestartet, bleibt PLAY unter dem Finger
 deren Programm ganz hineinpasst), bleiben die Tasten der Leiste, die jetzt dort
 liegen, wo PLAY war, gelb markiert gesperrt, bis woanders getippt wird; ein
 zweites Tippen „auf PLAY“ löst nie Schwarz oder Weiter aus.
+**Weiter im Lied**: Solange das Lied des laufenden Programmpunkts auf dem
+Bildschirm ist, tun das große **Weiter** oben im Programm, das Weiter der Leiste,
+Bild ab und `POST /program/next` (Companion, Fernbedienung) dasselbe: erst jede
+Folie, nach der letzten schwarz (das Liedfenster bleibt), erst der Druck danach
+startet den nächsten Programmpunkt. Die Taste und die Zeile „Als Nächstes“ sagen,
+was der nächste Druck tut („Nächste Folie“ mit Folie und erster Zeile,
+„Schwarz“, sonst der nächste Programmpunkt). Wer das Lied nicht ganz zeigen
+will, drückt PLAY an einem anderen Punkt. Der Dienst entscheidet das (eine
+Stelle: `song_weiter` in `app/songs.py`); zwei Drücke gleichzeitig von zwei
+Geräten schalten nur einen Schritt weiter (`expected_step`).
 
 Tastatur und Presenter (immer, solange die Seite offen ist; nicht beim Tippen in
 einem Feld oder bei offenem Dialog):
 
 | Taste | Wirkung |
 |---|---|
-| Bild ab | nächste Folie des Lieds; ist das Lied durch (schwarz nach der letzten Folie) oder läuft keins: nächster Programmpunkt |
+| Bild ab | wie das große Weiter (im Lied des laufenden Programmpunkts: nächste Folie, dann schwarz, dann der nächste Punkt); ein von Hand gezeigtes Lied wird zuerst durchgeschaltet |
 | →, Leertaste | nur nächste Liedfolie, nie ein Programmpunkt (eine versehentlich gedrückte Taste schaltet so keine Mutegruppe) |
 | Bild auf, ← | vorige Folie (im Programm geht es nie zurück) |
 | B oder . | Bildschirm schwarz / wieder an (ohne Lied: Anzeige-PC schwarz / aus) |
@@ -1599,6 +1611,49 @@ Dienstplan sowie eine Ablauf-PDF-Vorlage enthalten.
 | GET | `/program/pdf` | letzter Import (`songs`, `points`, `date`) oder `null` |
 | GET | `/program/planner` | verfügbare Daten und kommender Samstag |
 | POST | `/program/planner?day=YYYY-MM-DD` | ausgewählten PrivatePlanner-Ablauf als letzten Import speichern |
+
+## PDF für Mikrohelfer
+
+**Programm → ⋮ → PDF für Mikrohelfer** öffnet das Programm als eine A4-Seite
+(Hochformat) in einem neuen Tab, zum Drucken oder Teilen (iPad und Desktop). Der
+Dienst schreibt das PDF selbst (`app/mic_sheet.py`, Standardschrift Helvetica,
+ohne zusätzliches Paket) und liest dafür nur Programm, Gruppen und Konfiguration;
+**ans Pult geht nichts**.
+
+Pro Programmpunkt, in Programmreihenfolge: Zeit, Titel (mit Lied die Nummer wie
+im Programm: `GHS 440 · Titel`), Person, Mutegruppe mit den Mikrofonen
+(`Nummer Name`, ohne bekannten Namen nur die Nummer) und die Änderung zum
+vorherigen Punkt der Liste: **NEU** (schwarzes Feld) = einschalten / ausgeben,
+**AUS** (umrandet) = nicht mehr gebraucht. Ein Punkt ohne Mutegruppe lässt die
+Mutes, wie sie sind („bleibt“). Ohne exklusives Unmute
+(`exclusive_group_unmute: false`) bleiben die Kanäle der vorigen Gruppe offen.
+
+Weggelassen werden:
+- Punkte mit „Ankündigung“ im Titel (auch „Ankündigungen“, Groß/klein egal) –
+  ihre Mutegruppe zählt aber für das, was danach offen ist; ausgeblendete Punkte
+  („Weiter“ überspringt sie) ganz;
+- OBS, Kameras, Licht, Desktop-Schritte und Bibel-Einblendungen.
+
+Als Mikrofon zählen nur Eingänge (1…`max_channels`), außer:
+- Busse (Echo/FX, Monitor, Main L/R): alles über `max_channels`;
+- Kanäle mit **immer an**;
+- die `mixer_channels` der Audio-Desktop-Tasten (Musik, Playback);
+- Eingänge, deren Name ein Zuspieler-, Effekt- oder Monitor-Wort enthält (ganzes
+  Wort, Ziffern trennen): `PC`, `USB`, `AUX`, `Laptop`, `Handy`, `Tablet`,
+  `iPad`, `Bluetooth`, `BT`, `CD`, `Playback`, `Zuspiel(er)`, `Musik`, `Media`,
+  `Stream`, `Stereo`, `Echo`, `Hall`, `Reverb`, `FX`, `Effekt`, `Delay`,
+  `Monitor`, `Return`, `Main`, `Summe`, `Master` (z. B. `PC1`, `USB`,
+  `Ear Monitor`). Die Liste steht in `_NOT_MIC_WORDS`.
+
+Kopf: Datum (das des importierten Gottesdienstablaufs, wenn es zwischen gestern
+und in einer Woche liegt, sonst heute), Fuß: Druckzeit. Die Schrift ist so groß
+wie möglich (10,5 bis 7,5 pt); wird es eng, steht die Person hinter dem Titel und
+NEU/AUS in einer Zeile. Passt es auch bei 7,5 pt nicht, geht es auf einer zweiten
+Seite weiter (kleiner wird es nicht).
+
+| Methode | Pfad | |
+|---|---|---|
+| GET | `/program/mic-sheet.pdf` | das PDF (`inline`, `Cache-Control: no-store`) |
 
 ## Licht
 

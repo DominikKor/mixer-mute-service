@@ -4,7 +4,9 @@ Left: only the Programm, always open; right: every other section, one under
 the other, in an order the user sets with "Anordnen" (▲ ▼ only). The pure
 functions run in quickjs: the order from saved prefs (also every earlier
 format: gallery, rows, order), moving up and down, which sections stay put
-in the page, and the scroll-spy of the jump bar. Skips the quickjs part
+in the page, and the scroll-spy of the jump bar; on a small fake DOM the
+jump (opening a folded section), "Standard", the stage's return and the
+jump key letting go. Skips the quickjs part
 without quickjs; with REQUIRE_TK=1 (CI) a missing quickjs is an error.
 """
 
@@ -143,6 +145,141 @@ class SectionOrderTests(unittest.TestCase):
         self.assertIsNone(self.spy([], 0, height=0))
 
 
+# A few DOM nodes, just enough for the functions below: children, moves,
+# classes, a box for getBoundingClientRect.
+FAKE_DOM = """
+class El {
+  constructor(id, section = null) {
+    this.id = id; this.dataset = section ? { section } : {}; this.children = []; this.parentNode = null;
+    this.style = {}; this.classes = new Set(); this.isConnected = true; this.rect = { top: 0, height: 0 };
+    const self = this;
+    this.classList = { add: c => self.classes.add(c), remove: c => self.classes.delete(c),
+                       contains: c => self.classes.has(c) };
+  }
+  get nextSibling() {
+    if (!this.parentNode) return null;
+    const kids = this.parentNode.children;
+    return kids[kids.indexOf(this) + 1] || null;
+  }
+  insertBefore(node, before) {
+    if (node.parentNode) node.parentNode.children.splice(node.parentNode.children.indexOf(node), 1);
+    const at = before ? this.children.indexOf(before) : this.children.length;
+    this.children.splice(at, 0, node);
+    node.parentNode = this;
+  }
+  contains(node) { for (let n = node; n; n = n.parentNode) if (n === this) return true; return false; }
+  getBoundingClientRect() { return { top: this.rect.top, height: this.rect.height, bottom: this.rect.top + this.rect.height }; }
+}
+const NODES = {};
+function $(id) { return NODES[id] || (NODES[id] = new El(id)); }
+let PREFS = {};
+function loadUiPrefs() { return JSON.parse(JSON.stringify(PREFS)); }
+function saveUiPrefs(p) { PREFS = JSON.parse(JSON.stringify(p)); }
+let NOW = 0;
+const performance = { now: () => NOW };
+const CALLS = [];
+function names(parent) { return parent.children.map(el => el.dataset.section); }
+"""
+
+
+@unittest.skipIf(quickjs is None, "needs quickjs")
+class SectionBehaviourTests(unittest.TestCase):
+    """layout.js and stage.js functions as they are, on a fake DOM."""
+
+    REAL = (("layout.js", ("jumpToSection", "resetSectionOrder", "saveSectionOrder", "sectionHome",
+                           "sectionPanelsInOrder", "syncSectionJump", "sectionInView")),
+            ("stage.js", ("stagePlace", "placeStagePanels")))
+
+    def setUp(self):
+        parts = [FAKE_DOM]
+        layout = LAYOUT_JS.read_text(encoding="utf-8")
+        parts += [re.search(rf"const {name} = .*?;", layout).group(0)
+                  for name in ("SECTION_FIXED", "SECTION_SPY_LINE_PX", "SECTION_JUMP_MAX_MS", "SECTION_JUMP_LEAVE_PX")]
+        for file, functions in self.REAL:
+            source = (STATIC / "js" / file).read_text(encoding="utf-8")
+            parts += [re.search(rf"\nfunction {name}\(.*?\n\}}\n", source, re.S).group(0) for name in functions]
+        parts.append("""
+const STAGE = { on: false, order: [] };
+const SECTION_JUMP = { pinned: null, until: 0, raf: 0, quiet: 0, at: null };
+const SECTION_PANELS = {};
+let SECTION_DEFAULT_ORDER = ["desktop", "cameras", "channels"];
+let SECTION_ORDER = [...SECTION_DEFAULT_ORDER];
+for (const s of ["program", ...SECTION_DEFAULT_ORDER]) SECTION_PANELS[s] = new El(s + "-panel", s);
+function setSectionOpen(panel, open) { open ? panel.classList.add("open") : panel.classList.remove("open"); }
+function markSectionJump(section) { CALLS.push(["mark", section]); }
+function revealSection(section, smooth) { CALLS.push(["reveal", section, smooth]); }
+function sectionJumpQuiet() { CALLS.push(["quiet"]); }
+function applySectionOrder(before) { CALLS.push(["apply", before]); }
+function sectionScroller() { return $("sections-scroll"); }
+function resetStageChannels() {} function resetStageCompanion() {} function resetStageCameras() {}
+""")
+        self.js = quickjs.Context()
+        self.js.eval("\n".join(parts))
+
+    def call(self, expression):
+        return json.loads(self.js.eval(f"JSON.stringify({expression})"))
+
+    def test_jump_opens_a_folded_section_and_remembers_it(self):
+        self.js.eval('PREFS = { closed: { cameras: true, channels: true } }; jumpToSection("cameras")')
+        self.assertTrue(self.call('SECTION_PANELS.cameras.classList.contains("open")'))
+        self.assertEqual(self.call("PREFS.closed"), {"cameras": False, "channels": True})
+        self.assertEqual(self.call("SECTION_JUMP.pinned"), "cameras")
+        self.assertEqual(self.call("CALLS"), [["mark", "cameras"], ["reveal", "cameras", True], ["quiet"]])
+
+    def test_jump_does_nothing_on_stage(self):
+        self.js.eval('STAGE.on = true; PREFS = { closed: { cameras: true } }; jumpToSection("cameras")')
+        self.assertFalse(self.call('SECTION_PANELS.cameras.classList.contains("open")'))
+        self.assertEqual(self.call("CALLS"), [])
+
+    def test_standard_puts_back_the_built_in_order(self):
+        self.js.eval('SECTION_ORDER = ["channels", "desktop", "cameras"];'
+                     'PREFS = { sectionOrder: SECTION_ORDER, sectionRows: [["x"]], sectionPlaces: {}, sectionArrangement: {}, closed: { desktop: true } };'
+                     "resetSectionOrder()")
+        self.assertEqual(self.call("SECTION_ORDER"), ["desktop", "cameras", "channels"])
+        self.assertEqual(self.call("PREFS"), {"sectionOrder": ["desktop", "cameras", "channels"], "closed": {"desktop": True}})
+        self.assertEqual(self.call("CALLS"), [["apply", ["channels", "desktop", "cameras"]]])
+        self.assertFalse(self.call("SECTION_ORDER === SECTION_DEFAULT_ORDER"))   # a copy: moving cannot change the default
+
+    def test_stage_off_puts_every_section_back_in_its_column(self):
+        # On stage the panels are elsewhere (stage main, rail thumbs).
+        self.js.eval('SECTION_ORDER = ["channels", "desktop", "cameras"]; STAGE.order = sectionPanelsInOrder();'
+                     'for (const p of STAGE.order) { $("stage-main").insertBefore(p, null); p.inert = true; p.style.width = "9px"; }'
+                     "placeStagePanels()")
+        self.assertEqual(self.call('names($("col-program"))'), ["program"])
+        self.assertEqual(self.call('names($("sections-scroll"))'), ["channels", "desktop", "cameras"])
+        self.assertEqual(self.call('names($("stage-main"))'), [])
+        self.assertEqual(self.call("STAGE.order.map(p => [p.inert, p.style.width])"), [[False, ""]] * 4)
+
+    def spy_setup(self):
+        # A column of 300 px; desktop 0-200, cameras 200-1000, channels 1000-1100.
+        self.js.eval("""
+const box = $("sections-scroll"); box.scrollTop = 0; box.clientHeight = 300; box.scrollHeight = 1100;
+let top = 0;
+for (const [s, h] of [["desktop", 200], ["cameras", 800], ["channels", 100]]) {
+  const p = SECTION_PANELS[s]; box.insertBefore(p, null); p.rect = { top: 0, height: h }; p.at = top; top += h;
+}
+function place() { for (const s of SECTION_ORDER) SECTION_PANELS[s].rect.top = SECTION_PANELS[s].at - box.scrollTop; }
+function spyAt(y) { box.scrollTop = y; place(); CALLS.length = 0; syncSectionJump(); return CALLS[0][1]; }
+""")
+
+    def test_the_jumped_to_key_lets_go_once_the_column_scrolls_away(self):
+        self.spy_setup()
+        # Jumped to the last, short section: at the end, its key stays lit.
+        self.js.eval('SECTION_JUMP.pinned = "channels"; SECTION_JUMP.until = 0')
+        self.assertEqual(self.call("spyAt(800)"), "channels")
+        self.assertEqual(self.call("spyAt(790)"), "channels")   # a few pixels (a bounce) keep it
+        # Dragged up by the scroll bar (no wheel, no touch): the spy takes over,
+        # although the section is still in sight.
+        self.assertEqual(self.call("spyAt(760)"), "cameras")
+        self.assertIsNone(self.call("SECTION_JUMP.pinned"))
+
+    def test_during_the_jump_the_key_stays_lit(self):
+        self.spy_setup()
+        self.js.eval('SECTION_JUMP.pinned = "channels"; SECTION_JUMP.until = 5000; NOW = 100')
+        self.assertEqual(self.call("spyAt(300)"), "channels")   # still gliding past cameras
+        self.assertIsNone(self.call("SECTION_JUMP.at"))         # its end is not yet known
+
+
 class TwoColumnPageTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -177,6 +314,13 @@ class TwoColumnPageTests(unittest.TestCase):
         self.assertRegex(self.css, r"\.col-program \.program-table-wrap \{[^}]*flex: 1 1 auto[^}]*max-height: none")
         # Upright iPad: the two areas one above the other.
         self.assertRegex(self.css, r"@media \(max-width: 1099px\) \{\s*body:not\(\.stage-on\) \.page \{ grid-template-columns: minmax\(0, 1fr\); grid-template-rows:")
+
+    def test_nothing_sticks_out_sideways(self):
+        # 2 px wider content let the iPad wobble sideways (scrollWidth > clientWidth).
+        self.assertRegex(self.css, r"\.col-program \.program-table-wrap \{[^}]*margin: 0;")
+        menu = re.search(r"\n\.person-head button\.menu-btn \{([^}]*)\}", self.css).group(1)
+        self.assertRegex(menu, r"margin: 0 0 0 -?\d+px;")   # no negative right margin
+        self.assertRegex(self.css, r"\.person-head button\.menu-btn::after \{[^}]*inset: 0 -4px;")   # 36 + 8 = 44 px to tap
 
     def test_jump_keys_are_big_enough(self):
         rule = re.search(r"\nbutton\.jump-key \{([^}]*)\}", self.css).group(1)

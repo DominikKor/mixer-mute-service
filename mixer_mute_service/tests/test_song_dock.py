@@ -61,8 +61,9 @@ class SongDockWiringTest(unittest.TestCase):
         self.assertTrue(paths, "the dock sends nothing itself?")
         for path in paths:
             self.assertIn(("POST", path), routes, path)
-        # Stepping goes through songs.js (the same calls as the Liedanzeige keys).
-        for call in ("songPrev()", "songNext()", "songBlankToggle()", "songAction("):
+        # Stepping goes through songs.js (the same calls as the Liedanzeige keys);
+        # Weiter is the cue bar's (program.js, tests/test_ui_song_weiter.py).
+        for call in ("songPrev()", "programWeiterGo()", "songBlankToggle()", "songAction("):
             self.assertIn(call, DOCK_JS)
 
 
@@ -71,7 +72,7 @@ class SongDockWiringTest(unittest.TestCase):
         handler = DOCK_JS[DOCK_JS.index('const button = event.target.closest("[data-song-dock]");'):]
         guard = handler.index("songDockArmed(SONG_DOCK.armedAt, performance.now(), SONG_DOCK.guardMs)")
         self.assertLess(guard, handler.index("songAction("))
-        self.assertLess(guard, handler.index("songNext()"))
+        self.assertLess(guard, handler.index("programWeiterGo()"))
         # Armed when the drawer opens and when keys and "Zeigen" take turns.
         self.assertIn("armSongDock(cell);", function_body(DOCK_JS, "openSongDock"))
         self.assertIn("armSongDock(cell);", function_body(DOCK_JS, "renderSongDock"))
@@ -90,7 +91,7 @@ class SongDockWiringTest(unittest.TestCase):
         handler = DOCK_JS[DOCK_JS.index('const button = event.target.closest("[data-song-dock]");'):]
         shield = handler.index('button.classList.contains("sd-shield")')
         self.assertLess(shield, handler.index("songAction("))
-        self.assertLess(shield, handler.index("songNext()"))
+        self.assertLess(shield, handler.index("programWeiterGo()"))
         render = function_body(DOCK_JS, "renderSongDock")
         self.assertIn("shieldSongDock(kept ? null : at);", render)
         self.assertEqual(render.count("applySongDockShield(cell);"), 2)   # both states

@@ -33,11 +33,12 @@ const SECTION_FIXED = "program";        // the left column's section: never move
 const SECTION_SPY_LINE_PX = 96;         // a section is "in view" once its top is above this line
 const SECTION_JUMP_QUIET_MS = 400;      // a jump's smooth scroll has ended after this long without a scroll step (or at scrollend)
 const SECTION_JUMP_MAX_MS = 3000;       // ... or after this long at most
+const SECTION_JUMP_LEAVE_PX = 24;       // this far from where the jump ended, its key lets go
 
 let SECTION_DEFAULT_ORDER = [];         // the right column's sections as in index.html
 let SECTION_ORDER = [];                 // ... in the user's order
 const SECTION_PANELS = {};              // section -> its panel (they move: stage, order)
-const SECTION_JUMP = { pinned: null, until: 0, raf: 0, quiet: 0 };
+const SECTION_JUMP = { pinned: null, until: 0, raf: 0, quiet: 0, at: null };
 
 // The order of the right column from the saved prefs. Earlier versions kept
 // a gallery ({order, widths, ...} in sectionArrangement), rows of sections
@@ -164,13 +165,16 @@ function initSectionOrder() {
     $("arrange-reset-btn").hidden = !toggle.checked;
     $("arrange-hint").hidden = !toggle.checked;
   });
-  $("arrange-reset-btn").addEventListener("click", () => {
-    const before = SECTION_ORDER;
-    SECTION_ORDER = [...SECTION_DEFAULT_ORDER];
-    saveSectionOrder();
-    applySectionOrder(before);
-  });
+  $("arrange-reset-btn").addEventListener("click", resetSectionOrder);
   initSectionSpy();
+}
+
+// "Standard": the built-in order again (index.html).
+function resetSectionOrder() {
+  const before = SECTION_ORDER;
+  SECTION_ORDER = [...SECTION_DEFAULT_ORDER];
+  saveSectionOrder();
+  applySectionOrder(before);
 }
 
 function saveSectionOrder() {
@@ -255,6 +259,7 @@ function jumpToSection(section) {
     saveUiPrefs(p);
   }
   SECTION_JUMP.pinned = section;
+  SECTION_JUMP.at = null;
   // While the column glides there, its key stays lit (not the sections it
   // passes); the spy takes over once the scroll has ended.
   SECTION_JUMP.until = performance.now() + SECTION_JUMP_MAX_MS;
@@ -307,6 +312,12 @@ function syncSectionJump() {
   const box = sectionScroller(), bar = $("section-jump");
   if (!box || !bar || STAGE.on || !box.clientHeight) return;
   if (SECTION_JUMP.pinned && performance.now() < SECTION_JUMP.until) { markSectionJump(SECTION_JUMP.pinned); return; }
+  // After the jump its key stays lit only while the column stays there: any
+  // scroll away (wheel, finger, keys, dragging the scroll bar) lets it go.
+  if (SECTION_JUMP.pinned) {
+    if (SECTION_JUMP.at === null) SECTION_JUMP.at = box.scrollTop;
+    else if (Math.abs(box.scrollTop - SECTION_JUMP.at) > SECTION_JUMP_LEAVE_PX) SECTION_JUMP.pinned = null;
+  }
   const b = box.getBoundingClientRect();
   const spans = SECTION_ORDER.map(section => SECTION_PANELS[section]).filter(p => p && box.contains(p)).map(panel => {
     const r = panel.getBoundingClientRect(), top = r.top - b.top + box.scrollTop;
@@ -329,8 +340,10 @@ function initSectionSpy() {
     SECTION_JUMP.raf = requestAnimationFrame(() => { SECTION_JUMP.raf = 0; syncSectionJump(); });
   }, { passive: true });
   // Scrolling by hand ends the pin of the last jump.
-  const manual = () => { SECTION_JUMP.pinned = null; SECTION_JUMP.until = 0; clearTimeout(SECTION_JUMP.quiet); };
+  const manual = () => { SECTION_JUMP.pinned = null; SECTION_JUMP.until = 0; SECTION_JUMP.at = null; clearTimeout(SECTION_JUMP.quiet); };
   box.addEventListener("wheel", manual, { passive: true });
+  // A press on the column itself, not on a section: its scroll bar.
+  box.addEventListener("pointerdown", event => { if (event.target === box) manual(); });
   box.addEventListener("touchmove", manual, { passive: true });
   box.addEventListener("keydown", event => {
     if (["PageUp", "PageDown", "Home", "End", "ArrowUp", "ArrowDown", " "].includes(event.key)) manual();

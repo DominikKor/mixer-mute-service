@@ -14,6 +14,7 @@ from ..channel_views import router as channel_views_router
 from ..documents import router as documents_router
 from ..media import router as media_router
 from ..file_actions import router as file_actions_router
+from ..mic_sheet import router as mic_sheet_router
 from ..program_pdf import router as program_pdf_router
 from ..program_templates import router as program_templates_router
 from ..songs import router as songs_router
@@ -40,6 +41,7 @@ for _sub in (
     songs_router,
     program_templates_router,
     program_pdf_router,
+    mic_sheet_router,
     file_actions_router,
     documents_router,
     media_router,

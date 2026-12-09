@@ -67,7 +67,7 @@
       </div>
       <span id="program-freeze-badge" class="freeze-badge" role="status" aria-live="polite" hidden title="Der Beamer ist eingefroren: erst ein Schritt „Beamer auftauen“ oder die Taste „Beamer freeze“ zeigt wieder Neues">Beamer eingefroren</span>
       <button id="program-stop-btn" type="button" class="program-stop" disabled title="Stopp: was der Programmablauf gestartet hat, endet (Musik blendet aus, Fenster und Bilder gehen zu); von Hand Gestartetes läuft weiter">Stopp</button>
-      <button id="program-go-btn" class="program-play program-go" title="Nächsten Programmpunkt starten (Presenter: Bild ab, wenn kein Lied läuft)">Weiter</button>
+      <button id="program-go-btn" class="program-play program-go" title="Nächsten Programmpunkt starten (Presenter: Bild ab); im Lied des laufenden Punkts erst die nächste Folie, dann schwarz"><span class="program-go-text">Weiter</span><span id="program-go-sub" class="program-go-sub" hidden></span></button>
     </div>
     <div class="program-table-wrap">
       <table class="program-table">
@@ -870,6 +870,7 @@
 <div id="program-head-menu" class="tile-menu panel-menu" role="menu" hidden>
   <button type="button" role="menuitem" id="program-export-btn" title="Programmpunkte als bearbeitbare JSON-Datei exportieren"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 4v11M7.5 10.5L12 15l4.5-4.5M5 19h14"/></svg><span>JSON exportieren</span></button>
   <button type="button" role="menuitem" id="program-import-btn" title="Programmpunkte aus einer JSON-Datei importieren (ersetzt das Programm)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M12 15V4M7.5 8.5L12 4l4.5 4.5M5 19h14"/></svg><span>JSON importieren…</span></button>
+  <button type="button" role="menuitem" id="program-mic-sheet-btn" title="Programm als eine PDF-Seite für die Mikrofon-Helfer: Zeit, Punkt, Person, Liednummer, Mutegruppe und Mikrofone"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round" aria-hidden="true"><path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/><path d="M10 13h6M10 17h6"/></svg><span>PDF für Mikrohelfer</span></button>
   <div class="menu-sep" role="separator"></div>
   <button type="button" role="menuitem" id="program-reset-btn" class="danger" title="Startzeiten und Verzögerungen vergessen (neuer Gottesdienst, Probe)"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 13a8 8 0 1 0 2.3-5.7"/><path d="M4 4v7h7"/></svg><span>Ablauf zurücksetzen…</span></button>
 </div>

@@ -396,7 +396,9 @@ body.stage-on .col { display: none; }
 /* Programm fills its column: head and cue bar stay, the rows scroll. */
 .col-program > .panel { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; margin-top: 10px; }
 .col-program #program-body { flex: 1 1 auto; display: flex; flex-direction: column; min-height: 0; padding-bottom: 0; }
-.col-program .program-table-wrap { flex: 1 1 auto; min-height: 0; max-height: none; }
+/* No negative side margin here: the column would then be 2 px wider than
+   its box and the iPad could wobble sideways. */
+.col-program .program-table-wrap { flex: 1 1 auto; min-height: 0; max-height: none; margin: 0; }
 .col-program .program-empty { flex: 0 0 auto; }
 /* The right column scrolls under its jump bar; the last section may scroll
    up to the bar's edge. A classic scroll bar sits in its own gutter. */
@@ -878,7 +880,9 @@ button.person-key {
   font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase;
 }
 /* The dots sit close to Solo (36 px drawn, the tap area stays 44 px wide) */
-.person-head button.menu-btn { position: relative; align-self: center; width: 36px; margin: 0 -4px 0 -2px; }
+/* The wider tap area (::after) ends at the card's border; a negative right
+   margin pushed it past the right column's edge (2 px sideways scroll). */
+.person-head button.menu-btn { position: relative; align-self: center; width: 36px; margin: 0 0 0 -2px; }
 .person-head button.menu-btn::after { content: ""; position: absolute; inset: 0 -4px; }
 button.icon-btn { display: grid; place-items: center; width: 44px; height: 44px; padding: 0; }
 button.collapse-btn {
@@ -1408,11 +1412,21 @@ button.program-play:hover:not(:disabled) { color: #fff; }
 }
 .program-clock { font-size: 22px; font-weight: 700; letter-spacing: .04em; white-space: nowrap; }
 .program-cue-next { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
-.program-cue-label { font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--lcd-dim); text-shadow: none; }
+.program-cue-label { font-size: 10px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--lcd-dim); text-shadow: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The running row's song window does not answer: Weiter goes on to the next row (program.js) */
+.program-cue-label.warn { color: #ffbf4d; }
 .program-cue-title { font-size: 14px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .program-cue-count { margin-left: auto; font-size: 16px; font-weight: 700; white-space: nowrap; }
 .program-cue-count.late { color: #ff8576; text-shadow: 0 0 6px rgba(231,76,60,.45); }
-button.program-go { min-width: 132px; min-height: 52px; font-size: 15px; }
+button.program-go {
+  min-width: 132px; min-height: 52px; font-size: 15px;
+  display: inline-flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
+}
+/* In the running row's song: what the next press does, small under "Weiter" (program.js programWeiterText) */
+.program-go-text, .program-go-sub { line-height: 1.1; }   /* both lines fit the 52 px key: the cue bar never grows */
+.program-go-sub { font-size: 11px; font-weight: 800; letter-spacing: .08em; text-transform: uppercase; opacity: .85; white-space: nowrap; }
+.program-go-sub[hidden] { display: none; }
+button.program-go[data-step="row"] .program-go-sub { font-size: 10px; letter-spacing: .02em; }   /* "Nächster Punkt" in the 132 px key */
 /* Stopp: what the program started ends (app/api/program.py /program/stop) */
 button.program-stop { min-width: 88px; min-height: 52px; font-weight: 800; letter-spacing: .1em; text-transform: uppercase; }
 /* The beamer is frozen (a "Beamer auftauen" step or the key ends it): amber, so it is not forgotten */
