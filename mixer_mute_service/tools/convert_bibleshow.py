@@ -32,7 +32,9 @@ from __future__ import annotations
 import argparse
 import html
 import json
+import os
 import re
+import subprocess
 import sys
 import unicodedata
 import zipfile
@@ -211,9 +213,25 @@ def meta_for(path: Path, info: dict) -> dict:
 
 
 def _inside_repo(folder: Path) -> bool:
-    root = PROJECT.parent.resolve()
-    folder = folder.resolve()
-    return folder == root or root in folder.parents
+    """True inside this repository or any git working tree. Asks the file
+    system and git, not the spelling: on macOS "~/desktop/claude mixer" is
+    the same folder as "~/Desktop/Claude Mixer"."""
+    existing = Path(os.path.abspath(folder))
+    while not existing.exists() and existing != existing.parent:
+        existing = existing.parent   # --out may not exist yet
+    root = PROJECT.parent
+    for candidate in (existing, *existing.parents):
+        try:
+            if os.path.samefile(candidate, root):
+                return True
+        except OSError:
+            pass
+    try:
+        answer = subprocess.run(["git", "-C", str(existing), "rev-parse", "--show-toplevel"],
+                                capture_output=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return False   # no git: the check above still holds
+    return answer.returncode == 0
 
 
 def main(argv: Optional[List[str]] = None) -> int:
@@ -223,7 +241,7 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument("--reference", default="kjv1769", help="ID whose verse counts the others are compared with")
     args = parser.parse_args(argv)
     if _inside_repo(args.out):
-        parser.error("--out lies inside the repository; Bible texts must never be committed")
+        parser.error("--out lies inside a git repository; Bible texts must never be committed")
     files = sorted({p for i in args.inputs for p in ([i] if i.is_file() else i.glob("*.bib"))})
     if not files:
         parser.error("no .bib files")

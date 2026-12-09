@@ -162,7 +162,9 @@ class BibleRowTests(unittest.TestCase):
 
     def test_bible_step_shows_the_overlay_in_the_camera_on_air(self):
         with Fixture(self) as f:
-            f.client.post("/bible/obs-setup")
+            with patch("app.api.bible._from_this_pc", return_value=True):
+                plan = f.client.get("/bible/obs-setup").json()["id"]
+                self.assertEqual(f.client.post("/bible/obs-setup", json={"plan": plan}).status_code, 200)
             f.obs.program = "Cam 2"
             answer = f.play(f.create(bible="Joh 3,16", desktop=["@bible"]))
             self.assertTrue(answer["ok"], answer)

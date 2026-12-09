@@ -83,6 +83,8 @@ class Translation:
         chapters = self.chapters(book.code)
         out: List[Verse] = []
         for span in reference.spans:
+            if min(span.c1, span.c2) < 1 or any(v is not None and v < 1 for v in (span.v1, span.v2)):   # never index from the end
+                raise BibleError(f"Kapitel und Verse beginnen bei 1: „{reference.source}“")
             if span.c1 > len(chapters) or span.c2 > len(chapters):
                 raise BibleError(f"{book.name} hat {len(chapters)} Kapitel")
             for chapter in range(span.c1, span.c2 + 1):
@@ -91,7 +93,7 @@ class Translation:
                 last = span.v2 if chapter == span.c2 and span.v2 is not None else len(verses)
                 if first > len(verses):
                     raise BibleError(f"{book.name} {chapter} hat {len(verses)} Verse")
-                if last > len(verses) and last != END:
+                if last > len(verses) and last != END and not span.follow:   # "36f" in a chapter of 36: just 36
                     raise BibleError(f"{book.name} {chapter} hat {len(verses)} Verse")
                 # Merged verses (Hoffnung für alle keeps the text of "2-3" at 2,
                 # 3 is empty): a range starting on an empty verse starts at the
@@ -126,7 +128,7 @@ class Library:
         self.folder = folder
         self._lock = threading.Lock()
         self._loaded: "OrderedDict[str, Translation]" = OrderedDict()
-        self._infos: Dict[str, Tuple[Tuple[int, int], dict]] = {}
+        self._infos: Dict[str, Tuple[Tuple[int, int], Optional[dict]]] = {}   # None: unusable
 
     def _path(self, translation_id: str) -> Path:
         if not TRANSLATION_ID_RE.match(translation_id):
@@ -140,32 +142,38 @@ class Library:
         return sorted(p.stem for p in self.folder.glob("*.json") if TRANSLATION_ID_RE.match(p.stem))
 
     def list(self) -> List[dict]:
-        """Info of every usable translation, by name."""
+        """Info of every usable translation, by name. A broken file is left
+        out and said once in the log (again only when it changes)."""
         out = []
         for translation_id in self.ids():
             path = self._path(translation_id)
             try:
                 stat = path.stat()
-                stamp = (stat.st_mtime_ns, stat.st_size)
-                known = self._infos.get(translation_id)
-                if known is None or known[0] != stamp:
-                    with self._lock:
-                        loaded = self._loaded.get(translation_id) if known is None else None
-                        if known is not None:
-                            self._loaded.pop(translation_id, None)   # the file changed
+            except OSError:
+                continue
+            stamp = (stat.st_mtime_ns, stat.st_size)
+            known = self._infos.get(translation_id)
+            if known is None or known[0] != stamp:
+                with self._lock:
+                    loaded = self._loaded.get(translation_id) if known is None else None
+                    if known is not None:
+                        self._loaded.pop(translation_id, None)   # the file changed
+                try:
                     info = (loaded or self._read(path)).info()
-                    self._infos[translation_id] = (stamp, info)
-                out.append(self._infos[translation_id][1])
-            except (OSError, BibleError) as exc:
-                log.error("Bible translation %s unusable: %s", path.name, exc)
+                except BibleError as exc:
+                    info = None
+                    log.error("Bible translation %s unusable, ignored: %s", path.name, exc)
+                self._infos[translation_id] = (stamp, info)
+            info = self._infos[translation_id][1]
+            if info is not None:
+                out.append(info)
         return sorted(out, key=lambda info: (info["name"].casefold(), info["id"]))
 
     def default_id(self) -> Optional[str]:
         """The translation used when none is chosen: Schlachter 2000, else the first."""
-        ids = self.ids()
-        if DEFAULT_TRANSLATION in ids:
-            return DEFAULT_TRANSLATION
         listed = self.list()
+        if any(info["id"] == DEFAULT_TRANSLATION for info in listed):
+            return DEFAULT_TRANSLATION
         return listed[0]["id"] if listed else None
 
     def _read(self, path: Path) -> Translation:

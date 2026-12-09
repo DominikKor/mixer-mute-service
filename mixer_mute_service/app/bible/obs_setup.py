@@ -1,13 +1,15 @@
 """The OBS browser source of the Bible overlay ("Bibel (Mixer)").
 
-plan() says what is missing in OBS (nothing is changed); apply() creates
-or repairs it: one browser source showing this service's overlay page,
+plan() says what is missing in OBS (nothing is changed); apply() carries
+out exactly the plan the operator confirmed (refused if OBS changed since): one browser source showing this service's overlay page,
 added hidden to each camera scene the "Bibel Cam N" keys switch. Both run
 only when the operator asks for them (Bibel panel: "OBS einrichten").
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 from typing import Callable, List
 
 from .service import MIXER_SOURCE
@@ -52,13 +54,17 @@ def plan(obs: Callable, scenes: List[str], port: int) -> dict:
             created = True
         else:
             steps.append({"do": "add", "scene": scene, "text": f"„{MIXER_SOURCE}“ ausgeblendet zu „{scene}“ hinzufügen"})
-    return {"source": MIXER_SOURCE, "url": url,
+    plan_id = hashlib.sha256(json.dumps([url, steps], sort_keys=True).encode()).hexdigest()[:16]
+    return {"source": MIXER_SOURCE, "url": url, "id": plan_id,
             "steps": steps, "ready": not [s for s in steps if s["do"] != "missing-scene"]}
 
 
-def apply(obs: Callable, scenes: List[str], port: int) -> dict:
-    """Carry out plan(); returns the plan as done."""
+def apply(obs: Callable, scenes: List[str], port: int, confirmed: str) -> dict:
+    """Carry out the plan the operator saw (its "id"); PlanChanged when OBS
+    now needs something else, so nothing unconfirmed is done."""
     done = plan(obs, scenes, port)
+    if done["id"] != confirmed:
+        raise PlanChanged(done)
     for step in done["steps"]:
         if step["do"] == "settings":
             _must(obs("SetInputSettings", {"inputName": MIXER_SOURCE, "inputSettings": browser_settings(port),
@@ -74,6 +80,12 @@ def apply(obs: Callable, scenes: List[str], port: int) -> dict:
 
 class SetupError(Exception):
     pass
+
+
+class PlanChanged(Exception):
+    def __init__(self, plan: dict):
+        super().__init__("OBS hat sich seit der Prüfung geändert: bitte die neuen Schritte ansehen und erneut bestätigen")
+        self.plan = plan
 
 
 def _must(answer, step) -> None:

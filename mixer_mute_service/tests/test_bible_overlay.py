@@ -154,8 +154,14 @@ class App:
     def post(self, path, body=None):
         return self.client.post(path, json=body if body is not None else {})
 
+    def apply_obs(self, plan=None):
+        """Confirm the plan just checked, as the operator on the service PC."""
+        plan = plan or self.get("/bible/obs-setup").json()["id"]
+        with patch("app.api.bible._from_this_pc", return_value=True):
+            return self.post("/bible/obs-setup", {"plan": plan})
+
     def setup_obs(self):
-        r = self.post("/bible/obs-setup")
+        r = self.apply_obs()
         self.test.assertEqual(r.status_code, 200, r.text)
 
 
@@ -324,7 +330,7 @@ class ObsSetupTests(unittest.TestCase):
             self.assertEqual((plan["ready"], plan["url"], [s["do"] for s in plan["steps"]]), (False, url, ["create", "add"]))
             self.assertIn("Cam 1", plan["steps"][0]["text"])
             self.assertFalse([k for k, _ in a.obs.log if k.startswith(("Create", "Set"))], "a plan changes nothing")
-            done = a.post("/bible/obs-setup").json()
+            done = a.apply_obs(plan["id"]).json()
             self.assertEqual([s["do"] for s in done["steps"]], ["create", "add"])
             created = a.obs.inputs[MIXER_SOURCE]
             self.assertEqual((created["kind"], created["settings"]["url"], created["settings"]["width"],
@@ -336,8 +342,26 @@ class ObsSetupTests(unittest.TestCase):
             # Moved to another port: the address is repaired
             created["settings"]["url"] = "http://127.0.0.1:1/overlay/bible.html"
             self.assertEqual([s["do"] for s in a.get("/bible/obs-setup").json()["steps"]], ["settings"])
-            a.post("/bible/obs-setup")
+            a.apply_obs()
             self.assertEqual(created["settings"]["url"], url)
+
+    def test_only_on_this_pc_and_only_the_confirmed_plan(self):
+        with App(self) as a:
+            plan = a.get("/bible/obs-setup").json()
+            r = a.post("/bible/obs-setup", {"plan": plan["id"]})   # another PC
+            self.assertEqual(r.status_code, 403)
+            self.assertIn("Dienst-PC", r.json()["reason"])
+            with patch("app.api.bible._from_this_pc", return_value=True):
+                self.assertEqual(a.post("/bible/obs-setup").status_code, 400, "nothing confirmed")
+            # OBS changed after the check (Cam 2 gone): nothing is done, the new plan comes back
+            del a.obs.items["Cam 2"]
+            r = a.apply_obs(plan["id"])
+            self.assertEqual(r.status_code, 409)
+            self.assertIn("geändert", r.json()["reason"])
+            self.assertEqual([s["do"] for s in r.json()["plan"]["steps"]], ["create", "missing-scene"])
+            self.assertFalse([k for k, _ in a.obs.log if k.startswith(("Create", "Set"))], "nothing done")
+            self.assertEqual(a.apply_obs(r.json()["plan"]["id"]).status_code, 200)
+            self.assertIn(MIXER_SOURCE, a.obs.inputs)
 
     def test_refusals_and_missing_scenes(self):
         with App(self) as a:
@@ -345,12 +369,12 @@ class ObsSetupTests(unittest.TestCase):
             plan = a.get("/bible/obs-setup").json()
             self.assertEqual([s["do"] for s in plan["steps"]], ["create", "missing-scene"])
             a.obs.refuse.add("CreateInput")
-            r = a.post("/bible/obs-setup")
+            r = a.apply_obs(plan["id"])
             self.assertEqual(r.status_code, 502)
             self.assertIn("OBS hat abgelehnt", r.json()["reason"])
             a.obs.down = True
             self.assertEqual(a.get("/bible/obs-setup").status_code, 503)
-            self.assertEqual(a.post("/bible/obs-setup").status_code, 503)
+            self.assertEqual(a.apply_obs("x").status_code, 503)
 
 
 def _bundle(*translations) -> bytes:
@@ -360,6 +384,25 @@ def _bundle(*translations) -> bytes:
         for data in translations:
             archive.writestr(f"{data['id']}.json", json.dumps(data, ensure_ascii=False))
     return buffer.getvalue()
+
+
+class BrokenTranslationTests(unittest.TestCase):
+    def test_a_broken_file_does_not_count_and_the_keys_use_bibleshow(self):
+        with App(self) as a:
+            folder = a.state.bible.library.folder
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "kaputt.json").write_text("{", encoding="utf-8")
+            with self.assertLogs("mixer.bible", "WARNING") as logs:
+                status = a.get("/bible/status").json()
+                a.get("/bible/status")
+            self.assertEqual((status["overlay_mode"], status["overlay_source"], status["hint"]),
+                             ("bibleshow", LEGACY_SOURCE, HINT))
+            self.assertEqual(sum("kaputt.json unusable" in line for line in logs.output), 1)   # once
+            self.assertEqual(sum("use BibleShow" in line for line in logs.output), 1)
+            self.assertEqual(a.press().status_code, 200)
+            self.assertTrue(a.obs.shown("Cam 1", LEGACY_SOURCE))
+            a.install()   # a good one next to it
+            self.assertEqual(a.get("/bible/status").json()["overlay_mode"], "mixer")
 
 
 class TranslationApiTests(unittest.TestCase):

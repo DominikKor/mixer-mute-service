@@ -115,6 +115,16 @@ class TranslationTests(unittest.TestCase):
             with self.subTest(value=value), self.assertRaisesRegex(BibleError, reason):
                 self.bible.resolve(parse(value)[0])
 
+    def test_follow_and_zero(self):
+        self.assertEqual(self.verses("Joh 3,35f"), [(3, 35), (3, 36)])
+        self.assertEqual(self.verses("Joh 3,36f"), [(3, 36)])   # no 37: just 36
+        self.assertEqual(self.verses("Jud 25f"), [(1, 25)])
+        from app.bible.parse import Reference, Span
+        from app.bible.books import BY_CODE
+        for spans in ([Span(0, None, 0, None)], [Span(0, None, 2, None)], [Span(1, 0, 1, 0)], [Span(3, 16, 3, 0)]):
+            with self.subTest(spans=spans), self.assertRaisesRegex(BibleError, "beginnen bei 1"):
+                self.bible.resolve(Reference(BY_CODE["JHN"], tuple(spans), "x"))
+
     def test_merged_verses_start_at_the_verse_with_their_text(self):
         data = translation()
         chapter = data["books"]["JHN"][2]

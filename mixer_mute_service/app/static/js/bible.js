@@ -350,6 +350,7 @@ function renderBibleDialog() {
     }));
   }
   const manage = status.manage !== false;
+  BIBLE.manage = manage;
   $("bd-remote").hidden = manage;
   $("bd-import").hidden = !manage;
   list.querySelectorAll("[data-bd-delete]").forEach(button => { button.hidden = !manage; });
@@ -455,6 +456,10 @@ async function checkBibleObs() {
   button.disabled = true;
   const result = await api("GET", "/bible/obs-setup");
   button.disabled = false;
+  showBibleObsPlan(result);
+}
+
+function showBibleObsPlan(result) {
   const lcd = $("bd-plan");
   if (!result.ok || result.data.ok === false) {
     BIBLE.plan = null;
@@ -471,19 +476,25 @@ async function checkBibleObs() {
     return;
   }
   lcd.className = "update-lcd";
-  lcd.replaceChildren(...[ "Wird gemacht:", ...result.data.steps.map(step => `• ${step.text}`) ].map(text => {
+  const lines = ["Wird gemacht:", ...result.data.steps.map(step => `• ${step.text}`)];
+  if (BIBLE.manage === false) lines.push("Einrichten geht nur am Dienst-PC selbst (Browser dort öffnen).");
+  lcd.replaceChildren(...lines.map(text => {
     const line = document.createElement("div");
     line.textContent = text;
     return line;
   }));
-  $("bd-obs-apply").hidden = !result.data.steps.some(step => step.do !== "missing-scene");
+  $("bd-obs-apply").hidden = BIBLE.manage === false || !result.data.steps.some(step => step.do !== "missing-scene");
 }
 
 async function applyBibleObs() {
   const button = $("bd-obs-apply");
   button.disabled = true;
-  const result = await api("POST", "/bible/obs-setup");
+  const result = await api("POST", "/bible/obs-setup", { plan: BIBLE.plan && BIBLE.plan.id });
   button.disabled = false;
+  if (result.data && result.data.plan) {   // OBS changed since the check: show what it needs now
+    showBibleObsPlan({ ok: true, data: result.data.plan });
+    return bibleDialogError(result.data.reason);
+  }
   if (!result.ok || result.data.ok === false) return bibleDialogError(result.data.reason || "OBS nicht eingerichtet");
   toast("OBS eingerichtet: Bibel (Mixer)", true);
   await checkBibleObs();

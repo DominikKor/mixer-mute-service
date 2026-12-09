@@ -39,6 +39,7 @@ class Span(NamedTuple):
     v1: Optional[int]
     c2: int
     v2: Optional[int]
+    follow: bool = False   # "16f": v2 is v1 + 1 only if the chapter has that verse
 
 
 class Reference(NamedTuple):
@@ -64,7 +65,7 @@ def format_spans(spans) -> str:
             chapter = None
         elif span.c1 == span.c2:
             verses = f"{span.v1}" if span.v1 == span.v2 else (
-                f"{span.v1}ff" if span.v2 is None else f"{span.v1}–{span.v2}")
+                f"{span.v1}ff" if span.v2 is None else f"{span.v1}f" if span.follow else f"{span.v1}–{span.v2}")
             if chapter == span.c1:
                 out[-1] += "." + verses
                 continue
@@ -98,8 +99,18 @@ def _book_error(name: str, match: BookMatch) -> BibleError:
 
 
 def _spans(text: str, book: Book, source: str) -> tuple:
-    """The chapter/verse part: "3,16-18", "3,16–4,2", "8,28.31-39", "23", "23-24"."""
+    """The chapter/verse part: "3,16-18", "3,16–4,2", "8,28.31-39", "23", "23-24".
+    Every chapter and verse of every span starts at 1 ("Joh 0" is refused)."""
+    spans = _parse_spans(text, book, source)
+    for span in spans:
+        if span.c1 < 1 or span.c2 < 1 or (span.v1 is not None and span.v1 < 1) or (span.v2 is not None and span.v2 < 1):
+            raise BibleError(f"Kapitel und Verse beginnen bei 1: „{source}“")
+    return spans
+
+
+def _parse_spans(text: str, book: Book, source: str) -> tuple:
     text = re.sub(r"\s+", " ", text.strip()).replace(":", ",")
+    text = re.sub(r"\s*\.$", "", text)              # "Joh 3,16f." (a sentence's dot)
     text = re.sub(r"^(\d+) (?=\d)", r"\1,", text)   # typed quickly: "Joh 3 16" is "Joh 3,16"
     if not text:
         raise BibleError(f"Kapitel fehlt: „{source}“")
@@ -134,7 +145,7 @@ def _spans(text: str, book: Book, source: str) -> tuple:
         if pm:
             verse = int(pm.group(1))
             last = {"f": verse + 1, "ff": None}.get(pm.group(2) or "", verse)
-            spans.append(Span(chapter, verse, chapter, last))
+            spans.append(Span(chapter, verse, chapter, last, pm.group(2) == "f"))
             continue
         pm = re.fullmatch(_NUM + _DASH + _NUM, part)
         if pm:
@@ -151,9 +162,6 @@ def _spans(text: str, book: Book, source: str) -> tuple:
             spans.append(Span(chapter, v1, c2, v2))
             continue
         raise BibleError(f"Vers nicht erkannt: „{part}“ in „{source}“")
-    for span in spans:
-        if span.c1 < 1 or (span.v1 is not None and span.v1 < 1):
-            raise BibleError(f"Kapitel und Verse beginnen bei 1: „{source}“")
     return tuple(spans)
 
 
