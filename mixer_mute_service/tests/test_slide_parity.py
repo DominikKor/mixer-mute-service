@@ -3,7 +3,7 @@
 The service lays songs out (app/slide_layout.py) and sends each display
 agent the lines and size of a slide; the page gets the first screen's layout
 with the song ("shown", "layout"). Checked here in quickjs with the page's
-own functions from app/static/js/songs.js: the drawing constants match the
+own functions from app/static/js/slide-render.js and songs.js: the drawing constants match the
 service and the agent, the text box and the cut at its bottom are the same,
 and for every slide of a song with a long verse (one slide, the whole song
 smaller) the page shows the same
@@ -43,7 +43,9 @@ tkinter = require_tk()
 if tkinter is not None:
     from desktop_agent import show_image_agent as agent
 
-SONGS_JS = Path(__file__).resolve().parent.parent / "app" / "static" / "js" / "songs.js"
+JS_DIR = Path(__file__).resolve().parent.parent / "app" / "static" / "js"
+SONGS_JS = JS_DIR / "songs.js"
+RENDER_JS = JS_DIR / "slide-render.js"   # the drawing, shared with the phone remote
 JS_NAMES = ("mixColor", "slideBox", "visibleSlideLines", "songSlideFont", "subtitleHeight", "renderSlide",
             "songDisplaySlides", "songSlide", "bookAbbr", "bookNumber", "isPreferredBook", "songBookList",
             "songMainBook", "bookText", "songNumberText")
@@ -85,7 +87,7 @@ async def fake_agent(cfg, ip, path, payload, timeout=3.0):
 class SlideParityTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        source = SONGS_JS.read_text(encoding="utf-8")
+        source = RENDER_JS.read_text(encoding="utf-8") + "\n" + SONGS_JS.read_text(encoding="utf-8")
         parts = [re.search(rf"const {name} = \{{.*?\}};", source, re.S).group(0) for name in ("SLIDE", "PREVIEW", "SUBTITLE", "COPY")]
         for name in JS_NAMES:
             # A one-line function, or one that ends with "}" alone on a line.

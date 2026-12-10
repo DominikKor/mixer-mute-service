@@ -61,7 +61,7 @@ their screens are laid out in that style (STYLE_CENTRED), without "top".
 
 Constants shared with the drawing code: keep SLIDE_* and PREVIEW_* (and SUBTITLE_*) in sync
 with desktop_agent/show_image_agent.py and SLIDE/PREVIEW in
-app/static/js/songs.js (tests/test_slide_parity.py compares them).
+app/static/js/slide-render.js (tests/test_slide_parity.py compares them).
 """
 
 from __future__ import annotations

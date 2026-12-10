@@ -18,6 +18,7 @@ from ..mic_sheet import router as mic_sheet_router
 from ..preflight import router as preflight_router
 from ..program_pdf import router as program_pdf_router
 from ..program_templates import router as program_templates_router
+from ..song_remote import router as song_remote_router
 from ..songs import router as songs_router
 from ..updater import router as updater_router
 from . import bible, cameras, controls, desktop, groups, lights, mixer, names, power, program
@@ -40,6 +41,7 @@ for _sub in (
     channel_colors_router,
     channel_views_router,
     songs_router,
+    song_remote_router,
     program_templates_router,
     program_pdf_router,
     mic_sheet_router,

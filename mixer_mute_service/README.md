@@ -1785,6 +1785,54 @@ Der Agent braucht dafür die neue Version (Weboberfläche auf dem Anzeige-PC:
 | POST | `/songs/create` `{"title", "copyright", "slides", "refrain", "order"}` | neues Lied in der Bibliothek speichern |
 | POST | `/songs/show` `{"song_id", "slide"}` | Folie anzeigen |
 | POST | `/songs/next`, `/songs/prev`, `/songs/blank`, `/songs/hide` | weiter, zurück, schwarz, aus |
+| GET | `/song-remote` | Handy-Fernbedienung: Adresse für den QR-Code, `connected` (siehe unten) |
+| POST | `/song-remote/token`, `/song-remote/off` | neuer Code (der alte gilt sofort nicht mehr), aus |
+
+### Handy-Fernbedienung (QR-Code)
+
+Für jemanden, der nur ein Lied weiterklicken soll: **Liedanzeige → Taste „Handy“** (QR-Symbol rechts in der Zeile „Lied“, mit grünem Punkt,
+solange ein Handy verbunden ist) zeigt einen QR-Code. Mit dem Handy scannen und das Handy
+weitergeben. Die Seite (`/remote/songs`, Hochformat, dunkel, ohne Zoom und Scrollen)
+zeigt „Kein Lied ausgewählt“, bis ein Lied auf dem Bildschirm ist, dann oben die
+aktuelle Folie genau wie auf dem Beamer (`js/slide-render.js`, dieselbe Zeichnung
+wie im Bereich Liedanzeige; schwarz, wenn schwarz geschaltet ist), darunter klein
+die nächsten Folien, Titel und Position, und unten ein großes grünes **Weiter**
+und daneben **Zurück**. Weiter schaltet Folie für Folie bis schwarz nach der
+letzten und hält dort an: den nächsten Programmpunkt startet nur die Hauptseite.
+Zurück geht eine Folie zurück, aus Schwarz wieder auf die letzte. Die Seite fragt
+jede Sekunde nach (nicht, solange das Handy schläft; beim Aufwachen sofort) und
+hält den Bildschirm an, wo der Browser das erlaubt.
+
+Jeder Schritt nennt den Stand, von dem er ausgeht (`expected_step`, derselbe
+Schlüssel wie beim Weiter im Programm): Haben iPad und Handy gleichzeitig
+gedrückt, gilt nur einer; das andere bekommt 409 und zeigt einfach den neuen
+Stand – es wird nie eine Folie übersprungen.
+
+Zugang (`app/song_remote.py`): Der Dienst hat weiter keine Anmeldung (nur im
+Kirchen-LAN, keine Aufrufe von fremden Seiten, s. `app/request_guard.py`). Die
+Fernbedienung bekommt zusätzlich einen zufälligen Code (128 Bit, in
+`song_remote.json`, bleibt über einen Neustart). Er steht im QR-Code hinter `#t=`
+(der Teil hinter `#` geht nie an den Server, also in kein Log) und geht von der
+Seite im Kopf `X-Remote-Token` mit. Jeder Aufruf unter `/remote/api/` prüft ihn
+(fehlt oder falsch: 401); **mit** diesem Kopf wird jeder andere Pfad abgelehnt
+(403), der Code öffnet also nur das Weiterschalten. Die Antworten enthalten nur,
+was das Handy zeichnet (Folien, Layout, Schrift und Farben), keine PCs, Pfade oder
+Bibliothek. *Neuer Code* macht den alten sofort ungültig (das Handy zeigt „Code
+nicht gültig“), *Aus* lässt keinen Code mehr gelten, bis wieder *Neuer Code*
+gedrückt wird. Der Dialog zeigt „Handy verbunden“, solange ein Handy nachfragt.
+Die Adresse im QR-Code ist die, unter der die Hauptseite geöffnet ist (die IP des
+Streaming-PCs); ist sie über `localhost` geöffnet, nimmt der Dienst seine eigene
+LAN-Adresse, und ohne eine solche warnt der Dialog. Der QR-Code entsteht auf der
+Seite selbst (`js/qr.js`, eigener kleiner Encoder, kein Internet nötig).
+Das Handy muss im selben Netz sein. Weil die Hauptseite ohne Anmeldung offen
+ist, könnte jemand mit dem Handy sie trotzdem von Hand aufrufen; der Code selbst
+gibt dafür nichts her.
+
+| Methode | Pfad | |
+|---|---|---|
+| GET | `/remote/songs` | die Handy-Seite (enthält keine Daten) |
+| GET | `/remote/api/songs/state` | das Lied auf dem Bildschirm, `step_key`, `at_start`, `at_end` (Kopf `X-Remote-Token`) |
+| POST | `/remote/api/songs/next`, `/remote/api/songs/prev` `{"expected_step"}` | eine Folie weiter (bis schwarz) / zurück |
 
 ## Kamera-Presets im Programm
 

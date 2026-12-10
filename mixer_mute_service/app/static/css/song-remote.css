@@ -1,0 +1,37 @@
+/* Phone remote: the entry in the Liedanzeige and its QR dialog (js/song-remote.js) */
+/* In the Liedanzeige's title row, after the position (the head has no room at 1280 px) */
+button.song-remote-btn { position: relative; flex: none; min-width: 44px; min-height: 44px; padding: 0 14px 0 10px; }
+button.song-remote-btn .plus-icon { width: 20px; height: 20px; }
+.song-remote-dot {
+  position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; border-radius: 50%;
+  background: #3ee07f; box-shadow: 0 0 6px rgba(62,224,127,.7);
+}
+.song-remote-dot[hidden] { display: none; }
+
+dialog.song-remote-dialog { width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 32px); overflow: auto; }
+.sr-main { display: grid; grid-template-columns: minmax(200px, 260px) minmax(0, 1fr); gap: 18px; align-items: center; }
+.sr-qr {
+  aspect-ratio: 1; width: 100%; border-radius: 8px; overflow: hidden; background: #fff;
+  box-shadow: 0 0 0 1px #000, 0 2px 12px rgba(0,0,0,.5);
+}
+.sr-qr svg { display: block; width: 100%; height: 100%; }
+.sr-qr.off { background: repeating-linear-gradient(45deg, #1a1d22 0 10px, #15181c 10px 20px); }
+.sr-side { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.sr-status {
+  padding: 10px 12px; border-radius: 5px; border: 1px solid #000; background: var(--lcd-bg); box-shadow: var(--lcd-shadow);
+  color: var(--lcd-dim); font: 700 13px/1.4 var(--mono);
+}
+.sr-status.on { color: #7ff0a8; }
+.sr-status.on::before {
+  content: ""; display: inline-block; width: 8px; height: 8px; margin-right: 8px; border-radius: 50%;
+  background: #3ee07f; box-shadow: 0 0 6px rgba(62,224,127,.7); vertical-align: 1px;
+}
+.sr-status.off { color: #ffb36b; }
+.sr-url {
+  padding: 8px 10px; border-radius: 5px; background: #101317; border: 1px solid #000; color: var(--lcd-text);
+  font: 600 12px/1.45 var(--mono); word-break: break-all; user-select: all; -webkit-user-select: all;
+}
+.sr-lan { padding: 8px 10px; border-radius: 5px; background: #3a2e10; color: #ffd98a; font-size: 12px; line-height: 1.4; }
+.sr-lan[hidden] { display: none; }
+#sr-off { margin-right: auto; }
+@media (max-width: 560px) { .sr-main { grid-template-columns: 1fr; } .sr-qr { max-width: 280px; justify-self: center; } }

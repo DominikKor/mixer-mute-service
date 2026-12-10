@@ -54,6 +54,7 @@ from .row_files import migrate_stores, remove_overall_references
 from .api.bible import hide_left_over, migrate_bible_keys, obs_went_down, refresh_overlay
 from .program_templates import ProgramTemplateStore
 from .api import router
+from .song_remote import RemoteToken, token_scope_refusal
 from .songs import SongService
 from .state import StateStore
 
@@ -163,6 +164,8 @@ async def lifespan(app: FastAPI):
         app, "program", lambda: ProgramItemStore(data_dir / "program_items.json", shortcuts_by_id))
     app.state.preflight_runs = {}   # Startklar-Check: shared runs and their answers (app/preflight.py)
     app.state.songs = _optional(app, "songs", lambda: SongService(data_dir))
+    # The phone remote's token (app/song_remote.py): only good for paging the song.
+    app.state.song_remote = _optional(app, "phone remote", lambda: RemoteToken(data_dir / "song_remote.json"))
     app.state.bible = _optional(app, "bible", lambda: BibleService(data_dir))
     install_bible(app.state.bible)
     if app.state.bible is not None:   # translation files are large: read them once, off the event loop
@@ -330,10 +333,13 @@ async def _invalid_request(request, exc: RequestValidationError):
 
 @app.middleware("http")
 async def _guard(request, call_next):
-    """No requests from other web sites (app/request_guard.py)."""
+    """No requests from other web sites (app/request_guard.py), and the
+    phone remote's token nowhere but on its own paths."""
     cfg = getattr(request.app.state, "cfg", None)
     extra = cfg.server.allowed_hosts if cfg is not None else ()
     reason = refusal(request.method, request.headers, extra)
+    # The phone remote's token opens its own paths only (app/song_remote.py).
+    reason = reason or token_scope_refusal(request.url.path, request.headers)
     if reason is not None:
         log.warning("Refused %s %s: %s", request.method, request.url.path, reason)
         return JSONResponse({"ok": False, "reason": reason}, status_code=403)

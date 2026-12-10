@@ -1,0 +1,121 @@
+/* Phone remote (remote-songs.html): portrait first, one screen, no scrolling,
+   dark for a dark room, two big keys at the bottom within thumb reach. */
+:root {
+  --bg: #000; --text: #e6e8ec; --muted: #8b93a1; --line: #1f232a;
+  --green: #22b45f; --green-hi: #2fd472; --green-lo: #14803f;
+  --mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); overflow: hidden; }
+body {
+  font: 16px/1.3 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  -webkit-text-size-adjust: 100%; -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation; user-select: none; -webkit-user-select: none; overscroll-behavior: none;
+}
+.rm {
+  display: flex; flex-direction: column; gap: 12px; height: 100vh; height: 100dvh;
+  padding: max(12px, env(safe-area-inset-top)) max(14px, env(safe-area-inset-right))
+           max(14px, env(safe-area-inset-bottom)) max(14px, env(safe-area-inset-left));
+}
+
+/* Head: title and position */
+.rm-head { display: flex; align-items: center; gap: 10px; min-height: 44px; }
+.rm-head-text { flex: 1; min-width: 0; }
+.rm-title { font-size: 19px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rm-pos { margin-top: 2px; font: 600 14px/1.2 var(--mono); color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rm-link { width: 10px; height: 10px; border-radius: 50%; flex: none; background: #3a3f47; }
+.rm-link.on { background: var(--green); box-shadow: 0 0 8px rgba(47,212,114,.6); }
+.rm-link.off { background: #e0563e; box-shadow: 0 0 8px rgba(224,86,62,.6); }
+
+/* The slides, drawn like the display PC (js/slide-render.js; same rules as css/app.css) */
+.slide-box {
+  position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 6px;
+  background: #000; color: #fff; box-shadow: 0 0 0 1px #262b33;
+}
+.slide-line, .slide-title, .slide-copy {
+  position: absolute; left: 0; right: 0; text-align: center; white-space: pre; line-height: 1; pointer-events: none;
+}
+.slide-title, .slide-copy { white-space: normal; padding: 0 6%; transform: translateY(-50%); }
+.slide-copy { white-space: pre-line; line-height: 1.2; }
+.slide-line.slide-plain { white-space: pre-wrap; line-height: 1.25; }
+.slide-title { font-weight: 700; }
+.rm-preview.blank::after, .rm-thumb .rm-black::after {
+  content: "Schwarz"; position: absolute; inset: 0; display: grid; place-items: center;
+  font: 800 13px/1 var(--mono); letter-spacing: .2em; text-transform: uppercase; color: #4d5560;
+}
+.rm-thumb .rm-black::after { font-size: 10px; letter-spacing: .14em; }
+
+.rm-live { display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+.rm-stage { flex: none; }
+.rm-preview { box-shadow: 0 0 0 2px #2fd472, 0 0 18px rgba(47,212,114,.18); }
+.rm-next-label { font-size: 11px; font-weight: 800; letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+.rm-next { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; min-height: 0; }
+/* Four next slides where the phone is tall enough, else two */
+@media (max-height: 639px) { .rm-thumb:nth-child(n+3) { display: none; } }
+.rm-thumb .slide-box { border-radius: 4px; opacity: .85; }
+.rm-end { grid-column: 1 / -1; padding: 12px; border-radius: 6px; border: 1px dashed #2e333d; color: var(--muted); font-size: 14px; text-align: center; }
+
+/* No song: a calm state in the middle */
+.rm-idle { display: none; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 10px; text-align: center; padding: 0 12px; color: var(--muted); }
+.rm-idle-icon { width: 56px; height: 56px; opacity: .5; }
+.rm-idle-title { font-size: 22px; font-weight: 700; color: var(--text); }
+.rm-idle-text { font-size: 15px; max-width: 30ch; }
+.rm.idle .rm-idle { display: flex; }
+.rm.idle .rm-live { display: none; }
+.rm.refused .rm-keys { visibility: hidden; }
+.rm.refused .rm-idle-title { color: #f0a050; }
+
+.rm-msg { padding: 10px 12px; border-radius: 8px; font-size: 14px; background: #1a1d22; color: var(--text); }
+.rm-msg.err { background: #3a1712; color: #ffb4a6; }
+.rm-msg.warn { background: #3a2e10; color: #ffd98a; }
+
+/* The keys: Zurück small, Weiter big and green; at least 88 px high */
+.rm-keys { margin-top: auto; display: grid; grid-template-columns: minmax(96px, 1fr) 2.4fr; gap: 12px; flex: none; }
+.rm-key {
+  position: relative; display: flex; align-items: center; justify-content: center; gap: 8px;
+  min-height: clamp(88px, 15vh, 128px); padding: 0 14px; border-radius: 18px; border: 0;
+  font: 800 20px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; letter-spacing: .04em;
+  text-transform: uppercase; color: #fff; cursor: pointer; touch-action: manipulation;
+  transition: transform .08s ease-out, filter .08s ease-out, opacity .2s;
+}
+.rm-key svg { width: 26px; height: 26px; flex: none; }
+.rm-prev { flex-direction: column; gap: 4px; font-size: 15px; letter-spacing: .06em; padding: 0 8px; }
+.rm-prev { background: linear-gradient(to bottom, #3a3f47, #262a30); box-shadow: inset 0 1px 0 rgba(255,255,255,.08), 0 2px 0 #0b0c0e; }
+.rm-weiter {
+  font-size: 26px; background: linear-gradient(to bottom, var(--green-hi), var(--green) 55%, var(--green-lo));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.25), 0 3px 0 #0b4f27, 0 0 24px rgba(47,212,114,.25);
+}
+.rm-weiter svg { width: 32px; height: 32px; }
+.rm-key-sub { position: absolute; left: 0; right: 0; bottom: 12px; font-size: 12px; font-weight: 700; letter-spacing: .12em; opacity: .85; }
+.rm-key:active:not(:disabled) { transform: scale(.96); filter: brightness(1.15); }
+.rm-key:disabled { opacity: .35; cursor: default; box-shadow: none; }
+.rm-weiter.ended:disabled { background: #1e3a2a; opacity: .6; }
+.rm.busy .rm-key:not(:disabled) { filter: brightness(.9); }
+.rm-key.pulse { animation: rm-pulse .28s ease-out; }
+@keyframes rm-pulse {
+  0% { transform: scale(.94); filter: brightness(1.35); }
+  60% { transform: scale(1.015); }
+  100% { transform: scale(1); filter: none; }
+}
+@media (prefers-reduced-motion: reduce) { .rm-key.pulse { animation: none; } .rm-key { transition: none; } }
+
+/* Small or short phones: everything a little tighter */
+@media (max-height: 700px) {
+  .rm { gap: 8px; }
+  .rm-key { min-height: 84px; }
+  .rm-title { font-size: 17px; }
+}
+/* Phone turned sideways: slides left, keys right */
+@media (orientation: landscape) and (max-height: 560px) {
+  .rm { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(180px, 1fr); grid-template-rows: auto 1fr auto; column-gap: 16px; row-gap: 8px; }
+  .rm-head { grid-column: 1 / -1; min-height: 36px; }
+  .rm-live, .rm-idle { grid-column: 1; grid-row: 2 / 4; min-height: 0; overflow: hidden; }
+  .rm-stage { max-width: calc((100dvh - 180px) * 16 / 9); }
+  .rm-next { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .rm-thumb:nth-child(n+3) { display: block; }
+  .rm-msg { grid-column: 2; grid-row: 2; align-self: start; }
+  .rm-keys { grid-column: 2; grid-row: 3; grid-template-columns: 1fr; grid-template-rows: auto auto; margin-top: 0; }
+  .rm-key { min-height: 72px; }
+  .rm-weiter { order: -1; min-height: 110px; }
+}

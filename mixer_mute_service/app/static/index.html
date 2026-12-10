@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="css/app.css?v=__BUILD_ID__" />
 <link rel="stylesheet" href="css/devices.css?v=__BUILD_ID__" />
 <link rel="stylesheet" href="css/song-dock.css?v=__BUILD_ID__" />
+<link rel="stylesheet" href="css/song-remote.css?v=__BUILD_ID__" />
 <link rel="stylesheet" href="css/media-dock.css?v=__BUILD_ID__" />
 <link rel="stylesheet" href="css/bible.css?v=__BUILD_ID__" />
 <link rel="stylesheet" href="css/program-live.css?v=__BUILD_ID__" />
@@ -184,6 +185,7 @@
           <span class="song-head-label">Lied</span>
           <span id="song-live-title" class="song-live-title">Kein Lied auf dem Bildschirm</span>
           <span id="song-live-pos" class="song-live-pos"></span>
+          <button id="song-remote-btn" type="button" class="add-key song-remote-btn" aria-label="Handy-Fernbedienung" title="Handy-Fernbedienung: QR-Code für ein Handy, das nur das aktuelle Lied weiterschaltet"><svg class="plus-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="3.5" width="6" height="6" rx="1"/><rect x="14.5" y="3.5" width="6" height="6" rx="1"/><rect x="3.5" y="14.5" width="6" height="6" rx="1"/><path d="M14.5 14.5h2.5v2.5h-2.5zM18 18h2.5v2.5H18zM14.5 20.5h1M20.5 14.5v1" stroke-linecap="round"/></svg><span class="song-remote-label">Handy</span><span id="song-remote-dot" class="song-remote-dot" hidden></span></button>
         </div>
         <div id="song-screens" class="song-screens" aria-live="polite" hidden></div>
         <div class="song-controls">
@@ -585,6 +587,30 @@
   </form>
 </dialog>
 
+<!-- Phone remote: QR code of the page that only pages through the song (js/song-remote.js) -->
+<dialog id="song-remote-dialog" class="update-dialog song-remote-dialog" aria-labelledby="sr-title">
+  <div class="update-body">
+    <h3 id="sr-title">Handy-Fernbedienung</h3>
+    <div class="pf-hint">Mit dem Handy scannen und weitergeben: Die Seite zeigt nur das Lied auf dem Bildschirm mit <b>Weiter</b> und <b>Zurück</b> – sonst nichts. Weiter endet nach der letzten Folie auf Schwarz; den nächsten Programmpunkt startet nur diese Seite.</div>
+    <div class="sr-main">
+      <div id="sr-qr" class="sr-qr" role="img" aria-label="QR-Code der Handy-Fernbedienung"></div>
+      <div class="sr-side">
+        <div id="sr-status" class="sr-status" aria-live="polite">…</div>
+        <div class="pf-label">Adresse</div>
+        <div id="sr-url" class="sr-url"></div>
+        <div id="sr-lan" class="sr-lan" hidden>Diese Adresse erreicht ein Handy vermutlich nicht. Die Seite am besten über die IP-Adresse des Streaming-PCs öffnen (z. B. vom iPad) und den Code dort zeigen.</div>
+        <div class="pf-hint">Das Handy muss im selben Netz (WLAN) sein. „Neuer Code“ macht den alten QR-Code sofort ungültig.</div>
+      </div>
+    </div>
+    <div id="sr-error" class="update-lcd err" hidden></div>
+    <div class="update-actions">
+      <button type="button" id="sr-off" class="danger">Aus</button>
+      <button type="button" id="sr-new">Neuer Code</button>
+      <button type="button" id="sr-close" class="primary">Fertig</button>
+    </div>
+  </div>
+</dialog>
+
 <dialog id="song-dialog" class="update-dialog profile-dialog" aria-labelledby="song-dialog-title">
   <form id="song-form" class="update-body" novalidate>
     <h3 id="song-dialog-title">Liedanzeige</h3>
@@ -975,6 +1001,7 @@
 <script src="js/stage.js?v=__BUILD_ID__"></script>
 <script src="js/program.js?v=__BUILD_ID__"></script>
 <script src="js/files.js?v=__BUILD_ID__"></script>
+<script src="js/slide-render.js?v=__BUILD_ID__"></script>
 <script src="js/songs.js?v=__BUILD_ID__"></script>
 <script src="js/song-dock.js?v=__BUILD_ID__"></script>
 <script src="js/media-dock.js?v=__BUILD_ID__"></script>
@@ -982,6 +1009,8 @@
 <script src="js/song-screens.js?v=__BUILD_ID__"></script>
 <script src="js/templates.js?v=__BUILD_ID__"></script>
 <script src="js/song-settings.js?v=__BUILD_ID__"></script>
+<script src="js/qr.js?v=__BUILD_ID__"></script>
+<script src="js/song-remote.js?v=__BUILD_ID__"></script>
 <script src="js/lights.js?v=__BUILD_ID__"></script>
 <script src="js/bible.js?v=__BUILD_ID__"></script>
 <script src="js/program-live.js?v=__BUILD_ID__"></script>
