@@ -27,12 +27,16 @@ POST /songs/show {song_id, slide[, rev]}  show a slide (unblanks); rev: the layo
 POST /songs/next | /songs/prev    step through the current song; after the
                                   last slide "next" blanks the screen (the program's
                                   Weiter steps the running row's song the same way:
-                                  song_weiter, app/api/program.py)
+                                  song_weiter, app/api/program.py); optional body
+                                  {"expected_step"} (the live state the press saw, as
+                                  live_step_key): 409 "stale" if the song is no longer
+                                  there (another device stepped first)
 POST /songs/blank                 background only (song stays selected)
 POST /songs/hide                  close the song window
 POST /songs/create                a new song: written as .foil into the library
 The phone remote (app/song_remote.py) reads remote_view() and steps through
-remote_song_step(): the same plans, never past black after the last slide.
+remote_song_step(): the same plans, never past black after the last slide,
+and only while no program row runs or the running row is this song.
 
 Screens: the lyrics go to one or more screens at once ("targets": one PC
 each, at most one per PC: a display agent has one song window), on one or
@@ -1272,10 +1276,40 @@ def _plan_next(request: Request, service: SongService):
     return _plan_show(request, service, live["song_id"], live["slide"] + (0 if live["blank"] else 1))
 
 
+async def _expected_step(request: Request) -> Optional[str]:
+    """The optional {"expected_step"} of /songs/next and /songs/prev (the
+    Liedanzeige's keys send it). Without a body, or with any other body,
+    None: older clients and Companion step as before."""
+    read = getattr(request, "body", None)   # tests call the routes with a stand-in request
+    if not callable(read):
+        return None
+    try:
+        body = json.loads(await read() or b"null")
+    except ValueError:
+        return None
+    expected = body.get("expected_step") if isinstance(body, dict) else None
+    return expected if isinstance(expected, str) and expected else None
+
+
+def _guarded(request: Request, expected: Optional[str], plan):
+    """``plan`` only from the state ``expected`` names (live_step_key):
+    another device (the phone remote, a second iPad) that stepped first
+    makes this a 409 "stale" with the live state instead of a second step."""
+    def guarded(service: SongService):
+        if expected is not None and service.live["song_id"] in service.songs \
+                and expected != live_step_key(service.live):
+            return JSONResponse({"ok": False, "code": "stale", "reason": "song moved on",
+                                 **_live_view(service)}, 409)
+        return plan(request, service)
+    return guarded
+
+
 @router.post("/songs/next")
 async def song_next(request: Request):
+    """Optional body {"expected_step": live_step_key}: see _guarded."""
+    expected = await _expected_step(request)
     await _prepare_live(request)
-    return await _step(request, lambda service: _plan_next(request, service))
+    return await _step(request, _guarded(request, expected, _plan_next))
 
 
 # ---- Weiter in a program row's song ------------------------------------------
@@ -1406,8 +1440,10 @@ def _plan_prev(request: Request, service: SongService):
 
 @router.post("/songs/prev")
 async def song_prev(request: Request):
+    """Optional body {"expected_step": live_step_key}: see _guarded."""
+    expected = await _expected_step(request)
     await _prepare_live(request)
-    return await _step(request, lambda service: _plan_prev(request, service))
+    return await _step(request, _guarded(request, expected, _plan_prev))
 
 
 # ---- the phone remote (app/song_remote.py) ------------------------------------
@@ -1420,16 +1456,40 @@ REMOTE_LOOK = ("font", "font_size", "text_color", "background_color", "text_alig
 REMOTE_SONG = ("id", "title", "copyright", "shown", "layout", "layout_rev")
 
 
-def remote_view(service: SongService) -> dict:
+# What the phone shows instead of a failure's own reason (an agent's text is
+# not for the phone).
+REMOTE_SCREENS_DOWN = "Liedfenster nicht erreichbar – bitte am Hauptbildschirm prüfen"
+REMOTE_REFUSED = "Ging nicht – bitte am Hauptbildschirm prüfen"
+
+
+async def remote_song_allowed(request: Request, song_id: Optional[str]) -> bool:
+    """Whether the phone may step ``song_id``: while no program row runs
+    (none started today), or while the running row is this song. A song
+    left on screen (blanked) after the program moved on is the operator's:
+    the phone must not put its last slide back up during the sermon."""
+    store = getattr(request.app.state, "program_items", None)
+    if store is None or not song_id:
+        return True
+    status = await store.status()
+    if not status["current_id"]:
+        return True
+    current = await store.get(status["current_id"])
+    return current is None or current.get("song") == song_id
+
+
+def remote_view(service: SongService, ended: bool = False) -> dict:
     """The live song for the phone remote: the slides as shown, the first
     screen's layout and the look (renderSlide() draws it like the beamer),
-    the position, and "step_key" to send back as "expected_step"."""
+    the position, and "step_key" to send back as "expected_step".
+    ``ended`` (remote_song_allowed said no): no song, "ended" true - the
+    phone waits for the next one."""
     live = service.live
     song_id = live["song_id"]
     look = {key: getattr(service.settings, key) for key in REMOTE_LOOK}
-    if song_id not in service.songs:
+    if song_id not in service.songs or ended:
         return {"song_id": None, "slide": 0, "blank": False, "slide_count": 0, "song": None, "layout_rev": 0,
-                "step_key": None, "at_start": True, "at_end": True, "settings": look}
+                "step_key": None, "at_start": True, "at_end": True, "ended": song_id in service.songs,
+                "settings": look}
     slides = service.slides(song_id)
     full = _song_view(song_id, service.songs[song_id], service.layouts.get(song_id), slides)
     song = {key: full[key] for key in REMOTE_SONG if key in full}
@@ -1437,7 +1497,7 @@ def remote_view(service: SongService) -> dict:
     return {"song_id": song_id, "slide": slide, "blank": blank, "slide_count": len(slides), "song": song,
             "layout_rev": full.get("layout_rev", 0), "step_key": live_step_key(live),
             "at_start": not blank and slide <= 0, "at_end": blank and slide >= len(slides) - 1,
-            "settings": look}
+            "ended": False, "settings": look}
 
 
 async def remote_song_step(request: Request, direction: str, expected: str):
@@ -1446,15 +1506,20 @@ async def remote_song_step(request: Request, direction: str, expected: str):
     _step: decided under the song lock). 409 "stale" when ``expected`` is
     not the state the song is in now (another device stepped first): the
     phone shows the new state, nothing is stepped twice. Weiter at black
-    after the end and Zurück on the first slide do nothing ("stopped")."""
+    after the end and Zurück on the first slide do nothing ("stopped").
+    409 "ended" when the program runs a row that is not this song
+    (remote_song_allowed, checked under the lock)."""
     service: SongService = request.app.state.songs
     await _prepare_live(request)
 
-    def plan(service: SongService):
+    async def plan(service: SongService):
         live = service.live
         if live["song_id"] not in service.songs:
             return JSONResponse({"ok": False, "code": "no_song", "reason": "no song selected",
                                  **remote_view(service)}, 409)
+        if not await remote_song_allowed(request, live["song_id"]):
+            return JSONResponse({"ok": False, "code": "ended", "reason": "the program moved on",
+                                 **remote_view(service, ended=True)}, 409)
         if expected != live_step_key(live):
             return JSONResponse({"ok": False, "code": "stale", "reason": "song moved on",
                                  **remote_view(service)}, 409)
@@ -1463,7 +1528,8 @@ async def remote_song_step(request: Request, direction: str, expected: str):
             return {"ok": True, "stopped": "end"}
         if direction == "back" and view["at_start"]:
             return {"ok": True, "stopped": "start"}
-        return _plan_next(request, service) if direction == "next" else _plan_prev(request, service)
+        planned = _plan_next(request, service) if direction == "next" else _plan_prev(request, service)
+        return await planned if asyncio.iscoroutine(planned) else planned
 
     answer = await _step(request, plan)
     if isinstance(answer, dict):
@@ -1476,9 +1542,12 @@ async def remote_song_step(request: Request, direction: str, expected: str):
     body = json.loads(answer.body)
     if "step_key" in body:
         return answer
-    # No screen took it (or the slide went away): said so, with the state as it is.
-    return JSONResponse({"ok": False, "code": "screens" if answer.status_code >= 500 else "refused",
-                         "reason": body.get("reason") or f"HTTP {answer.status_code}", **remote_view(service)},
+    # No screen took it (or the slide went away): a short German text, not the
+    # agent's own reason (that is in the service log and on the main page).
+    down = answer.status_code >= 500
+    log.warning("SONG remote %s failed: %s", direction, body.get("reason") or f"HTTP {answer.status_code}")
+    return JSONResponse({"ok": False, "code": "screens" if down else "refused",
+                         "reason": REMOTE_SCREENS_DOWN if down else REMOTE_REFUSED, **remote_view(service)},
                         answer.status_code)
 
 

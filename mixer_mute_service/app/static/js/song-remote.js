@@ -5,7 +5,8 @@
 // The service makes the code (GET /song-remote: a random token, made the first
 // time) and the URL a phone in the LAN reaches; the QR code is drawn here
 // (js/qr.js, no internet needed). "Neuer Code" revokes the old one, "Aus" stops
-// the remote. While the dialog is open it shows whether a phone is connected.
+// the remote; a code expires 12 h after it was made (opening the dialog then
+// makes a new one). While the dialog is open it shows whether a phone is connected.
 
 const SONG_REMOTE = { timer: null, url: null };
 
@@ -18,8 +19,21 @@ function songRemoteStatusText(data) {
   return { text: `Kein Handy verbunden (zuletzt vor ${ago})`, cls: "" };
 }
 
+// "Gültig bis 21:40 Uhr": the code expires 12 h after it was made (the service
+// counts; the time is shown in this device's clock).
+function songRemoteExpiresText(data) {
+  const left = data.expires_in_seconds;
+  if (!data.enabled || left === null || left === undefined) return "";
+  if (left <= 0) return "Code abgelaufen – „Neuer Code“ macht einen neuen.";
+  const at = new Date(Date.now() + left * 1000);
+  const time = at.toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" });
+  const day = at.toDateString() === new Date().toDateString() ? "" : "morgen ";
+  return `Code gültig bis ${day}${time} Uhr`;
+}
+
 function renderSongRemote(data) {
   const status = songRemoteStatusText(data);
+  $("sr-expires").textContent = songRemoteExpiresText(data);
   const el = $("sr-status");
   el.textContent = status.text;
   el.className = `sr-status ${status.cls}`;

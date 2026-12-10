@@ -11,7 +11,10 @@ no CDN; the phone page loads only the drawing and its own script (no main UI
 code), sends the token in X-Remote-Token and calls nothing but the remote's
 own paths; it reads the token from the URL fragment; Weiter/Zurück send
 "expected_step"; the texts (Kein Lied ausgewählt, Weiter, Zurück,
-Handy-Fernbedienung, Neuer Code); tap targets: the phone keys at least 84 px
+Handy-Fernbedienung, Neuer Code; Code abgelaufen, Lied beendet, the hint to
+lock the phone to the page, until when the code is good); qr.js carries the
+MIT notice of Project Nayuki's QR library it follows; the Liedanzeige's own
+Weiter/Zurück send "expected_step" and take a 409 "stale" quietly; tap targets: the phone keys at least 84 px
 high, the main page's entry 44 x 44 in the Liedanzeige's title row. The QR checks run in quickjs (skipped
 where it is missing).
 
@@ -140,7 +143,9 @@ class PagesTest(unittest.TestCase):
         self.assertIn('href="css/song-remote.css?v=__BUILD_ID__"', MAIN_HTML)
         for source in (QR_JS, DIALOG_JS, PHONE_JS, PHONE_HTML):   # no CDN, no outside address
             for url in re.findall(r"https?://[^\s\"'`)]+", source):
-                self.assertTrue(url.startswith("http://www.w3.org/"), url)   # the SVG namespace only
+                # The SVG namespace, and the attribution in qr.js's licence comment (nothing is loaded from it).
+                self.assertIn(url, ("http://www.w3.org/2000/svg", "https://www.nayuki.io/page/qr-code-generator-library"))
+        self.assertNotIn("nayuki", re.sub(r"//[^\n]*", "", QR_JS).lower())
 
     def test_phone_page_loads_no_main_ui(self):
         self.assertEqual(self.scripts(PHONE_HTML), ["js/slide-render.js", "js/remote-songs.js"])
@@ -179,6 +184,28 @@ class PagesTest(unittest.TestCase):
         for text in ("Handy-Fernbedienung", "Neuer Code", "Fertig", 'id="sr-qr"'):
             self.assertIn(text, MAIN_HTML)
         self.assertIn("Handy verbunden", DIALOG_JS)
+        for text in ("Code abgelaufen", "Code abgelaufen – neuen QR-Code scannen", "Lied beendet",
+                     "Lied beendet – warte auf das nächste", 'RM.refusal === "expired"', "s.ended"):
+            self.assertIn(text, PHONE_JS)
+        for text in ("Geführter Zugriff", "Bildschirm anheften", 'id="sr-lock"', 'id="sr-expires"'):
+            self.assertIn(text, MAIN_HTML)
+        self.assertIn("Code gültig bis", DIALOG_JS)
+        self.assertIn("expires_in_seconds", DIALOG_JS)
+
+    def test_qr_licence_notice(self):
+        head = QR_JS[:QR_JS.index("const QR_ECC_PER_BLOCK")]
+        for text in ("Project Nayuki", "MIT License", "Permission is hereby granted",
+                     "The above copyright notice and this permission notice shall be included"):
+            self.assertIn(text, head)
+        self.assertNotIn("no third-party code", QR_JS)
+
+    def test_liedanzeige_keys_send_expected_step(self):
+        songs_js = (STATIC / "js" / "songs.js").read_text(encoding="utf-8")
+        self.assertIn("function songStepKey() { return `song:${SONG_LIVE.song_id}:${SONG_LIVE.slide}:${SONG_LIVE.blank ? 1 : 0}`; }", songs_js)
+        self.assertIn('songAction("/songs/next", { expected_step: songStepKey() })', songs_js)
+        self.assertIn('songAction("/songs/prev", { expected_step: songStepKey() })', songs_js)
+        action = songs_js[songs_js.index("async function songAction"):songs_js.index("function songStepKey")]
+        self.assertIn('result.status === 409 && result.data && result.data.code === "stale"', action)
 
     def test_tap_targets(self):
         self.assertRegex(PHONE_CSS, r"\.rm-key \{[^}]*min-height: clamp\(88px")

@@ -4,16 +4,18 @@
 // (app/song_remote.py). Weiter goes up to black after the last slide and stops;
 // the next program row stays with the main page. Every step names the state it
 // steps from ("expected_step"): a tap that another device beat is refused and
-// the page just shows the new state, so no slide is skipped.
+// the page just shows the new state, so no slide is skipped. Once the program
+// runs a row that is not this song, the service says "ended" (no steps).
 
 const RM = {
   token: new URLSearchParams(location.hash.slice(1)).get("t") || "",
-  state: null,          // the last answer: {song_id, slide, blank, slide_count, step_key, at_start, at_end, settings}
+  state: null,          // the last answer: {song_id, slide, blank, slide_count, step_key, at_start, at_end, ended, settings}
   song: null,           // the live song (kept while the poll says "song_unchanged")
   busy: false,          // a step is on its way: further taps wait for it
   steps: 0,             // counts the step answers: a poll sent before one is dropped
   timer: null,
   revoked: false,
+  refusal: "",          // why the code was refused: "expired" or "token"
   offline: false,
   wakeLock: null,
 };
@@ -55,8 +57,9 @@ function rmMessage(text, kind = "") {
   el.className = `rm-msg ${kind}`;
 }
 
-function rmRefused() {
+function rmRefused(data) {
   RM.revoked = true;
+  RM.refusal = data && data.code === "expired" ? "expired" : "token";
   RM.state = null;
   RM.song = null;
   clearTimeout(RM.timer);
@@ -70,7 +73,7 @@ async function rmPoll() {
   const steps = RM.steps;
   const have = RM.song && RM.state && RM.state.song_id ? `?have=${encodeURIComponent(RM.state.song_id)}&rev=${RM.song.layout_rev || 0}` : "";
   const result = await rmFetch("GET", `/remote/api/songs/state${have}`);
-  if (result.status === 401) { rmRefused(); return; }
+  if (result.status === 401) { rmRefused(result.data); return; }
   RM.offline = result.status === 0 || result.status >= 500;
   if (result.ok && steps === RM.steps) rmTake(result.data);
   else rmRender();
@@ -95,13 +98,13 @@ async function rmStep(direction) {
   const result = await rmFetch("POST", `/remote/api/songs/${direction === "next" ? "next" : "prev"}`, { expected_step: s.step_key });
   RM.busy = false;
   RM.steps++;
-  if (result.status === 401) { rmRefused(); return; }
+  if (result.status === 401) { rmRefused(result.data); return; }
   RM.offline = result.status === 0;
   const code = result.data.code;
   if (result.ok) {
     rmMessage(result.data.screens_failed ? "Ein Liedbildschirm hat nicht geantwortet." : "", "warn");
-  } else if (code === "stale") {
-    rmMessage("");   // someone else stepped first: just the new state
+  } else if (code === "stale" || code === "ended" || code === "no_song") {
+    rmMessage("");   // someone else stepped first, or the song is over: just the new state
   } else if (code === "screens") {
     rmMessage("Liedfenster nicht erreichbar – bitte am Hauptbildschirm prüfen.", "err");
   } else if (result.status === 0) {
@@ -145,14 +148,19 @@ function rmRender() {
   if (RM.revoked || !RM.token) {
     rm$("rm-title").textContent = "Fernbedienung";
     rm$("rm-pos").textContent = "";
-    rm$("rm-idle-title").textContent = "Code nicht gültig";
-    rm$("rm-idle-text").textContent = "Dieser QR-Code gilt nicht (mehr). Bitte den aktuellen QR-Code am Hauptbildschirm scannen.";
+    const expired = RM.refusal === "expired";
+    rm$("rm-idle-title").textContent = expired ? "Code abgelaufen" : "Code nicht gültig";
+    rm$("rm-idle-text").textContent = expired
+      ? "Code abgelaufen – neuen QR-Code scannen (am Hauptbildschirm: Liedanzeige → Handy)."
+      : "Dieser QR-Code gilt nicht (mehr). Bitte den aktuellen QR-Code am Hauptbildschirm scannen.";
     main.classList.add("idle", "refused");
   } else {
     main.classList.remove("refused");
-    rm$("rm-idle-title").textContent = RM.offline && !s ? "Keine Verbindung" : "Kein Lied ausgewählt";
+    const ended = !!(s && s.ended);
+    rm$("rm-idle-title").textContent = RM.offline && !s ? "Keine Verbindung" : ended ? "Lied beendet" : "Kein Lied ausgewählt";
     rm$("rm-idle-text").textContent = RM.offline && !s
       ? "Der Streaming-PC antwortet nicht. Ist das Handy im WLAN der Kirche?"
+      : ended ? "Lied beendet – warte auf das nächste. Es erscheint hier von selbst."
       : "Sobald ein Lied auf dem Bildschirm ist, erscheint es hier.";
   }
   if (RM.offline && s) rmMessage("Keine Verbindung – versuche es weiter…", "err");

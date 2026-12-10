@@ -175,7 +175,11 @@ async function songAction(path, body) {
   renderSongLive();
   try {
     const result = await api("POST", path, body);
-    if (!result.ok || result.data.ok === false) {
+    if (result.status === 409 && result.data && result.data.code === "stale") {
+      // Another device (the phone remote) stepped first: show where the song is now, no second step.
+      SONG_LIVE = { ...result.data, remote_connected: SONG_LIVE.remote_connected };
+      SONG_LIVE_STEPS++;
+    } else if (!result.ok || result.data.ok === false) {
       const screens = songScreensFailedText(result.data.screens);
       toast(`Lied: ${screens || result.data.reason || "HTTP " + result.status}`, false);
     } else {
@@ -189,8 +193,11 @@ async function songAction(path, body) {
   }
 }
 
-function songNext() { if (SONG_LIVE.song) songAction("/songs/next"); }
-function songPrev() { if (SONG_LIVE.song) songAction("/songs/prev"); }
+// The state the press saw (the service's live_step_key): a step from any other
+// state (the phone remote was quicker) is refused instead of skipping a slide.
+function songStepKey() { return `song:${SONG_LIVE.song_id}:${SONG_LIVE.slide}:${SONG_LIVE.blank ? 1 : 0}`; }
+function songNext() { if (SONG_LIVE.song) songAction("/songs/next", { expected_step: songStepKey() }); }
+function songPrev() { if (SONG_LIVE.song) songAction("/songs/prev", { expected_step: songStepKey() }); }
 function songBlankToggle() {
   if (!SONG_LIVE.song) {
     // No song: black screen on the display PC, and off again.

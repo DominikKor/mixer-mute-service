@@ -12,23 +12,33 @@ from other web sites), and that stays as it is. The phone remote adds a
 token on top that is only good for this:
 - one random token (secrets.token_urlsafe, 128 bit) in song_remote.json;
   "Neuer Code" makes a new one, the old one stops working at once; "Aus"
-  removes it (the remote refuses everything until a new code is made);
+  removes it (the remote refuses everything until a new code is made); it
+  expires TOKEN_HOURS after it was made (the phone then says so, opening
+  the dialog makes a new one);
 - it travels in the URL's fragment (#t=..., never sent to the server, so it
   is in no access log) and from the page in the X-Remote-Token header;
 - every /remote/api/ request checks it (constant-time compare): 401 without
-  or with a wrong or revoked token;
+  or with a wrong or revoked token ("token"), or an expired one ("expired");
 - the token opens nothing else: a request that carries X-Remote-Token to any
   path outside /remote/ is refused (main.py, 403), so a page holding it can
   not use it for the main UI's API;
 - the remote's answers carry only what the phone draws: the live song's
   slides as shown, their layout and the look (font, colours) - no PCs,
-  paths, library or other state.
+  paths, library or other state;
+- steps only while no program row runs or the running row is this song
+  (songs.remote_song_allowed): a song left blank after the program moved
+  on is the operator's; the phone then shows "Lied beendet".
+GET /song-remote (the main page's dialog) returns the URL with the token:
+the main page draws the QR code from it. The main UI has no login, so that
+answer is as open as the main UI itself; a phone holding only the token
+can not reach it (the X-Remote-Token scope check above).
 
 GET  /remote/songs                  the phone page (no data in it)
 GET  /remote/api/songs/state        the live song for the phone [?have=<id>&rev=<n>]
 POST /remote/api/songs/next         {expected_step}: one slide on, black after the last, then nothing
 POST /remote/api/songs/prev         {expected_step}: one slide back, from black the last slide
-GET  /song-remote                   main page: {enabled, url, lan, connected, last_seen_seconds}
+GET  /song-remote                   main page: {enabled, url, lan, connected, last_seen_seconds,
+                                    expires_in_seconds}
                                     (lan false: no LAN address found, the URL may not work on a phone)
 POST /song-remote/token             main page: a new token (revokes the old one)
 POST /song-remote/off               main page: no token (the remote refuses everything)
@@ -65,6 +75,8 @@ REMOTE_PAGE = "remote-songs.html"
 # A phone that polled within this time counts as connected (it polls every second).
 CONNECTED_SECONDS = 5.0
 REFUSED_REASON = "phone remote code not valid (scan the new QR code)"
+EXPIRED_REASON = "phone remote code expired (scan the new QR code)"
+TOKEN_HOURS = 12
 
 
 def token_scope_refusal(path: str, headers) -> Optional[str]:
@@ -81,9 +93,11 @@ class RemoteToken:
     def __init__(self, path: Path) -> None:
         self.path = path
         data = read_json(path, dict, default={})
-        token = data.get("token")
+        token, created = data.get("token"), data.get("created_at")
         self.token: Optional[str] = token if isinstance(token, str) and len(token) >= 16 else None
-        self.created_at: Optional[float] = data.get("created_at") if self.token else None
+        valid = isinstance(created, (int, float)) and not isinstance(created, bool)
+        # Without a time it was made it counts as expired.
+        self.created_at: Optional[float] = float(created) if self.token and valid else None
         # Switched off on the main page: no code is made until "Neuer Code".
         self.switched_off = data.get("off") is True and self.token is None
         self.last_seen: Optional[float] = None
@@ -92,11 +106,22 @@ class RemoteToken:
         write_json_atomic(self.path, {"token": self.token, "created_at": self.created_at, "off": self.switched_off})
 
     def ensure(self) -> Optional[str]:
-        """The token; one is made the first time the main page asks (not
-        after "Aus": then only "Neuer Code" makes one)."""
-        if self.token is None and not self.switched_off:
+        """The token; one is made the first time the main page asks, and
+        again once it expired (not after "Aus": then only "Neuer Code")."""
+        if (self.token is None and not self.switched_off) or self.expired():
             self.renew()
         return self.token
+
+    def expires_in(self) -> Optional[float]:
+        """Seconds until the token expires (0 once it has); None without one."""
+        if self.token is None:
+            return None
+        if self.created_at is None:
+            return 0.0
+        return max(0.0, self.created_at + TOKEN_HOURS * 3600 - time.time())
+
+    def expired(self) -> bool:
+        return self.token is not None and self.expires_in() <= 0
 
     def renew(self) -> str:
         self.token = secrets.token_urlsafe(16)
@@ -111,18 +136,27 @@ class RemoteToken:
         self._save()
         log.info("Phone remote: switched off (no code works)")
 
-    def check(self, given: Optional[str]) -> bool:
+    def refusal(self, given: Optional[str]) -> Optional[str]:
+        """None when ``given`` is the token and still good; else "token"
+        (missing, wrong, revoked) or "expired" (the right one, too old)."""
         if not self.token or not given:
-            return False
-        return hmac.compare_digest(given.encode("utf-8", "replace"), self.token.encode("utf-8"))
+            return "token"
+        if not hmac.compare_digest(given.encode("utf-8", "replace"), self.token.encode("utf-8")):
+            return "token"
+        return "expired" if self.expired() else None
+
+    def check(self, given: Optional[str]) -> bool:
+        return self.refusal(given) is None
 
     def seen(self) -> None:
         self.last_seen = time.time()
 
     def status(self) -> dict:
         age = None if self.last_seen is None else max(0.0, time.time() - self.last_seen)
+        expires = self.expires_in()
         return {"enabled": self.token is not None, "connected": age is not None and age <= CONNECTED_SECONDS,
-                "last_seen_seconds": None if age is None else round(age, 1)}
+                "last_seen_seconds": None if age is None else round(age, 1),
+                "expires_in_seconds": None if expires is None else int(expires)}
 
 
 def _store(request: Request) -> Optional[RemoteToken]:
@@ -174,14 +208,30 @@ def remote_origin(request: Request) -> Tuple[str, bool]:
     addresses = lan_addresses(cfg.mixer.ip)
     if addresses:
         return f"http://{addresses[0]}:{port}", True
-    return f"http://{name or 'localhost'}:{port}", name not in ("", "localhost") and "." in name
+    return f"http://{name or 'localhost'}:{port}", _lan_name(name)
+
+
+def _lan_name(name: str) -> bool:
+    """A host name a phone may reach (a DNS name, not localhost, not an IP:
+    a LAN IP was taken above, so an IP here is loopback or unspecified)."""
+    try:
+        ip_address(name)
+        return False
+    except ValueError:
+        pass
+    name = name.rstrip(".").lower()
+    return "." in name and name != "localhost" and not name.endswith(".localhost")
 
 
 def _refused(request: Request) -> Optional[JSONResponse]:
     store = _store(request)
-    if store is not None and store.check(request.headers.get(TOKEN_HEADER)):
+    code = "token" if store is None else store.refusal(request.headers.get(TOKEN_HEADER))
+    if code is None:
         store.seen()
         return None
+    if code == "expired":
+        log.warning("Phone remote: refused %s %s (code expired)", request.method, request.url.path)
+        return JSONResponse({"ok": False, "code": "expired", "reason": EXPIRED_REASON}, 401)
     log.warning("Phone remote: refused %s %s (code missing, wrong or revoked)", request.method, request.url.path)
     return JSONResponse({"ok": False, "code": "token", "reason": REFUSED_REASON}, 401)
 
@@ -202,11 +252,11 @@ async def remote_state(request: Request, have: Optional[str] = None, rev: Option
     refused = _refused(request)
     if refused is not None:
         return refused
-    from .songs import remote_view
+    from .songs import remote_song_allowed, remote_view
     service = request.app.state.songs
     if service is None:
         return JSONResponse({"ok": False, "code": "no_songs", "reason": "song display unavailable"}, 503)
-    view = remote_view(service)
+    view = remote_view(service, ended=not await remote_song_allowed(request, service.live["song_id"]))
     if have is not None and view["song_id"] == have and view["song"] is not None \
             and (rev is None or rev == view["layout_rev"]):
         view["song"], view["song_unchanged"] = None, True

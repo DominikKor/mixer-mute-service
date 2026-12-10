@@ -33,5 +33,11 @@ dialog.song-remote-dialog { width: min(640px, calc(100vw - 32px)); max-height: c
 }
 .sr-lan { padding: 8px 10px; border-radius: 5px; background: #3a2e10; color: #ffd98a; font-size: 12px; line-height: 1.4; }
 .sr-lan[hidden] { display: none; }
+.sr-expires { color: var(--lcd-dim); font: 600 12px/1.4 var(--mono); }
+.sr-expires:empty { display: none; }
+.sr-lock {
+  margin-top: 14px; padding: 10px 12px; border-radius: 5px; border-left: 3px solid #ffb36b;
+  background: #1c1f24; color: #d9dde3; font-size: 13px; line-height: 1.45;
+}
 #sr-off { margin-right: auto; }
 @media (max-width: 560px) { .sr-main { grid-template-columns: 1fr; } .sr-qr { max-width: 280px; justify-self: center; } }
