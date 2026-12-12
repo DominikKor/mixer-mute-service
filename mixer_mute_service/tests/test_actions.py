@@ -4,6 +4,8 @@ from a network share, audio profiles play from program rows, and program rows
 refuse combinations that would fight over the mutes."""
 
 import asyncio
+import io
+import json
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -62,6 +64,46 @@ class CallTests(unittest.TestCase):
                     self.call(cfg, "192.168.188.11")
                 self.assertEqual(caught.exception.status, 503)
         self.assertEqual(recorder.calls, [])
+
+
+class UploadTransportTests(unittest.TestCase):
+    def test_file_upload_sends_token_encoded_filename_and_bytes(self):
+        cfg = SimpleNamespace(enabled=True, token_env="DESKTOP_AGENT_TOKEN")
+        captured = {}
+
+        class Response:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_args):
+                return False
+
+            def read(self):
+                return json.dumps({"ok": True, "path": r"C:\Action\Mädchen.pdf"}).encode()
+
+        def capture(request, timeout):
+            captured.update(request=request, timeout=timeout)
+            return Response()
+
+        with patch.dict("os.environ", AGENT_ENV), patch("app.display_agent.urllib.request.urlopen", capture):
+            result = asyncio.run(display_agent.upload_action_file(
+                cfg, "192.168.188.11", "Mädchen.pdf", b"%PDF-test"))
+        request = captured["request"]
+        self.assertEqual(result["path"], r"C:\Action\Mädchen.pdf")
+        self.assertEqual(request.full_url, "http://192.168.188.11:8766/action-file")
+        self.assertEqual(request.data, b"%PDF-test")
+        self.assertEqual(request.get_header("X-display-token"), "test-agent-token")
+        self.assertEqual(request.get_header("X-upload-filename"), "M%C3%A4dchen.pdf")
+        self.assertEqual(captured["timeout"], 30.0)
+
+    def test_file_upload_refuses_public_targets_and_oversized_content(self):
+        cfg = SimpleNamespace(enabled=True, token_env="DESKTOP_AGENT_TOKEN")
+        with patch.dict("os.environ", AGENT_ENV), patch("app.display_agent._post_file") as send:
+            for target, content in (("8.8.8.8", b"x"),
+                                    ("192.168.188.11", b"x" * (display_agent.ACTION_UPLOAD_MAX_BYTES + 1))):
+                with self.assertRaises(AgentError):
+                    asyncio.run(display_agent.upload_action_file(cfg, target, "x.pdf", content))
+            send.assert_not_called()
 
 
 class RouteTests(unittest.TestCase):
