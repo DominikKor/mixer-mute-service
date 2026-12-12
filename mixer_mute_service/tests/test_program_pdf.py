@@ -24,7 +24,7 @@ from pypdf import PdfWriter  # noqa: E402
 from pypdf.generic import ArrayObject, DictionaryObject, NameObject, TextStringObject  # noqa: E402
 
 from app.main import app  # noqa: E402
-from app.program_pdf import (PlannerImportError, PlannerPage, assign_persons, next_saturday,  # noqa: E402
+from app.program_pdf import (PlannerImportError, PlannerPage, _planner_read, assign_persons, next_saturday,  # noqa: E402
                              parse_ablauf, planner_fields, read_form_fields)
 from app.program_templates import match_lines  # noqa: E402
 
@@ -233,6 +233,50 @@ def planner_cases():
         check("duplicate fields refused", True)
 
 
+def planner_transport():
+    print("== PrivatePlanner HTTPS transport ==")
+
+    class Response:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return None
+
+        def read(self, _limit):
+            return b"service page"
+
+    class Opener:
+        def open(self, request, timeout):
+            self.request = request
+            self.timeout = timeout
+            return Response()
+
+    opener = Opener()
+    with patch.dict(os.environ, {"PRIVATEPLANNER_MIXER_TOKEN": "test-mixer-token"}):
+        with patch("app.program_pdf.PLANNER_URL", "https://planner.example"):
+            content = _planner_read(opener, "/werkzeuge?view=service")
+    check("HTTPS request carries bearer token", content == b"service page"
+          and opener.request.full_url == "https://planner.example/werkzeuge?view=service"
+          and opener.request.get_header("Authorization") == "Bearer test-mixer-token"
+          and opener.timeout == 8)
+
+    with patch.dict(os.environ, {"PRIVATEPLANNER_MIXER_TOKEN": ""}):
+        try:
+            _planner_read(opener, "/werkzeuge?view=service")
+            check("missing token refused before request", False)
+        except PlannerImportError:
+            check("missing token refused before request", True)
+
+    token_file = _tmp / "privateplanner-token.txt"
+    token_file.write_text("file-based-token\n", encoding="utf-8")
+    with patch.dict(os.environ, {"PRIVATEPLANNER_MIXER_TOKEN_FILE": str(token_file)}):
+        with patch("app.program_pdf.PLANNER_URL", "https://planner.example"):
+            _planner_read(opener, "/werkzeuge?view=service")
+    check("service token file is read", opener.request.get_header("Authorization") == "Bearer file-based-token")
+    token_file.unlink()
+
+
 def api():
     with TestClient(app) as client:
         print("== HTTP ==")
@@ -344,6 +388,7 @@ def main():
     assigning()
     planner()
     planner_cases()
+    planner_transport()
     api()
     print(f"\n{PASS} passed, {FAIL} failed")
     raise SystemExit(1 if FAIL else 0)

@@ -9,6 +9,7 @@
 
   <!-- Mutable operator data is deliberately kept outside Program Files. -->
   <env name="MIXER_CONFIG" value="%ProgramData%\MixerMuteService\config.yaml"/>
+  <env name="PRIVATEPLANNER_MIXER_TOKEN_FILE" value="%ProgramData%\MixerMuteService\privateplanner-mixer-token.txt"/>
   <env name="MIXER_LOG_LEVEL" value="INFO"/>
 
   <startmode>Automatic</startmode>

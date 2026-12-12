@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+import os
 import re
 import unicodedata
 from http.cookiejar import CookieJar
@@ -40,7 +41,9 @@ log = logging.getLogger("mixer.program_pdf")
 
 MAX_PDF_BYTES = 5 * 1024 * 1024
 MAX_PERSON = 80
-PLANNER_URL = "http://100.84.255.39:8000"
+PLANNER_URL = "https://privateplanner.tail4de269.ts.net"
+PLANNER_TOKEN_ENV = "PRIVATEPLANNER_MIXER_TOKEN"
+PLANNER_TOKEN_FILE_ENV = "PRIVATEPLANNER_MIXER_TOKEN_FILE"
 MAX_PLANNER_PAGE = 2 * 1024 * 1024
 
 # (id, title, PDF field names (normalized), keywords for the template row title).
@@ -208,8 +211,16 @@ def _planner_opener():
 
 
 def _planner_read(opener, path, data=None, limit=MAX_PLANNER_PAGE):
+    token_file = os.environ.get(PLANNER_TOKEN_FILE_ENV, "").strip()
     try:
-        request = UrlRequest(PLANNER_URL + path, data=data)
+        token = (Path(token_file).read_text(encoding="utf-8").strip() if token_file
+                 else os.environ.get(PLANNER_TOKEN_ENV, "").strip())
+    except OSError as exc:
+        raise PlannerImportError("PrivatePlanner-Zugriff ist nicht konfiguriert") from exc
+    if not token:
+        raise PlannerImportError("PrivatePlanner-Zugriff ist nicht konfiguriert")
+    try:
+        request = UrlRequest(PLANNER_URL + path, data=data, headers={"Authorization": f"Bearer {token}"})
         with opener.open(request, timeout=8) as response:
             content = response.read(limit + 1)
     except (OSError, URLError, TimeoutError) as exc:

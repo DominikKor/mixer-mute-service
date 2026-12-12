@@ -66,6 +66,15 @@ If the Stream Deck software runs on this same PC, consider changing
 `server.host` to `127.0.0.1`. Keep `0.0.0.0` only when another computer or
 device must call the HTTP API.
 
+For PrivatePlanner access, put its `PRIVATEPLANNER_MIXER_TOKEN` value in
+`C:\ProgramData\MixerMuteService\privateplanner-mixer-token.txt`. The service
+reads this protected file; the path is part of its service configuration and
+survives updates. Restart the service after changing the file:
+
+```powershell
+Restart-Service MixerMuteService
+```
+
 ## Files in ProgramData
 
 Updates and uninstalling never delete anything in

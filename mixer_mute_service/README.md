@@ -1931,7 +1931,12 @@ einen Gottesdienst auswählen und **Aus PrivatePlanner übernehmen** drücken. D
 kommende Samstag (einschließlich heute, wenn Samstag ist) ist vorausgewählt;
 fehlt er im Dienstplan, muss ein anderer Termin gewählt werden. Der Mixer-Dienst
 liest die Besetzungen und manuellen Werte aus der Tagesübersicht unter
-`http://100.84.255.39:8000`. Bei Liedern wird der manuelle Wert übernommen, nicht
+`https://privateplanner.tail4de269.ts.net`. Dafür muss `PRIVATEPLANNER_MIXER_TOKEN`
+als Umgebungsvariable beim PrivatePlanner gesetzt sein. Auf Windows liest der
+Mixer denselben Token aus `C:\ProgramData\MixerMuteService\privateplanner-mixer-token.txt`;
+die Datei ist nur für Administratoren und SYSTEM lesbar und bleibt bei Updates
+erhalten. Den Token nie ins Repository übernehmen. Der Rechner des Mixer-Dienstes muss
+mit Tailscale verbunden sein. Bei Liedern wird der manuelle Wert übernommen, nicht
 der Name der Musikbegleitung. Der Import füllt die Vorschau, ändert das Programm
 aber erst beim Anwenden der Vorlage. Der PrivatePlanner muss vom Rechner des
 Mixer-Dienstes erreichbar sein und die Felder in der Tagesübersicht anzeigen.
