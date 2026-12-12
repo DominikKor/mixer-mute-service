@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import urllib.error
+from urllib.parse import quote
 import urllib.request
 from ipaddress import IPv4Address
 from typing import Any, Optional
@@ -24,6 +25,7 @@ AGENT_PORT = 8766
 # Starting music: the agent waits up to 10 s for mpv on a cold start
 # (desktop_agent IPC_CONNECT_SECONDS), so its answer may take that long.
 AUDIO_TIMEOUT_SECONDS = 15.0
+ACTION_UPLOAD_MAX_BYTES = 100 * 1024 * 1024
 
 
 class AgentError(Exception):
@@ -82,6 +84,21 @@ def _post(url: str, token: str, payload: dict, timeout: float) -> dict:
     return data
 
 
+def _post_file(url: str, token: str, filename: str, content: bytes, timeout: float) -> dict:
+    req = urllib.request.Request(
+        url,
+        data=content,
+        headers={"Content-Type": "application/octet-stream", "X-Display-Token": token,
+                 "X-Upload-Filename": quote(filename, safe="")},
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as response:
+        data = json.loads(response.read().decode("utf-8"))
+    if not isinstance(data, dict):
+        raise ValueError("agent answer is not a JSON object")
+    return data
+
+
 def _error_body(exc: urllib.error.HTTPError) -> Optional[dict]:
     try:
         data: Any = json.loads(exc.read().decode("utf-8"))
@@ -116,4 +133,24 @@ async def call(display_cfg, target_ip: str, path: str, payload: dict, timeout: f
     except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
         log.log(logging.DEBUG if quiet else logging.WARNING, "Display agent %s unavailable for %s: %s",
                 target_ip, path, exc)
+        raise AgentError("display agent unavailable", 502) from exc
+
+
+async def upload_action_file(display_cfg, target_ip: str, filename: str, content: bytes,
+                             timeout: float = 30.0) -> dict:
+    """Store one uploaded Action Button file on its selected display PC."""
+    token = agent_token(display_cfg)
+    if not token:
+        raise AgentError("desktop display is not configured", 503)
+    if not allowed_target(target_ip):
+        raise AgentError("display agent address must be a LAN address", 400)
+    if not isinstance(content, bytes) or not 0 < len(content) <= ACTION_UPLOAD_MAX_BYTES:
+        raise AgentError("uploaded file must be between 1 byte and 100 MB", 413)
+    url = f"http://{target_ip}:{AGENT_PORT}/action-file"
+    try:
+        return await asyncio.to_thread(_post_file, url, token, filename, content, timeout)
+    except urllib.error.HTTPError as exc:
+        raise AgentError("display agent rejected the upload", 502,
+                         agent_status=exc.code, body=_error_body(exc)) from exc
+    except (urllib.error.URLError, TimeoutError, OSError, ValueError) as exc:
         raise AgentError("display agent unavailable", 502) from exc

@@ -151,6 +151,43 @@ async def update_desktop_profile(profile_id: str, request: Request, body: dict =
     return await _save_profile(request, profile_id, body, create=False)
 
 
+@router.post("/desktop/upload")
+async def upload_desktop_file(request: Request):
+    """Upload a browser-selected file to the selected PC's Action Button folder."""
+    target_ip = request.query_params.get("target_ip", "")
+    filename = request.query_params.get("filename", "")
+    if not display_agent.allowed_target(target_ip):
+        return fail("target_ip: must be a LAN address", 400)
+    if (not filename or len(filename) > 180 or filename in (".", "..")
+            or any(char in filename for char in ("/", "\\", "\x00", "\r", "\n"))):
+        return fail("filename: invalid file name", 400)
+    if request.headers.get("content-type", "").split(";", 1)[0].strip().lower() != "application/octet-stream":
+        return fail("Content-Type must be application/octet-stream", 415)
+    content_length = request.headers.get("content-length")
+    if content_length:
+        try:
+            if not 0 < int(content_length) <= display_agent.ACTION_UPLOAD_MAX_BYTES:
+                return fail("uploaded file must be between 1 byte and 100 MB", 413)
+        except ValueError:
+            return fail("invalid content length", 400)
+    content = bytearray()
+    async for chunk in request.stream():
+        content.extend(chunk)
+        if len(content) > display_agent.ACTION_UPLOAD_MAX_BYTES:
+            return fail("uploaded file must be between 1 byte and 100 MB", 413)
+    if not content:
+        return fail("uploaded file is empty", 400)
+    try:
+        result = await display_agent.upload_action_file(
+            request.app.state.cfg.desktop_display, target_ip, filename, bytes(content),
+        )
+    except display_agent.AgentError as exc:
+        return fail(exc.reason, exc.status)
+    if not isinstance(result.get("path"), str):
+        return fail("display agent returned no file path", 502)
+    return {"ok": True, "path": result["path"]}
+
+
 @router.post("/desktop/profiles/{profile_id}/duplicate")
 async def duplicate_desktop_profile(profile_id: str, request: Request):
     """Copy a profile; the copy ("… (Kopie)") sits right after the original."""

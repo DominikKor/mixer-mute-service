@@ -542,6 +542,53 @@ async function saveProfile(event) {
   await refresh();
 }
 
+async function uploadActionFile(file) {
+  const status = $("pf-upload-status");
+  const button = $("pf-upload-trigger");
+  const target = $("pf-ip");
+  status.hidden = false;
+  if (!file) { status.hidden = true; return; }
+  if (!target.value || !IPV4_RE.test(target.value)) {
+    status.textContent = "Bitte zuerst einen Ziel-PC wählen.";
+    return;
+  }
+  if (file.size < 1 || file.size > 100 * 1024 * 1024) {
+    status.textContent = "Die Datei muss zwischen 1 Byte und 100 MB groß sein.";
+    return;
+  }
+  button.disabled = true;
+  target.disabled = true;
+  $("pf-save").disabled = true;
+  $("pf-cancel").disabled = true;
+  status.textContent = `Wird auf ${target.value} hochgeladen…`;
+  const query = new URLSearchParams({ target_ip: target.value, filename: file.name });
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 120000);
+  try {
+    const response = await fetch(`/desktop/upload?${query}`, {
+      method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: file,
+      signal: controller.signal,
+    });
+    let data = {};
+    try { data = await response.json(); } catch (_) {}
+    if (!response.ok || data.ok === false || typeof data.path !== "string") {
+      status.textContent = `Upload fehlgeschlagen: ${data.reason || `HTTP ${response.status}`}`;
+      return;
+    }
+    $("pf-path").value = data.path;
+    syncProfileForm();
+    status.textContent = `${file.name} auf ${target.value} hochgeladen.`;
+  } catch (_) {
+    status.textContent = controller.signal.aborted ? "Upload-Zeitüberschreitung." : "Upload fehlgeschlagen: Dienst nicht erreichbar.";
+  } finally {
+    clearTimeout(timeout);
+    button.disabled = false;
+    target.disabled = false;
+    $("pf-save").disabled = false;
+    $("pf-cancel").disabled = false;
+  }
+}
+
 // Cards are built once per channel and then updated in place, so a fader that
 // is being dragged is never replaced by the once-per-second refresh.
 const CARDS = {};
@@ -732,6 +779,12 @@ $("pf-type").addEventListener("click", event => {
   if (key) pickProfileType(key.dataset.type);
 });
 $("pf-spotlight-edit").addEventListener("click", openSpotlightDialog);
+$("pf-upload-trigger").addEventListener("click", () => $("pf-upload-file").click());
+$("pf-upload-file").addEventListener("change", event => {
+  const file = event.target.files && event.target.files[0];
+  uploadActionFile(file);
+  event.target.value = "";
+});
 // "www.gemeinde.de" typed: https:// is added when the field is left, so the
 // person sees what is saved.
 $("pf-path").addEventListener("change", () => {

@@ -636,6 +636,13 @@ textarea.pf-input { resize: vertical; min-height: 64px; }
   box-shadow: var(--sel-glow), inset 0 1px 0 rgba(255,255,255,.28), 0 2px 3px rgba(0,0,0,.55);
 }
 .pf-path-block { display: flex; flex-direction: column; gap: 12px; }
+.pf-path-entry { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: end; gap: 8px; min-width: 0; }
+button.pf-upload-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 44px; padding: 0 12px; white-space: nowrap; }
+.pf-upload-btn svg { width: 17px; height: 17px; flex: none; }
+@media (max-width: 420px) {
+  .pf-path-entry { grid-template-columns: minmax(0, 1fr); }
+  button.pf-upload-btn { justify-self: start; }
+}
 /* The kind of a file or link comes from its path: a read-only label under the path */
 .pf-kind-row { display: flex; flex-direction: column; gap: 6px; margin-top: -4px; }
 /* A setting shown, not edited here (the Spotlight folder: "Ordner…" changes it) */

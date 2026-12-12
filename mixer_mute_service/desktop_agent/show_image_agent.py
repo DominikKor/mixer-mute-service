@@ -70,6 +70,7 @@ requests: queue.Queue[dict] = queue.Queue()
 AGENT_DIR = Path(__file__).resolve().parent
 VERSION_FILE = AGENT_DIR / "version.txt"
 MAX_UPDATE_BYTES = 4 * 1024 * 1024
+MAX_ACTION_UPLOAD_BYTES = 100 * 1024 * 1024
 _UPDATE_FILE_RE = re.compile(r"^[A-Za-z0-9_-]{1,64}\.(?:py|txt|ps1)$")
 _VERSION_RE = re.compile(r"^[A-Za-z0-9._+-]{1,80}$")
 MAX_SONG_FILES = 5000
@@ -5180,7 +5181,7 @@ class DisplayHandler(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.path not in ("/display", "/audio", "/close", "/song", "/bible", "/song/metrics", "/songs/library",
                              "/songs/save", "/power", "/info", "/update", "/restart", "/pick-file",
-                             "/document", "/media"):
+                     "/document", "/media", "/action-file"):
             self.send_error(404)
             return
 
@@ -5188,6 +5189,10 @@ class DisplayHandler(BaseHTTPRequestHandler):
         supplied = self.headers.get("X-Display-Token", "")
         if not expected or not hmac.compare_digest(supplied, expected):
             self.send_error(401)
+            return
+
+        if self.path == "/action-file":
+            self._handle_action_file()
             return
 
         try:
@@ -5461,6 +5466,43 @@ class DisplayHandler(BaseHTTPRequestHandler):
             logger.exception("Media %s failed", body.get("action"))
             status, answer = 500, {"ok": False, "reason": "media request failed"}
         self._send_json(status, answer)
+
+    def _handle_action_file(self) -> None:
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            filename = urllib.parse.unquote(self.headers.get("X-Upload-Filename", ""), errors="strict")
+        except (ValueError, UnicodeDecodeError):
+            self.send_error(400)
+            return
+        if (not 0 < length <= MAX_ACTION_UPLOAD_BYTES or not filename or len(filename) > 180
+                or filename in (".", "..") or any(char in filename for char in ("/", "\\", "\x00", "\r", "\n"))):
+            self.send_error(400 if length <= MAX_ACTION_UPLOAD_BYTES else 413)
+            return
+        folder = agent_log_directory() / "action-files"
+        temporary = None
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            target = folder / f"{uuid.uuid4().hex}_{filename}"
+            descriptor, temporary = tempfile.mkstemp(prefix=".upload-", suffix=".part", dir=folder)
+            with os.fdopen(descriptor, "wb") as stream:
+                remaining = length
+                while remaining:
+                    chunk = self.rfile.read(min(1024 * 1024, remaining))
+                    if not chunk:
+                        raise OSError("upload ended before Content-Length")
+                    stream.write(chunk)
+                    remaining -= len(chunk)
+            os.replace(temporary, target)
+        except OSError:
+            if temporary:
+                try:
+                    os.unlink(temporary)
+                except OSError:
+                    pass
+            logger.exception("Action Button file upload failed")
+            self._send_json(500, {"ok": False, "reason": "uploaded file could not be saved"})
+            return
+        self._send_json(200, {"ok": True, "path": str(target)})
 
     def _handle_audio(self, body: dict) -> None:
         if (

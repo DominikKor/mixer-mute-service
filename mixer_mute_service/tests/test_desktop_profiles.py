@@ -350,6 +350,22 @@ with TestClient(app) as client:
     token_name = client.app.state.cfg.desktop_display.token_env
     previous_token = os.environ.get(token_name)
     os.environ[token_name] = "test-audio-token"
+    upload_path = r"C:\Users\Test\MixerMuteService\action-files\uploaded_Mädchen.pdf"
+    with patch("app.display_agent._post_file", return_value={"ok": True, "path": upload_path}) as upload:
+        r = client.post("/desktop/upload", params={"target_ip": "192.168.188.11", "filename": "Mädchen.pdf"},
+                        content=b"%PDF-test", headers={"Content-Type": "application/octet-stream"})
+        check("file upload returns its target-PC path", r.status_code == 200 and r.json()["path"] == upload_path)
+        check("upload forwards exact bytes, filename and selected PC", upload.call_args.args == (
+            "http://192.168.188.11:8766/action-file", "test-audio-token", "Mädchen.pdf", b"%PDF-test", 30.0))
+    r = client.post("/desktop/upload", params={"target_ip": "8.8.8.8", "filename": "file.pdf"},
+                    content=b"x", headers={"Content-Type": "application/octet-stream"})
+    check("upload refuses a non-LAN target", r.status_code == 400)
+    r = client.post("/desktop/upload", params={"target_ip": "192.168.188.11", "filename": "../file.pdf"},
+                    content=b"x", headers={"Content-Type": "application/octet-stream"})
+    check("upload refuses path traversal in filename", r.status_code == 400)
+    r = client.post("/desktop/upload", params={"target_ip": "192.168.188.11", "filename": "file.pdf"},
+                    content=b"x", headers={"Content-Type": "text/plain"})
+    check("upload requires binary content type", r.status_code == 415)
     with patch("app.display_agent._post", side_effect=lambda _url, _token, payload, _timeout: {
         "ok": True, "action": payload["action"]
     }) as forward:

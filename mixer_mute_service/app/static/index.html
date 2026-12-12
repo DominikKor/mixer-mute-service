@@ -787,8 +787,16 @@
       <span id="pf-spotlight-hint" class="pf-hint"></span>
     </div>
     <div id="pf-path-block" class="pf-path-block">
-      <label class="pf-field"><span id="pf-path-label">Pfad auf dem Ziel-PC</span>
-        <input id="pf-path" class="pf-input mono" type="text" autocomplete="off" spellcheck="false" /></label>
+      <div class="pf-path-entry">
+        <label class="pf-field"><span id="pf-path-label">Pfad auf dem Ziel-PC</span>
+          <input id="pf-path" class="pf-input mono" type="text" autocomplete="off" spellcheck="false" /></label>
+        <button type="button" id="pf-upload-trigger" class="pf-upload-btn" title="Datei auf den ausgewählten Ziel-PC hochladen">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V4m-5 5 5-5 5 5"/><path d="M5 14v5h14v-5"/></svg>
+          <span>Datei hochladen</span>
+        </button>
+        <input id="pf-upload-file" type="file" hidden />
+      </div>
+      <span id="pf-upload-status" class="pf-hint" role="status" aria-live="polite" hidden></span>
       <div class="pf-kind-row">
         <span id="pf-kind-detected" class="pf-kind-detected" role="status" aria-live="polite" hidden></span>
         <span id="pf-path-hint" class="pf-hint"></span>

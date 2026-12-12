@@ -7,8 +7,11 @@ timed out, and that a second dialog is refused while one is open."""
 import io
 import json
 import os
+import pathlib
 import subprocess
+import tempfile
 import threading
+import urllib.parse
 import unittest
 from unittest.mock import patch
 
@@ -54,6 +57,31 @@ def handle(body):
 
 @unittest.skipIf(tkinter is None, "this Python has no tkinter; the desktop agent needs it")
 class FileDialogTests(unittest.TestCase):
+    def test_action_file_upload_is_saved_without_overwriting(self):
+        class UploadHandler(FakeHandler):
+            def __init__(self, filename, content):
+                super().__init__()
+                self.headers = {
+                    "Content-Length": str(len(content)),
+                    "X-Upload-Filename": urllib.parse.quote(filename, safe=""),
+                }
+                self.rfile = io.BytesIO(content)
+
+        with tempfile.TemporaryDirectory() as folder, patch.object(agent, "agent_log_directory", return_value=pathlib.Path(folder)):
+            handler = UploadHandler("Mädchen.pdf", b"%PDF-test")
+            agent.DisplayHandler._handle_action_file(handler)
+            result = handler.answer()
+            saved = pathlib.Path(result["path"])
+            self.assertEqual(handler.status, 200)
+            self.assertEqual(saved.parent, pathlib.Path(folder) / "action-files")
+            self.assertTrue(saved.name.endswith("_Mädchen.pdf"))
+            self.assertEqual(saved.read_bytes(), b"%PDF-test")
+
+            invalid = UploadHandler("..\\outside.pdf", b"no")
+            agent.DisplayHandler._handle_action_file(invalid)
+            self.assertEqual(invalid.errors, [400])
+            self.assertEqual(list(saved.parent.iterdir()), [saved])
+
     def test_powershell_gets_the_start_folder_only_through_the_environment(self):
         start = "C:\\Musik'; Remove-Item C:\\ -Recurse; '"
         done = subprocess.CompletedProcess([], 0, stdout="\ufeffC:\\Musik\\Intro.mp3\r\n".encode("utf-8"), stderr=b"")
