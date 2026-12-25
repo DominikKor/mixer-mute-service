@@ -941,8 +941,10 @@ SONG_SCREENS_GRACE = 0.05
 
 class ScreenSender:
     """Sends /song requests to one PC's display agent, one at a time and in
-    order: a screen that answers gets every step. While the PC does not
-    answer it is "down": steps do not wait for it, only the newest request
+    order: a screen that keeps up gets every step. One that is slower than
+    the presses goes straight to the newest request (never through the old
+    slides one by one); the steps it skipped are answered with that one's
+    result. While the PC does not answer it is "down": steps do not wait for it, only the newest request
     is kept for it (it shows the current slide when it is back, without
     replaying the ones it missed), and that is tried again every
     SONG_SCREEN_RETRY seconds until it answers. The requests are passed
@@ -1015,7 +1017,10 @@ class ScreenSender:
                     if not self.queue:
                         self.queue.append((self.done_seq, *self.latest))
                 continue
-            seq, cfg, payload = self.queue.popleft()
+            # Behind: only the newest. The waiters of the ones left out have a
+            # lower seq, so they get its result below.
+            seq, cfg, payload = self.queue.pop()
+            self.queue.clear()
             result, status = await _agent_call(cfg, self.ip, "/song", payload, SONG_SCREEN_TIMEOUT, self.memory)
             ok = status == 200 and result.get("ok") is not False
             if not ok and (self.up or not self.tried):
@@ -1025,9 +1030,6 @@ class ScreenSender:
             self.tried = True
             self.up = ok
             self.reason = None if ok else (result.get("reason") or f"HTTP {status}")
-            if not ok:
-                while len(self.queue) > 1:   # just went down: skip to the newest
-                    self.queue.popleft()
             self.done_seq = max(self.done_seq, seq)
             waiting = []
             for waiting_seq, future in self.waiters:

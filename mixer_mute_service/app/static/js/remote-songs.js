@@ -129,8 +129,10 @@ async function rmSend() {
     RM.steps++;
     if (result.status === 401) { RM.queue = []; rmRefused(result.data); return; }
     RM.offline = result.status === 0;
-    if (!result.ok || result.data.step_key !== tap.to) RM.queue = [];   // not where the later taps went on from
+    const dropped = (!result.ok || result.data.step_key !== tap.to) && RM.queue.length > 0;
+    if (dropped) RM.queue = [];   // not where the later taps went on from (all are steps: the phone has no black or off)
     rmAnswerMessage(result);
+    if (dropped && (result.ok || result.data.code === "stale")) rmMessage("Jemand war schneller – bitte nochmal tippen.", "warn");
     // More on the way: the phone stays at the slide of the last tap.
     if ("step_key" in result.data) RM.base = result.data;
     if (!RM.queue.length) rmTake(RM.base);

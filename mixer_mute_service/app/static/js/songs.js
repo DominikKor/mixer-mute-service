@@ -183,8 +183,9 @@ async function refreshSongLive() {
 // meanwhile; the service's answer then confirms or corrects it. Quick presses
 // are sent one after the other, each with the state it was pressed from, so
 // none is lost and none skips a slide. If one is refused or no screen took it,
-// the ones after it are dropped and the page shows what the service says is
-// on screen. A press whose result the page cannot know (another song, "Aus")
+// the page shows what the service says is on screen, and the steps after it
+// are dropped (with a message): they went on from a slide that never came.
+// "Schwarz", "Aus" and another song are sent all the same (songPressHolds). A press whose result the page cannot know (another song, "Aus")
 // waits for the answer: SONG_BUSY.
 const SONG_QUEUE = { waiting: [], sent: null, base: null, at: -Infinity, late: false, lateTimer: 0 };
 const SONG_QUEUE_MAX = 4;          // more are not taken: a service that hangs must not page on by itself later
@@ -211,20 +212,23 @@ function songAhead(path, body, live, count) {
   return null;
 }
 
-function songAction(path, body) {
+function songSlideCount(live) { return live.song ? songDisplaySlides(live.song, SONG_SETTINGS || {}).length : 0; }
+
+// resume: back from black, to whatever slide is live when it is sent.
+function songAction(path, body, resume = false) {
   if (SONG_BUSY) return;
   if (SONG_QUEUE.waiting.length + (SONG_QUEUE.sent ? 1 : 0) >= SONG_QUEUE_MAX) {
     toast("Die Liedanzeige antwortet noch nicht – einen Moment", "info");
     return;
   }
-  const ahead = songAhead(path, body, SONG_LIVE, SONG_LIVE.song ? songDisplaySlides(SONG_LIVE.song, SONG_SETTINGS || {}).length : 0);
+  const ahead = songAhead(path, body, SONG_LIVE, songSlideCount(SONG_LIVE));
   if (!songStepsPending()) {
     SONG_QUEUE.base = SONG_LIVE;
     SONG_QUEUE.lateTimer = setTimeout(() => { SONG_QUEUE.late = true; renderSongLive(); }, SONG_LATE_MS);
   }
   if (ahead) SONG_LIVE = { ...SONG_LIVE, ...ahead };
   else SONG_BUSY = true;
-  SONG_QUEUE.waiting.push({ path, body, key: ahead ? songStepKey() : null });
+  SONG_QUEUE.waiting.push({ path, body, resume, key: ahead ? songStepKey() : null });
   SONG_QUEUE.at = performance.now();
   SONG_LIVE_STEPS++;
   sendSongPresses();   // on its way before anything is drawn
@@ -250,15 +254,45 @@ async function sendSongPresses() {
   if (unknown) await Promise.all([refreshSongLive(), refreshProgramState()]);
 }
 
-// The answer to one press; false if it does not say what is on screen.
+// Is a waiting press still right after one before it failed? A step is not
+// (it names the slide it was pressed on). A jump to a slide is, while the
+// answer (known) says that its song is still on screen. Back from black is
+// while no other song is known to be. The rest does not depend on the live
+// song: black, off, another song.
+function songPressHolds(press, known) {
+  if (press.body && press.body.expected_step) return false;
+  if (press.path !== "/songs/show" || !(press.key || press.resume)) return true;
+  return (known || press.resume) && press.body.song_id === SONG_QUEUE.base.song_id;
+}
+
+// The live song once the waiting presses are done, from what is on screen now.
+function songAfterWaiting() {
+  let live = { ...SONG_QUEUE.base };
+  for (const press of SONG_QUEUE.waiting) {
+    if (press.resume && live.song && press.body.song_id === live.song_id) {
+      press.body = { ...press.body, slide: live.slide, ...(live.song.layout_rev ? { rev: live.song.layout_rev } : {}) };
+    }
+    const ahead = songAhead(press.path, press.body, live, songSlideCount(live));
+    if (ahead) live = { ...live, ...ahead };
+    press.key = ahead ? songStepKey(live) : null;
+  }
+  return live;
+}
+
+// The answer to one press; false if it does not say what is on screen (a
+// refused "show" names its song, but no slide: that is not the live one).
 function takeSongAnswer(press, result) {
-  const data = result.data || {}, known = "song_id" in data;
+  const data = result.data || {}, known = "song_id" in data && "slide" in data;
   const taken = result.ok && data.ok !== false;
   if (known) SONG_QUEUE.base = { ...data, remote_connected: SONG_LIVE.remote_connected };
-  // Not where the later presses went on from: they are void.
-  if (!taken || !known || (press.key && press.key !== songStepKey(SONG_QUEUE.base))) SONG_QUEUE.waiting = [];
-  const ahead = SONG_QUEUE.waiting.length ? { slide: SONG_LIVE.slide, blank: SONG_LIVE.blank } : {};
-  SONG_LIVE = { ...SONG_QUEUE.base, ...ahead };
+  // Not where the later presses went on from.
+  if (!taken || !known || (press.key && press.key !== songStepKey(SONG_QUEUE.base))) {
+    const before = SONG_QUEUE.waiting.length;
+    SONG_QUEUE.waiting = SONG_QUEUE.waiting.filter(later => songPressHolds(later, known));
+    const dropped = before - SONG_QUEUE.waiting.length;
+    if (dropped) toast(dropped === 1 ? "Eine weitere Eingabe wurde nicht ausgeführt" : `${dropped} weitere Eingaben wurden nicht ausgeführt`, "info");
+  }
+  SONG_LIVE = songAfterWaiting();
   SONG_LIVE_STEPS++;
   SONG_QUEUE.at = performance.now();
   return known;
@@ -292,7 +326,7 @@ function songBlankToggle() {
     songAction(SONG_LIVE.blank ? "/songs/hide" : "/songs/blank");
     return;
   }
-  if (SONG_LIVE.blank) songAction("/songs/show", { song_id: SONG_LIVE.song_id, slide: SONG_LIVE.slide, ...songLiveRev() });
+  if (SONG_LIVE.blank) songAction("/songs/show", { song_id: SONG_LIVE.song_id, slide: SONG_LIVE.slide, ...songLiveRev() }, true);
   else songAction("/songs/blank");
 }
 
