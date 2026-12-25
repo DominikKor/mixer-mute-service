@@ -387,6 +387,11 @@ class MediaAndCameraTest(unittest.TestCase):
 
 
 class WiringTest(unittest.TestCase):
+    def test_weiter_and_zurueck_step_the_song_while_a_row_starts(self):
+        cue = function_body(source("program"), "updateProgramCue")
+        self.assertIn('put(go, "disabled", weiter.step === "end" || (PROGRAM_BUSY.size > 0 && !programSongStep(weiter)));', cue)
+        self.assertIn('put(backKey, "disabled", back.step === "none" || (PROGRAM_BUSY.size > 0 && !programSongStep(back)));', cue)
+
     def test_folded_sections_are_up_to_date_when_they_open(self):
         app, main = source("app"), source("main")
         self.assertIn("if (opened) pollNow();", function_body(app, "setSectionOpen"))
