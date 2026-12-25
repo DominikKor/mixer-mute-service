@@ -772,13 +772,10 @@ button.section-toggle:active:not(:disabled) { transform: none; box-shadow: none;
   position: relative; display: flex; gap: 6px; flex: 0 1 auto; min-width: 0; overflow-x: auto;
   overscroll-behavior-x: contain; scrollbar-width: none; -webkit-overflow-scrolling: touch;
 }
-/* More tabs beyond an edge: that edge fades out (all views are also in the "⋮"). */
-.channel-view-tabs.more-right { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); }
-.channel-view-tabs.more-left { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent); }
-.channel-view-tabs.more-left.more-right {
-  -webkit-mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent);
-  mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent);
-}
+/* More tabs beyond an edge: a light line on that side (all views are also in the "⋮"; a gradient mask costs a surface). */
+.channel-view-tabs.more-right { box-shadow: inset -3px 0 0 rgba(255,255,255,.22); }
+.channel-view-tabs.more-left { box-shadow: inset 3px 0 0 rgba(255,255,255,.22); }
+.channel-view-tabs.more-left.more-right { box-shadow: inset 3px 0 0 rgba(255,255,255,.22), inset -3px 0 0 rgba(255,255,255,.22); }
 .channel-view-tabs::-webkit-scrollbar { display: none; }
 .channel-view-slot { display: flex; flex-shrink: 0; }
 button.channel-view-tab { min-height: 44px; padding: 0 14px; font-size: 12px; white-space: nowrap; }
@@ -1283,6 +1280,7 @@ button.shortcut-load-item {
 .slide-box {
   position: relative; width: 100%; aspect-ratio: 16 / 9; overflow: hidden; border-radius: 4px;
   border: 1px solid #000; background: #000; color: #fff; box-shadow: 0 1px 0 rgba(255,255,255,.05);
+  contain: layout paint style;   /* a new slide text re-lays out this box only */
 }
 .slide-line, .slide-title, .slide-copy {
   position: absolute; left: 0; right: 0; text-align: center; white-space: pre; line-height: 1; pointer-events: none;

@@ -12,6 +12,7 @@ So:
 * nothing transitions box-shadow, filter or `all` (hover/press is immediate);
 * every :hover rule sits in `@media (hover: hover)` (no sticky hover on touch);
 * `body:has(...)` / `html:has(...)` only looks at direct children;
+* no gradient masks (an extra surface per repaint);
 * blurred (soft) box-shadows are limited to a small budget.
 """
 
@@ -149,6 +150,14 @@ class CheapStyleTests(unittest.TestCase):
                 for prop, value in declarations(body):
                     if prop in ("filter", "backdrop-filter") and value != "none":
                         self.assertIn("data-dim", prelude, f"{file}: {prelude} {{ {prop}: {value} }}")
+
+    def test_no_gradient_masks(self):
+        # a mask-image gradient needs an extra surface whenever its element repaints (strips, chip lines)
+        for file, text in all_css().items():
+            for stack, prelude, body in blocks(text):
+                for prop, value in declarations(body):
+                    if prop in ("mask-image", "-webkit-mask-image"):
+                        self.assertNotIn("gradient", value, f"{file}: {prelude}")
 
     def test_nothing_transitions_shadow_filter_or_all(self):
         for file, text in all_css().items():
