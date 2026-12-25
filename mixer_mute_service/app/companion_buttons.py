@@ -600,8 +600,10 @@ class CompanionButtonStore:
         })
 
     async def snapshot(self) -> dict:
+        """The keys, their categories and the camera keys (camera_buttons), at one moment."""
         async with self._lock:
-            return {"categories": deepcopy(self._categories), "buttons": deepcopy(self._buttons)}
+            return {"categories": deepcopy(self._categories), "buttons": deepcopy(self._buttons),
+                    "camera_buttons": self._camera_buttons()}
 
     async def camera_buttons(self) -> List[dict]:
         """The catalog's camera keys, with the labels they had in Steuerung,

@@ -2349,7 +2349,8 @@ Everything runs on one event loop, so three rules keep it quick:
 - **No polled page waits for a device.** `/lights`, `/media` and `/obs/status`
   give the last answer after about 12 ms; the newer one comes with the next poll.
   Only without an answer (right after the service started) or right after a key
-  they wait for one, up to 1 s (`/media` 1.6 s). An answer asked for before a key is never shown
+  they wait for one, up to 1 s (`/media` 1.6 s). A room light state older than 10 s
+  is waited for too (0.4 s), and is unknown without a new answer. An answer asked for before a key is never shown
   after it. The mixer's safety checks use none of this: they read the live state.
 - **Nothing blocks the event loop.** Calls to devices run in worker threads, each
   kind of device in its own pool (`app/pools.py`), so one that hangs delays no

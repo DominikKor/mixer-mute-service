@@ -233,6 +233,8 @@ async def lifespan(app: FastAPI):
     app.state.light_scenes = _optional(app, "light scenes", lambda: LightSceneStore(data_dir / "light_scenes.json"))
     app.state.names = _optional(app, "names", lambda: NameStore(data_dir / "display_names.json"))
     app.state.light_circuits = CircuitCache()
+    if app.state.native_controls is not None:   # whoever switches a circuit: the pages know at once
+        app.state.native_controls.on_circuits = app.state.light_circuits.switched
     app.state.light_last_scene = None  # id of the light scene applied last
     app.state.power_control = _optional(
         app, "power control", lambda: PowerControlStore(data_dir / "power_off_config.json"))

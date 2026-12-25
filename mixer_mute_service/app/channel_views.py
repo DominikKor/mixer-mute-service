@@ -145,13 +145,18 @@ class ChannelViewStore:
 
     async def listing(self, valid: Iterable[int]) -> List[dict]:
         """"Alle" first, then the saved views with only channels the service knows."""
+        return (await self.view(valid))["views"]
+
+    async def view(self, valid: Iterable[int]) -> dict:
+        """{"revision", "views"}: the listing and its revision, read at one
+        moment (a page sends the revision back with a change)."""
         valid = set(valid)
         async with self._lock:
-            views = deepcopy(self._views)
+            revision, views = self.revision, deepcopy(self._views)
         out = [{"id": ALL_ID, "name": ALL_NAME, "builtin": True, "channels": sorted(valid)}]
         for view in views:
             out.append({**view, "builtin": False, "channels": [ch for ch in view["channels"] if ch in valid]})
-        return out
+        return {"revision": revision, "views": out}
 
     async def create(self, name, channels, valid: Iterable[int]) -> dict:
         name = _clean_name(name)
@@ -235,7 +240,7 @@ async def list_channel_views(request: Request):
     store = _store(request)
     if store is None:
         return _unavailable()
-    return JSONResponse({"revision": store.revision, "views": await store.listing(request.app.state.cfg.valid_channels())})
+    return JSONResponse(await store.view(request.app.state.cfg.valid_channels()))
 
 
 @router.post("/channel-views")
@@ -259,8 +264,7 @@ async def order_channel_views(request: Request, body: dict = Body(...)):
         await store.reorder(body.get("ids"), body.get("revision"))
     except ViewError as exc:
         return _error(exc)
-    return {"ok": True, "revision": store.revision,
-            "views": await store.listing(request.app.state.cfg.valid_channels())}
+    return {"ok": True, **await store.view(request.app.state.cfg.valid_channels())}
 
 
 @router.put("/channel-views/{view_id}")

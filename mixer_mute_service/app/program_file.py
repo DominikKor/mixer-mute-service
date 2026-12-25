@@ -83,8 +83,8 @@ class Names:
         buttons = {}
         store = state.companion_button_store
         if store is not None:
-            buttons = {b["id"]: b["label"] for b in (await store.snapshot())["buttons"]}
-            buttons.update({b["id"]: b["label"] for b in await store.camera_buttons()})
+            keys = await store.snapshot()
+            buttons = {b["id"]: b["label"] for b in (*keys["buttons"], *keys["camera_buttons"])}
         buttons.update({i: COMPANION_BUTTONS_BY_ID[i]["label"] for i in CATALOG_ONLY_IDS})
         return cls(request, scenes, buttons)
 

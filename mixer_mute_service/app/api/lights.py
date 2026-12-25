@@ -150,10 +150,8 @@ async def lights_circuits(request: Request, body: dict = Body(...)):
         errors = await native.set_circuits(states)
     except NativeControlError as exc:
         return fail(str(exc), 400)
-    cache = request.app.state.light_circuits
-    cache.update({k: v for k, v in states.items() if k not in errors})
     # The confirmed states, so the page shows them without asking again.
-    circuits = cache.snapshot()
+    circuits = request.app.state.light_circuits.snapshot()
     if errors:
         return fail("room light not switched everywhere", 502, errors=errors, circuits=circuits)
     return {"ok": True, "circuits": circuits}
