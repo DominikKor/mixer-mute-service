@@ -11,7 +11,8 @@ result the page cannot know locks the keys until the answer; a screen that
 is still busy ("pending") is not reported as failed but asked for later;
 Weiter in the song goes out while a row is still starting, and quick
 presses never run on into the next row. The phone the same, never past
-black. The JS parts run in quickjs (skipped where it is missing, an error
+black. The live previews are drawn only when their slide, look or size
+changed (js/slide-render.js). The JS parts run in quickjs (skipped where it is missing, an error
 in CI with REQUIRE_TK=1).
 
 Run from mixer_mute_service:  python -m tests.test_ui_song_steps
@@ -35,6 +36,7 @@ SONGS_JS = (JS / "songs.js").read_text(encoding="utf-8")
 PROGRAM_JS = (JS / "program.js").read_text(encoding="utf-8")
 SCREENS_JS = (JS / "song-screens.js").read_text(encoding="utf-8")
 PHONE_JS = (JS / "remote-songs.js").read_text(encoding="utf-8")
+SLIDE_JS = (JS / "slide-render.js").read_text(encoding="utf-8")
 
 
 def between(source: str, start: str, end: str) -> str:
@@ -222,6 +224,44 @@ class PageTest(JsCase):
         self.assertEqual(self.get("STARTED"), [])
         self.run_js("NOW += 500; programWeiterGo()")
         self.assertEqual(self.get("STARTED"), ["next"])
+
+
+@unittest.skipIf(quickjs is None, "quickjs not installed")
+class DrawingTest(JsCase):
+    """js/slide-render.js: a live preview is drawn only when it changed, without asking for its size again."""
+    source = """
+var ASKED = 0, DRAWN = 0, WATCHED = [], TELL = null;
+class ResizeObserver { constructor(fn) { TELL = fn; } observe(el) { WATCHED.push(el); } }
+var W = 160;
+var box = { get clientWidth() { ASKED++; return W; }, clientHeight: 90, style: {}, classList: { toggle() {} },
+  replaceChildren() { DRAWN++; }, appendChild() {} };
+var document = { createElement() { return { style: {} }; } };
+var LOOK = { font: "Verdana", font_size: 72, text_color: "#ffffff", background_color: "#000000" };
+""" + SLIDE_JS
+
+    def test_drawn_only_when_it_changed(self):
+        self.assertTrue(self.get("renderLiveSlide(box, {text: 'Eins'}, LOOK)"))
+        self.assertFalse(self.get("renderLiveSlide(box, {text: 'Eins'}, LOOK)"))   # the answer to the press
+        self.assertTrue(self.get("renderLiveSlide(box, {text: 'Zwei'}, LOOK)"))
+        self.assertTrue(self.get("renderLiveSlide(box, {blank: true}, LOOK)"))
+        self.assertTrue(self.get("renderLiveSlide(box, {blank: true}, {...LOOK, font_size: 60})"))
+        self.assertEqual(self.get("[DRAWN, ASKED, WATCHED.length]"), [4, 1, 1])   # the size: asked once, then told
+
+    def test_another_size_is_drawn_again(self):
+        self.run_js("renderLiveSlide(box, {text: 'Eins'}, LOOK); W = 300; TELL([{target: box}])")
+        self.assertEqual(self.get("slideBoxSize(box).w"), 300)
+        self.assertTrue(self.get("renderLiveSlide(box, {text: 'Eins'}, LOOK)"))
+
+    def test_equal_text_is_not_written(self):
+        self.run_js("var WRITES = 0; var el = { t: 'a', get textContent() { return this.t; }, set textContent(v) { WRITES++; this.t = v; } };"
+                    "putNew(el, 'textContent', 'a'); putNew(el, 'textContent', 'b'); putNew(el, 'textContent', 'b')")
+        self.assertEqual(self.get("[WRITES, el.t]"), [1, "b"])
+
+    def test_the_slide_comes_first(self):
+        body = function_body(SONGS_JS, "renderSongLive")
+        self.assertLess(body.index("renderSongPreview();"), body.index("renderSongDock();"))
+        self.assertIn("renderLiveSlide(preview,", function_body(SONGS_JS, "renderSongPreview"))
+        self.assertIn("new ResizeObserver(renderSongPreview)", SONGS_JS)   # a resize draws the preview, not everything
 
 
 PHONE_STUBS = STUBS + """

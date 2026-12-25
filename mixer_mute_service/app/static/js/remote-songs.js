@@ -217,11 +217,18 @@ function rmRender() {
     : rmSlideName(song, s.slide, s.slide_count);
   const box = rm$("rm-preview");
   box.classList.toggle("blank", !!s.blank);
-  renderSlide(box, s.blank ? { blank: true } : songSlide(song, s.slide, settings), settings);
+  renderLiveSlide(box, s.blank ? { blank: true } : songSlide(song, s.slide, settings), settings);
   // The next slides: from black the slide it hid, after the last one black.
+  // Drawn again for another slide, song, look or size, not at every poll.
   const next = rm$("rm-next");
-  next.replaceChildren();
-  if (s.at_end) {
+  const size = slideBoxSize(box);
+  const sig = JSON.stringify([s.step_key, s.slide_count, song.layout_rev || 0, settings, size.w, size.h]);
+  const same = next.dataset.sig === sig && next.childElementCount > 0;
+  next.dataset.sig = sig;
+  if (!same) next.replaceChildren();
+  if (same) {
+    // as drawn
+  } else if (s.at_end) {
     const end = document.createElement("div");
     end.className = "rm-end";
     end.textContent = "Ende des Liedes – weiter geht es am Hauptbildschirm.";

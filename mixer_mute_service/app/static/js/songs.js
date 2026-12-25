@@ -100,7 +100,17 @@ function songBooks(song) {
   return songBookList(song).filter(book => book !== main).map(bookText).filter(Boolean).join(" · ");
 }
 
+// The preview of what the screens show; only drawn when it is another slide.
+function renderSongPreview() {
+  const song = SONG_LIVE.song, preview = $("song-preview");
+  if (!song || !SONG_SETTINGS) return;
+  preview.classList.toggle("blank", !!SONG_LIVE.blank);
+  renderLiveSlide(preview, SONG_LIVE.blank ? { blank: true } : songSlide(song, SONG_LIVE.slide, SONG_SETTINGS), SONG_SETTINGS);
+}
+
+// Runs at every press and again at its answer: writes only what is different.
 function renderSongLive() {
+  renderSongPreview();
   renderSongDock();   // js/song-dock.js: the same keys at the running program row
   updateProgramCue();   // program.js: in the running row's song, Weiter says "Nächste Folie" / "Schwarz"
   renderSongScreens();   // js/song-screens.js: where the lyrics go, which screen failed
@@ -109,17 +119,14 @@ function renderSongLive() {
   const wrap = $("song-live");
   const song = SONG_LIVE.song;
   wrap.classList.toggle("idle", !song);
-  $("song-live-title").textContent = song ? songLabel(song)
-    : SONG_LIVE.blank ? "Bildschirm schwarz" : "Kein Lied auf dem Bildschirm";
-  $("song-live-pos").textContent = song
+  putNew($("song-live-title"), "textContent", song ? songLabel(song)
+    : SONG_LIVE.blank ? "Bildschirm schwarz" : "Kein Lied auf dem Bildschirm");
+  putNew($("song-live-pos"), "textContent", song
     ? (SONG_LIVE.blank ? "Schwarz" : `${SONG_LIVE.slide + 1} / ${songDisplaySlides(song, SONG_SETTINGS || {}).length}`)
-      + (SONG_QUEUE.late ? " …" : "") : "";
+      + (SONG_QUEUE.late ? " …" : "") : "");
   for (const id of ["song-prev-btn", "song-next-btn", "song-blank-btn", "song-hide-btn"]) $(id).disabled = !song || SONG_BUSY;
   $("song-blank-btn").classList.toggle("on", !!SONG_LIVE.blank);
   if (!song || !SONG_SETTINGS) return;
-  const preview = $("song-preview");
-  preview.classList.toggle("blank", !!SONG_LIVE.blank);
-  renderSlide(preview, SONG_LIVE.blank ? { blank: true } : songSlide(song, SONG_LIVE.slide, SONG_SETTINGS), SONG_SETTINGS);
   const strip = $("song-slides");
   const slides = songDisplaySlides(song, SONG_SETTINGS);
   const sig = JSON.stringify([song.id, song.layout_rev || 0, slides.length, SONG_SETTINGS]);
@@ -300,7 +307,7 @@ $("song-slides").addEventListener("click", event => {
 $("song-choose-btn").addEventListener("click", event => openSongSearch(event.currentTarget, song => {
   if (song) songAction("/songs/show", { song_id: song.id, slide: 0 });
 }, false, { allowCreate: false }));  // a new song is not put on the screen straight away
-new ResizeObserver(() => { if (SONG_LIVE.song && SONG_SETTINGS) renderSongLive(); }).observe($("song-preview"));
+new ResizeObserver(renderSongPreview).observe($("song-preview"));
 
 // ---- Presenter keys (whenever the page is open) ----------------------------
 // Clickers send Page Down / Page Up, many also "b" or "." for a black screen.

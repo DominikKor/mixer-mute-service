@@ -5,7 +5,7 @@
 // ---- Song dock ----------------------------------------------------------------
 // When the running program row shows a song, a drawer slides out of the
 // row's top edge, above its summary line: on the left a small preview of what
-// the screens show (renderSlide from songs.js, also black or "Aus"), on the
+// the screens show (renderLiveSlide in slide-render.js, also black or "Aus"), on the
 // right back, a chip per slide (tap to jump), Aus, Schwarz and the big
 // "Weiter", under them the first line of the next slide. It drives the same
 // song as the Liedanzeige section, through the same calls (songAction in
@@ -28,7 +28,7 @@
 // reads PROGRAM_ITEMS, PROGRAM_STATUS, PROGRAM_BUSY, SONG_LIVE, SONG_SETTINGS,
 // SONG_BUSY and SONG_QUEUE.
 
-const SONG_DOCK = { cell: null, chipsSig: "", observer: null, played: null, armedAt: 0, live: null };
+const SONG_DOCK = { cell: null, chipsSig: "", chip: undefined, observer: null, played: null, armedAt: 0, live: null };
 const SONG_DOCK_MS = 260;   // slide out / in (keep in sync with css/song-dock.css)
 // The dock's keys take no taps this long after they appear where something
 // else was (a second tap on PLAY, on "Zeigen" or a quick double tap must not
@@ -246,6 +246,7 @@ function openSongDock(row, keptByCaller = false) {
   const cell = buildSongDock();
   SONG_DOCK.cell = cell;
   SONG_DOCK.chipsSig = "";
+  SONG_DOCK.chip = undefined;
   SONG_DOCK.live = null;
   armSongDock(cell);
   const above = !keptByCaller && songDockAboveView(row.getBoundingClientRect().top);
@@ -323,6 +324,7 @@ function renderSongDockChips(cell, song, slides) {
   const sig = JSON.stringify([song.id, slides.map(slide => [slide.key, slide.title_slide || false])]);
   if (SONG_DOCK.chipsSig === sig) return strip;
   SONG_DOCK.chipsSig = sig;
+  SONG_DOCK.chip = undefined;   // the strip is new: look where its current chip is
   strip.replaceChildren(...slides.map((slide, i) => {
     const chip = document.createElement("button");
     chip.type = "button";
@@ -346,6 +348,14 @@ function songDockStripEdges(strip) {
 }
 
 // Keep the current chip in view inside its strip (never scrolls the page).
+// Only for another chip than before, and with the next frame: where it is can
+// only be asked after a layout, and the slide is not to wait for that.
+function songDockFollowChip(strip, chip) {
+  if (SONG_DOCK.chip === chip) return;
+  SONG_DOCK.chip = chip;
+  requestAnimationFrame(() => { if (SONG_DOCK.chip === chip && strip.isConnected) songDockScrollChip(strip, chip); });
+}
+
 function songDockScrollChip(strip, chip) {
   songDockStripEdges(strip);
   if (!chip || strip.scrollWidth <= strip.clientWidth) return;
@@ -356,7 +366,7 @@ function songDockScrollChip(strip, chip) {
 }
 
 // The preview: what the screens show (this song, another one, black or
-// nothing), drawn like the Liedanzeige draws it (renderSlide, songs.js).
+// nothing), drawn like the Liedanzeige draws it (js/slide-render.js).
 function renderSongDockPreview(cell) {
   const box = cell.querySelector(".sd-preview");
   const song = SONG_LIVE.song;
@@ -365,13 +375,8 @@ function renderSongDockPreview(cell) {
   box.classList.toggle("blank", state === "blank");
   box.setAttribute("aria-label", state === "off" ? "Bildschirme: kein Lied" : state === "blank" ? "Bildschirme: schwarz"
     : `Bildschirme: ${songLabel(song)}, Folie ${SONG_LIVE.slide + 1}`);
-  if (!SONG_SETTINGS || !box.clientWidth) return;
-  // layout_rev: the service laid the song out anew (slide sizes, title slide).
-  const sig = JSON.stringify([state, song && song.id, song && song.layout_rev, SONG_LIVE.slide, SONG_SETTINGS,
-    box.clientWidth, box.clientHeight]);
-  if (box.dataset.sig === sig) return;
-  box.dataset.sig = sig;
-  renderSlide(box, state === "slide" ? songSlide(song, SONG_LIVE.slide, SONG_SETTINGS) : { blank: true }, SONG_SETTINGS);
+  if (!SONG_SETTINGS || !slideBoxSize(box).w) return;
+  renderLiveSlide(box, state === "slide" ? songSlide(song, SONG_LIVE.slide, SONG_SETTINGS) : { blank: true }, SONG_SETTINGS);
 }
 
 function renderSongDock() {
@@ -406,8 +411,8 @@ function renderSongDock() {
   if (!live) {
     const known = SONG_INDEX.get(target.item.song);
     const title = known ? songLabel(known) : target.item.song.replace(/\.(foil|pptx)$/i, "");
-    cell.querySelector(".sd-off-text").textContent = known
-      ? `${title} – nicht auf dem Bildschirm` : `${title} – nicht in der Liedbibliothek`;
+    putNew(cell.querySelector(".sd-off-text"), "textContent", known
+      ? `${title} – nicht auf dem Bildschirm` : `${title} – nicht in der Liedbibliothek`);
     const show = cell.querySelector(".sd-show");
     show.hidden = !known;
     show.disabled = SONG_BUSY;
@@ -429,21 +434,21 @@ function renderSongDock() {
     chip.setAttribute("aria-current", on ? "true" : "false");
     if (on) current = chip;
   });
-  songDockScrollChip(strip, current);
+  songDockFollowChip(strip, current);
   // Under the keys: what "Weiter" brings next. After black it is the
   // program's next row: this Weiter is the cue bar's (programWeiterGo).
   // No song window answers: Weiter goes on to the next row (programWeiterState).
   const nextItem = PROGRAM_ITEMS.find(item => item.id === PROGRAM_STATUS.next_id);
   const down = !!programWeiter().song_down;
   const rowLine = nextItem ? `${nextItem.time ? nextItem.time + " · " : ""}${programRowTitle(nextItem)}` : "";
-  cell.querySelector(".sd-next-label").textContent = (ended || down) && nextItem ? "Nächster Punkt" : "Nächste Folie";
-  cell.querySelector(".sd-line").textContent = down
+  putNew(cell.querySelector(".sd-next-label"), "textContent", (ended || down) && nextItem ? "Nächster Punkt" : "Nächste Folie");
+  putNew(cell.querySelector(".sd-line"), "textContent", down
     ? `Liedfenster nicht erreichbar${rowLine ? " – " + rowLine : ""}`
     : ended ? (rowLine || "Ende – der Bildschirm bleibt schwarz")
     : blank ? `wieder Folie ${index + 1}: ${songDockFirstLine(slides[index])}`
-    : index >= last ? "schwarz (Ende des Lieds)" : songDockFirstLine(slides[index + 1]);
+    : index >= last ? "schwarz (Ende des Lieds)" : songDockFirstLine(slides[index + 1]));
   renderSongDockPreview(cell);
-  cell.querySelector(".sd-pos").textContent = `${index + 1}/${slides.length}${SONG_QUEUE.late ? " …" : ""}`;
+  putNew(cell.querySelector(".sd-pos"), "textContent", `${index + 1}/${slides.length}${SONG_QUEUE.late ? " …" : ""}`);
   // A screen that did not take the last step (song-screens.js): tap for which and why.
   const failed = songScreensFailedText(SONG_LIVE.screens);
   const warn = cell.querySelector(".sd-warn");
@@ -455,7 +460,7 @@ function renderSongDock() {
   blankKey.setAttribute("aria-pressed", String(blank));
   const next = cell.querySelector(".sd-next");
   const finished = (ended || down) && !nextItem;
-  next.querySelector(".sd-next-text").textContent = finished ? "Ende" : "Weiter";
+  putNew(next.querySelector(".sd-next-text"), "textContent", finished ? "Ende" : "Weiter");
   next.setAttribute("aria-label", finished ? "Lied zu Ende" : ended || down ? "Nächster Programmpunkt" : index >= last && !blank ? "Bildschirm schwarz" : "Nächste Folie");
   cell.querySelector(".sd-prev").disabled = SONG_BUSY || PROGRAM_BUSY.has("back") || (!blank && index === 0);
   next.disabled = SONG_BUSY || starting || finished;
