@@ -174,7 +174,7 @@ class MixerLockTests(unittest.TestCase):
         groups = (JS / "groups.js").read_text(encoding="utf-8")
         self.assertEqual(groups.count('${keys.unknown ? " unknown" : ""}'), 2)
         css = (STATIC / "css" / "devices.css").read_text(encoding="utf-8")
-        self.assertRegex(css, r"button\.person-key\.unknown \{[^}]*grayscale")
+        self.assertRegex(css, r"button\.person-key\.unknown \{[^}]*background: #4a4f57")   # grey, drawn without a filter
 
     def test_group_keys_are_locked_by_the_channels_they_would_send_to(self):
         chans = {1: channel(muted=False), 2: channel(muted=True),
