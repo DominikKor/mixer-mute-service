@@ -72,6 +72,9 @@ button.person-key.unknown::after { content: " ?"; }
 }
 
 /* ---- Kameras and OBS keys: on air, preview, OBS not answering ------------- */
+/* Camera pictures once a second instead of full motion (js/cameras.js) */
+button.camera-eco-key { min-height: 44px; padding: 0 14px; }
+button.camera-eco-key[aria-pressed="true"] { color: #dbe9ff; background: #24507f; border-color: #3d74ad; }
 .camera-onair {
   flex-shrink: 0; padding: 3px 7px; border-radius: 4px; font: 800 10px/1.2 var(--mono); letter-spacing: .1em;
   border: 1px solid transparent;

@@ -12,13 +12,64 @@ let CAMERA_STREAMS = [];
 // Every device gets the WebRTC player (lowest delay), signalled through the
 // service's own port; it falls back to HLS by itself when the WebRTC media
 // port of the streaming PC cannot be reached (static/camera-player.html).
-function cameraPlayerUrl(cameraId) {
-  return `/camera-player.html?cam=${encodeURIComponent(cameraId)}`;
+function cameraPlayerUrl(cameraId, eco) {
+  return `/camera-player.html?cam=${encodeURIComponent(cameraId)}${eco ? "&eco=1" : ""}`;
+}
+
+// ---- Sparbild --------------------------------------------------------------
+// About one picture a second instead of full motion (camera-player.html): two
+// moving pictures cost the browser several times what the rest of the page
+// does. On by default on the streaming PC, where OBS needs that power, off on
+// every other device; the key "Sparbild" switches it, remembered per device.
+// A camera moved from this page runs at full motion meanwhile.
+const CAMERA_ECO_KEY = "mixer_camera_eco";
+const CAMERA_SMOOTH_MS = 15000;
+let CAMERA_THIS_PC = false;      // this page runs on the streaming PC itself
+const CAMERA_SMOOTH = new Map(); // VISCA camera -> timer while it runs at full motion
+
+// Pure: is the picture a Sparbild? stored: "1", "0" or null (never chosen).
+function cameraEcoWanted(stored, thisPc) {
+  return stored === null ? thisPc : stored === "1";
+}
+
+function cameraEcoPossible() { return typeof RTCRtpScriptTransform === "function"; }
+
+function cameraEcoOf(view) {
+  return cameraEcoPossible() && cameraEcoWanted(storeGet(CAMERA_ECO_KEY), CAMERA_THIS_PC)
+    && !CAMERA_SMOOTH.has(view.dataset.playerVisca);
+}
+
+function applyCameraEco() {
+  const key = $("camera-eco-btn");
+  const on = cameraEcoWanted(storeGet(CAMERA_ECO_KEY), CAMERA_THIS_PC);
+  put(key, "hidden", !cameraEcoPossible());
+  putAttr(key, "aria-pressed", String(on));
+  put(key, "title", on ? "Kamerabilder etwa einmal pro Sekunde, das entlastet diesen PC. Antippen für volle Bewegung"
+    : "Kamerabilder in voller Bewegung. Antippen für etwa ein Bild pro Sekunde, das entlastet diesen PC");
+  for (const view of document.querySelectorAll(".camera-view[data-player-camera]")) {
+    const frame = view.querySelector("iframe");
+    if (frame && frame.contentWindow) frame.contentWindow.postMessage({ cameraEco: cameraEcoOf(view) }, location.origin);
+  }
+}
+
+function toggleCameraEco() {
+  storeSet(CAMERA_ECO_KEY, cameraEcoWanted(storeGet(CAMERA_ECO_KEY), CAMERA_THIS_PC) ? "0" : "1");
+  applyCameraEco();
+}
+
+// The camera is being moved from here: full motion until it has settled.
+function cameraSmooth(cam) {
+  const running = CAMERA_SMOOTH.has(cam);
+  clearTimeout(CAMERA_SMOOTH.get(cam));
+  CAMERA_SMOOTH.set(cam, setTimeout(() => { CAMERA_SMOOTH.delete(cam); applyCameraEco(); }, CAMERA_SMOOTH_MS));
+  if (!running) applyCameraEco();
 }
 
 function renderCameraStreams(data) {
   const grid = $("camera-grid");
   const cameras = data.cameras || [];
+  CAMERA_THIS_PC = data.this_pc === true;
+  applyCameraEco();
   const signature = JSON.stringify({ relay_ready: data.relay_ready, reason: data.reason, cameras });
   if (signature === CAMERA_STREAMS_SIGNATURE) return;
   CAMERA_STREAMS_SIGNATURE = signature;
@@ -45,6 +96,7 @@ function renderCameraStreams(data) {
     if (data.relay_ready) {
       view.dataset.playerCamera = camera.id;
       view.dataset.playerTitle = `${camera.name} live`;
+      view.dataset.playerVisca = viscaCameraId(camera.name);
     } else {
       const message = document.createElement("div");
       message.className = "camera-unavailable";
@@ -77,7 +129,8 @@ function setCameraPlayer(view, on) {
   const frame = view.querySelector("iframe");
   if (on && !frame) {
     const player = document.createElement("iframe");
-    player.src = cameraPlayerUrl(view.dataset.playerCamera);
+    player.src = cameraPlayerUrl(view.dataset.playerCamera, cameraEcoOf(view));
+    player.onload = applyCameraEco;   // switched while the player was loading
     player.title = view.dataset.playerTitle;
     player.allow = "autoplay; fullscreen";
     player.allowFullscreen = true;
@@ -342,6 +395,7 @@ async function pressCameraPreset(key) {
   if (key.closest(".camera-controls.renaming")) return startCameraPresetRename(key);
   if (key.disabled) return;
   key.disabled = true;
+  cameraSmooth(key.dataset.camera);
   try {
     const result = await api("POST", `/companion/buttons/${encodeURIComponent(key.dataset.cameraPreset)}/press`);
     if (!result.ok || result.data.ok === false) {
@@ -377,6 +431,7 @@ async function recallCameraPresetNumber(form) {
   }
   if (go.disabled) return;
   go.disabled = true;
+  cameraSmooth(cam);
   try {
     const result = await api("POST", `/cameras/${encodeURIComponent(cam)}/preset/recall`, { preset });
     if (!result.ok || result.data.ok === false) {
@@ -513,6 +568,7 @@ function cameraMoveState(camera, kind) {
 // never lets "stop" overtake its move.
 function sendCameraMove(state, direction) {
   const kind = CAMERA_MOVE_KINDS[state.kind];
+  cameraSmooth(state.camera);
   state.chain = state.chain
     .then(() => api("POST", `/cameras/${encodeURIComponent(state.camera)}/${kind.path}`, { direction }))
     .then(result => {

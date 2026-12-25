@@ -691,6 +691,19 @@ verbindet sich per WebRTC, auf jedem Geraet (iPad, andere PCs, Streaming-PC):
   Bricht ein laufendes WebRTC-Bild ab (Kamera weg, Dienst-Neustart), verbindet
   der Player neu und bleibt bei WebRTC.
 
+**Sparbild:** Zwei Kamerabilder in voller Bewegung (je 1080p, 30 Bilder/s) kosten
+den Browser ein Mehrfaches der uebrigen Seite, und am Streaming-PC braucht OBS
+diese Leistung. Dort (Aufruf ueber `localhost` oder die eigene Adresse, `this_pc`
+in `GET /camera-streams`) zeigt die Seite deshalb ab Werk nur die Keyframes, also
+etwa ein Bild pro Sekunde; oben links steht dann „Sparbild“. iPad und andere PCs
+zeigen volle Bewegung. Die Taste **Sparbild** im Abschnitt Kameras schaltet um,
+gemerkt je Geraet. Wird eine Kamera von dieser Seite aus bewegt (Preset, Schwenken,
+Zoom), laeuft ihr Bild bis 15 s danach voll, im Vollbild immer. Liegen die Keyframes
+einer Kamera mehr als 4 s auseinander oder kann der Browser es nicht
+(`RTCRtpScriptTransform`), bleibt es bei voller Bewegung. Der Netzverkehr aendert
+sich nicht. Noch sparsamer, fuer alle Geraete: bei der Kamera den zweiten, kleineren
+RTSP-Stream eintragen.
+
 `install-service.ps1` (laeuft auch bei jedem Update) richtet die Firewall dafuer ein:
 
 - Regeln fuer **UDP und TCP 8189**, fuer **alle Netzwerkprofile**

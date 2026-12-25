@@ -169,6 +169,7 @@ $("desktop-profiles").addEventListener("click", (event) => {
   );
 });
 $("camera-add-btn").addEventListener("click", () => openCameraDialog());
+$("camera-eco-btn").addEventListener("click", toggleCameraEco);
 $("camera-form").addEventListener("submit", saveCamera);
 $("camera-cancel").addEventListener("click", () => $("camera-dialog").close());
 $("camera-grid").addEventListener("click", async (event) => {

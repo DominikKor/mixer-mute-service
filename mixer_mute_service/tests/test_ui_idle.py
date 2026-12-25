@@ -316,6 +316,7 @@ class MediaAndCameraTest(unittest.TestCase):
           function later() { var f = LATER; LATER = null; if (f) f(); }""")
         js.eval(const_line(cameras, "CAMERA_PLAYER_KEEP_MS").replace("const ", "var ", 1))
         js.eval(function_body(cameras, "cameraPlayerUrl") + function_body(cameras, "setCameraPlayer"))
+        js.eval("function cameraEcoOf() { return false; } function applyCameraEco() {}")
         js.eval("setCameraPlayer(view, true); setCameraPlayer(view, true);")
         self.assertEqual(js.eval("FRAMES"), 1)   # one player per camera
         self.assertEqual(js.eval("view.frame.src"), "/camera-player.html?cam=cam%201")
@@ -325,6 +326,64 @@ class MediaAndCameraTest(unittest.TestCase):
         self.assertEqual(js.eval("FRAMES"), 1)   # full screen: kept
         js.eval("document.fullscreenElement = null; later();")
         self.assertEqual(js.eval("FRAMES"), 0)
+
+    def test_sparbild_is_the_default_only_on_the_streaming_pc(self):
+        cameras = source("cameras")
+        js = quickjs.Context()
+        js.eval(function_body(cameras, "cameraEcoWanted") + function_body(cameras, "cameraPlayerUrl"))
+        for stored, this_pc, want in ((None, True, True), (None, False, False), ("0", True, False), ("1", False, True)):
+            self.assertEqual(js.eval(f"cameraEcoWanted({json.dumps(stored)}, {json.dumps(this_pc)})"), want)
+        self.assertEqual(js.eval('cameraPlayerUrl("a", true)'), "/camera-player.html?cam=a&eco=1")
+
+    def test_a_moved_camera_runs_at_full_motion_and_goes_back(self):
+        cameras = source("cameras")
+        js = quickjs.Context()
+        js.eval(const_line(cameras, "CAMERA_SMOOTH_MS").replace("const ", "var ", 1) + """
+          var TIMERS = {}, N = 0, SENT = [], STORE = null, CAMERA_THIS_PC = true, CAMERA_SMOOTH = new Map(), CAMERA_ECO_KEY = "k";
+          function setTimeout(fn) { TIMERS[++N] = fn; return N; } function clearTimeout(t) { delete TIMERS[t]; }
+          function RTCRtpScriptTransform() {} var location = { origin: "o" }, KEY = { attrs: {} };
+          function $() { return KEY; } function put(el, k, v) { el[k] = v; } function putAttr(el, k, v) { el.attrs[k] = v; }
+          function storeGet() { return STORE; } function storeSet(k, v) { STORE = v; }
+          function view(cam) { return { dataset: { playerVisca: cam }, querySelector: function () {
+            return { contentWindow: { postMessage: function (m) { SENT.push(cam + ":" + m.cameraEco); } } }; } }; }
+          var VIEWS = [view("cam1"), view("cam2")], document = { querySelectorAll: function () { return VIEWS; } };
+          function sent() { var s = SENT.join(" "); SENT = []; return s; }""")
+        for name in ("cameraEcoWanted", "cameraEcoPossible", "cameraEcoOf", "applyCameraEco", "toggleCameraEco", "cameraSmooth"):
+            js.eval(function_body(cameras, name))
+        js.eval('cameraSmooth("cam1"); cameraSmooth("cam1");')
+        self.assertEqual(js.eval("sent()"), "cam1:false cam2:true")   # only the moved one, told once
+        self.assertEqual(js.eval("Object.keys(TIMERS).length"), 1)    # counted from the last command
+        js.eval("Object.values(TIMERS)[0]()")
+        self.assertEqual(js.eval("sent()"), "cam1:true cam2:true")
+        js.eval("toggleCameraEco()")
+        self.assertEqual(json.loads(js.eval("JSON.stringify([sent(), STORE, KEY.attrs['aria-pressed']])")),
+                         ["cam1:false cam2:false", "0", "false"])
+        for name in ("sendCameraMove", "pressCameraPreset", "recallCameraPresetNumber"):
+            self.assertIn("cameraSmooth(", function_body(cameras, name))
+
+    def test_sparbild_passes_whole_pictures_only(self):
+        player = (JS.parent / "camera-player.html").read_text(encoding="utf-8")
+        start = player.index("  function keepKeyFrames() {")
+        js = quickjs.Context()
+        js.eval(player[start:player.index("\n  }\n", start) + 5] + """
+          var NOW = 1000, OUT = [], SAID = [], T, onmessage, onrtctransform; Date.now = function () { return NOW; };
+          function postMessage(m) { SAID.push(m); }
+          function TransformStream(t) { T = t; }
+          keepKeyFrames();
+          onrtctransform({ transformer: { options: { eco: true }, readable: { pipeThrough: function () {
+            return { pipeTo: function () { return { catch: function () {} }; } }; } } } });
+          function feed(s) { OUT = []; for (var i = 0; i < s.length; i++) { NOW += 100;
+            T.transform({ type: s[i] === "K" ? "key" : "delta", n: s[i] }, { enqueue: function (f) { OUT.push(f.n); } }); } return OUT.join(""); }""")
+        self.assertEqual(js.eval('feed("KabcKde")'), "KK")
+        js.eval("onmessage({ data: false })")
+        self.assertEqual(js.eval('feed("abKcdKe")'), "KcdKe")   # nothing that builds on a missing picture
+        js.eval("onmessage({ data: true })")
+        self.assertEqual(js.eval('feed("abKcd")'), "K")
+        js.eval("onmessage({ data: false })")
+        self.assertEqual(js.eval('feed("ab")'), "")
+        js.eval("onmessage({ data: true })")
+        self.assertEqual(js.eval('feed("K" + "a".repeat(50) + "KbcK")'), "KKbcK")   # key frames too rare: full motion
+        self.assertEqual(js.eval("SAID.join()"), "rare")
 
 
 class WiringTest(unittest.TestCase):
