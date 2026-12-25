@@ -21,6 +21,9 @@ function renderPanic() {
 }
 
 let refreshSeq = 0;
+let refreshShown = 0;   // the newest refresh whose outcome is on the page
+let refreshShownAt = 0;
+const REFRESH_DROP_MS = 2000;
 // The 1 s poll only asks for the mixer state; profiles, cameras, beamer and
 // power settings change rarely and are read every 5 s (and after every click).
 // They never hold up the mixer state: with light the caller does not wait for
@@ -59,11 +62,17 @@ async function refreshSlow() {
 async function refreshState() {
   const seq = ++refreshSeq;
   const [health, state] = await Promise.all([api("GET", "/health"), api("GET", "/state")]);
+  const stateOk = state.ok && state.data && typeof state.data.channels === "object";
   // Drop a stale response if a newer refresh has since started (e.g. the
   // per-second poll resolving after a click's own refresh) -- otherwise it
-  // would overwrite the fresh state with pre-click data.
-  if (seq !== refreshSeq) return;
-  const stateOk = state.ok && state.data && typeof state.data.channels === "object";
+  // would overwrite the fresh state with pre-click data. But press after press
+  // must not put off the locks: a state that did not come counts, and so does
+  // one that did when the page has shown none for REFRESH_DROP_MS (unless a
+  // newer one is already shown).
+  if (seq < refreshShown) return;
+  if (stateOk && seq !== refreshSeq && Date.now() - refreshShownAt < REFRESH_DROP_MS) return;
+  refreshShown = seq;
+  refreshShownAt = Date.now();
   if (stateOk) {
     STATE_STALE = false;
     CONFIRMED_STATE = LAST_STATE = state.data;

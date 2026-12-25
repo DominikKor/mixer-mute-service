@@ -169,13 +169,16 @@ function formatDb(value) {
 //   API_POLL_WAIT_MS;
 // - a press that would find every connection taken (a slow service, the reads
 //   after the press before) ends reads on the way; they are asked again when
-//   there is room.
+//   there is room. The mixer's state is never ended, any other read once;
+// - a GET fails when its timeout is over since it was asked for, whatever it
+//   spent that time with.
 const API_TIMEOUT_MS = 10000;
 const API_POLL_MAX = 4;
 const API_POLL_OTHERS = 2;
 const API_POLL_WAIT_MS = 800;
 const API_CONNECTIONS = 5;   // the browser's six without the Bible's long poll
 const API_LIVE = new Set(["/state", "/health", "/program/status", "/songs/live"]);
+const API_VITAL = new Set(["/state", "/health"]);   // the locks depend on them
 
 const API_GETS = new Map();   // path -> {promise, start (null: already sent)}
 const API_LOAD = { background: false, queue: [], live: 0, others: 0, key: 0, actions: 0, timer: null,
@@ -189,8 +192,8 @@ function apiBackground(fn) {
 }
 
 // May this waiting poll start now? Pure.
-function apiPollMayStart(live, waitedMs, load) {
-  if (load.open - load.leaving >= API_POLL_MAX) return false;
+function apiPollMayStart(live, waitedMs, load, vital = false) {
+  if (load.open - load.leaving >= (vital ? API_CONNECTIONS : API_POLL_MAX)) return false;
   if (live) return true;
   const waited = waitedMs >= API_POLL_WAIT_MS;
   if (load.actions > 0 && !waited) return false;
@@ -202,7 +205,7 @@ function apiPump() {
   // The live state first, then in the order they came.
   for (const live of [true, false]) {
     for (const job of API_LOAD.queue.filter(entry => entry.live === live)) {
-      if (apiPollMayStart(live, now - job.at, API_LOAD)) job.start(true);
+      if (apiPollMayStart(live, now - job.at, API_LOAD, job.vital)) job.start(true);
     }
   }
   clearTimeout(API_LOAD.timer);
@@ -218,15 +221,17 @@ function apiSend(method, path, body, timeout, ctrl) {
 
 // Before a key's request is sent: a connection for it. Reads on the way give
 // way (first the other polls, then the live state, for an action also a key's
-// own reads) and are asked again; what was sent to change something is never
-// ended. Returns whether there is room.
+// own reads) and are asked again. Never ended: what was sent to change
+// something, the mixer's state (API_VITAL), and a read that gave way before,
+// so that quick presses cannot keep any of them from getting its answer.
+// Returns whether there is room.
 function apiMakeRoom(lanes) {
   for (const lane of lanes) {
-    for (const job of [...API_LOAD.running].filter(entry => entry.lane === lane)) {
+    for (const job of [...API_LOAD.running].filter(entry => entry.lane === lane && !entry.vital && !entry.gaveWay)) {
       if (API_LOAD.open - API_LOAD.leaving < API_CONNECTIONS) return true;
       API_LOAD.running.delete(job);
       API_LOAD.leaving++;
-      job.again = true;
+      job.again = job.gaveWay = true;
       job.ctrl.abort();
     }
   }
@@ -235,17 +240,39 @@ function apiMakeRoom(lanes) {
 
 function apiGet(path, timeout) {
   const entry = { promise: null, start: null };
-  const job = { live: API_LIVE.has(path), at: Date.now(), start: null, ctrl: null, again: false, lane: null };
+  const plain = path.split("?")[0];
+  const job = { live: API_LIVE.has(plain), vital: API_VITAL.has(plain), at: Date.now(),
+    start: null, ctrl: null, again: false, gaveWay: false, lane: null };
+  const leaveQueue = () => {
+    entry.start = null;
+    const at = API_LOAD.queue.indexOf(job);
+    if (at >= 0) API_LOAD.queue.splice(at, 1);
+  };
   const wait = () => {
     entry.start = job.start;
     API_LOAD.queue.push(job);
   };
+  let settled = false;
   entry.promise = new Promise(resolve => {
+    const settle = result => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(deadline);
+      if (API_GETS.get(path) === entry) API_GETS.delete(path);
+      resolve(result);
+    };
+    // One deadline from the moment it is asked for, in the queue or sent or
+    // sent again: the locks and the notice of a service that hangs depend on
+    // a read failing in time (refreshState in js/app.js).
+    const deadline = setTimeout(() => {
+      leaveQueue();
+      settle({ ok: false, status: 0, data: { reason: "service did not answer in time" } });
+      if (job.ctrl) job.ctrl.abort();
+      apiPump();
+    }, timeout);
     // counted: as a poll; otherwise a key wants the data now.
     job.start = async counted => {
-      entry.start = null;
-      const at = API_LOAD.queue.indexOf(job);
-      if (at >= 0) API_LOAD.queue.splice(at, 1);
+      leaveQueue();
       const lane = job.lane = !counted ? "key" : job.live ? "live" : "others";
       job.ctrl = new AbortController();
       API_LOAD[lane]++;
@@ -253,14 +280,15 @@ function apiGet(path, timeout) {
       const result = await apiSend("GET", path, undefined, timeout, job.ctrl);
       API_LOAD[lane]--;
       API_LOAD.running.delete(job);
-      if (job.again) {   // gave way to an action: once more, a key's read before the polls
+      const again = job.again;   // gave way to an action
+      if (again) {
         job.again = false;
         API_LOAD.leaving--;
+      }
+      if (!again) settle(result);
+      else if (!settled) {   // once more, a key's read before the polls
         if (lane === "key") job.live = true;
         wait();
-      } else {
-        if (API_GETS.get(path) === entry) API_GETS.delete(path);
-        resolve(result);
       }
       apiPump();
     };
