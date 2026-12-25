@@ -43,12 +43,8 @@ function renderCameraStreams(data) {
     const view = document.createElement("div");
     view.className = "camera-view";
     if (data.relay_ready) {
-      const frame = document.createElement("iframe");
-      frame.src = cameraPlayerUrl(camera.id);
-      frame.title = `${camera.name} live`;
-      frame.allow = "autoplay; fullscreen";
-      frame.allowFullscreen = true;
-      view.append(frame);
+      view.dataset.playerCamera = camera.id;
+      view.dataset.playerTitle = `${camera.name} live`;
     } else {
       const message = document.createElement("div");
       message.className = "camera-unavailable";
@@ -63,6 +59,49 @@ function renderCameraStreams(data) {
     grid.append(card);
   }
   renderCameraControls();
+  watchCameraPlayers();
+}
+
+// ---- Players only in sight -------------------------------------------------
+// A player receives and decodes video all the time. It exists only while its
+// picture can be seen: section open and the picture on (or near) the screen.
+// Out of sight for CAMERA_PLAYER_KEEP_MS it is removed, which ends its
+// connection; back in sight a new one starts at once.
+const CAMERA_PLAYER_KEEP_MS = 4000;
+const CAMERA_PLAYER_NEAR = "300px";   // started a bit before it scrolls into view
+let CAMERA_PLAYER_WATCH = null;
+
+function setCameraPlayer(view, on) {
+  clearTimeout(view._playerGone);
+  view._playerGone = 0;
+  const frame = view.querySelector("iframe");
+  if (on && !frame) {
+    const player = document.createElement("iframe");
+    player.src = cameraPlayerUrl(view.dataset.playerCamera);
+    player.title = view.dataset.playerTitle;
+    player.allow = "autoplay; fullscreen";
+    player.allowFullscreen = true;
+    view.append(player);
+  } else if (!on && frame) {
+    view._playerGone = setTimeout(() => {
+      // A picture shown full screen covers its place on the page.
+      if (document.fullscreenElement === frame) return setCameraPlayer(view, false);
+      frame.remove();
+    }, CAMERA_PLAYER_KEEP_MS);
+  }
+}
+
+function watchCameraPlayers() {
+  const views = document.querySelectorAll(".camera-view[data-player-camera]");
+  if (CAMERA_PLAYER_WATCH) CAMERA_PLAYER_WATCH.disconnect();
+  if (typeof IntersectionObserver === "undefined") {
+    for (const view of views) setCameraPlayer(view, true);
+    return;
+  }
+  CAMERA_PLAYER_WATCH = new IntersectionObserver(entries => {
+    for (const entry of entries) setCameraPlayer(entry.target, entry.isIntersecting);
+  }, { rootMargin: CAMERA_PLAYER_NEAR });
+  for (const view of views) CAMERA_PLAYER_WATCH.observe(view);
 }
 
 // ---- PTZ controls in the camera section ----------------------------------
@@ -239,8 +278,8 @@ function applyCameraOnAir() {
   const health = obsHealthText(OBS_STATUS);
   const line = $("camera-obs-status");
   const show = !!health && !!document.querySelector(".camera-card .camera-obs-live");
-  line.hidden = !show;
-  if (show && line.textContent !== health) line.textContent = health;
+  put(line, "hidden", !show);
+  if (show) put(line, "textContent", health);
   for (const card of document.querySelectorAll(".camera-card")) {
     const key = card.querySelector(".camera-obs-live[data-obs-scene]");
     const scene = key ? key.dataset.obsScene : null;
@@ -250,14 +289,14 @@ function applyCameraOnAir() {
     if (!state) { if (badge) badge.remove(); continue; }
     if (!badge) {
       badge = document.createElement("span");
-      badge.className = "camera-onair";
-      badge.setAttribute("role", "status");
+      put(badge, "className", "camera-onair");
+      putAttr(badge, "role", "status");
       head.insertBefore(badge, head.querySelector(".menu-btn"));
     }
-    badge.dataset.state = state;
-    badge.textContent = CAMERA_ONAIR_TEXT[state];
-    badge.title = state === "live" ? `„${scene}“ ist in OBS live`
-      : state === "preview" ? `„${scene}“ ist in der OBS-Vorschau` : health;
+    put(badge.dataset, "state", state);
+    put(badge, "textContent", CAMERA_ONAIR_TEXT[state]);
+    put(badge, "title", state === "live" ? `„${scene}“ ist in OBS live`
+      : state === "preview" ? `„${scene}“ ist in der OBS-Vorschau` : health);
   }
 }
 

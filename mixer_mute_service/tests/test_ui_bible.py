@@ -220,6 +220,7 @@ class PickerTests(unittest.TestCase):
     def setUp(self):
         self.js = quickjs.Context()
         self.js.eval(FAKE_DOM)
+        self.js.eval(js_function((STATIC / "js" / "core.js").read_text(encoding="utf-8"), "put"))
         self.js.eval(f"var BIBLE = {{books: {json.dumps(self.BOOKS)}, pick: {{book: null, chapter: null, from: null, to: null, ref: ''}}, lookupTimer: null}};")
         self.js.eval(re.search(r"(?ms)^const BIBLE_TESTAMENTS = .*?;\n", BIBLE_JS).group(0).replace("const ", "var ", 1))
         for name in ("biblePickBook", "bibleReferenceOf", "bibleVerseTap", "bibleCrumbs", "biblePickKey",

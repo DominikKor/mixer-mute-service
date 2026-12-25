@@ -118,7 +118,7 @@ function setSelectOptions(select, options, placeholder, value) {
       return node;
     }));
   }
-  select.value = value || "";
+  put(select, "value", value || "");
 }
 
 function programSelect(field, label, value, options, placeholder) {
@@ -164,27 +164,30 @@ function syncSingleChoice(select) {
   const real = [...select.options].filter(option => option.value);
   let toggle = select.nextElementSibling && select.nextElementSibling.classList.contains("program-single") ? select.nextElementSibling : null;
   if (real.length > 1) {
-    select.hidden = false;
-    if (toggle) toggle.hidden = true;
+    put(select, "hidden", false);
+    if (toggle) put(toggle, "hidden", true);
     return;
   }
   if (!toggle) {
     toggle = document.createElement("button");
     toggle.type = "button";
-    toggle.className = "program-single";
+    put(toggle, "className", "program-single");
     select.after(toggle);
   }
-  select.hidden = true;
-  toggle.hidden = false;
+  put(select, "hidden", true);
+  put(toggle, "hidden", false);
   const option = real[0];
   const icon = SINGLE_CHOICE_ICONS[select.dataset.programField] || "";
   const text = option ? option.textContent : select.options[0].textContent;
-  toggle.innerHTML = `${icon}<span></span>`;
-  toggle.querySelector("span").textContent = text;
-  toggle.disabled = !option;
+  if (toggle.dataset.icon !== select.dataset.programField) {
+    toggle.dataset.icon = select.dataset.programField;
+    toggle.innerHTML = `${icon}<span></span>`;
+  }
+  put(toggle.querySelector("span"), "textContent", text);
+  put(toggle, "disabled", !option);
   const on = !!option && select.value === option.value;
-  toggle.setAttribute("aria-pressed", String(on));
-  toggle.title = !option ? "Nichts zur Auswahl" : on ? `${text}: aktiv (antippen: entfernen)` : `${text} verwenden`;
+  putAttr(toggle, "aria-pressed", String(on));
+  put(toggle, "title", !option ? "Nichts zur Auswahl" : on ? `${text}: aktiv (antippen: entfernen)` : `${text} verwenden`);
 }
 
 function toggleSingleChoice(toggle) {
@@ -272,7 +275,7 @@ function readSteps(control) {
   }
 }
 
-function writeSteps(control, steps) { control.value = JSON.stringify(steps); }
+function writeSteps(control, steps) { put(control, "value", JSON.stringify(steps)); }
 
 // The Desktop key a step runs through, else "".
 function stepProfileId(step) {
@@ -458,11 +461,12 @@ function syncProgramDesktop(box) {
       return key;
     }));
   }
-  add.innerHTML = `${ICON_PLUS}<span>${steps.length ? "Schritt hinzufügen" : "Action Button, Freeze oder Liedtext hinzufügen"}</span>`;
-  add.title = "Action Button, Beamer einfrieren / auftauen oder Liedtext hinzufügen";
-  add.setAttribute("aria-label", add.title);
-  box.querySelector(".program-desktop-note").textContent = !profiles.length ? "Noch keine Action Buttons – unter Action Buttons anlegen" : "";
-  add.setAttribute("aria-expanded", String(!pick.hidden));
+  const addText = steps.length ? "Schritt hinzufügen" : "Action Button, Freeze oder Liedtext hinzufügen";
+  if (add.textContent !== addText) add.innerHTML = `${ICON_PLUS}<span>${addText}</span>`;
+  put(add, "title", "Action Button, Beamer einfrieren / auftauen oder Liedtext hinzufügen");
+  putAttr(add, "aria-label", add.title);
+  put(box.querySelector(".program-desktop-note"), "textContent", !profiles.length ? "Noch keine Action Buttons – unter Action Buttons anlegen" : "");
+  putAttr(add, "aria-expanded", !pick.hidden);
 }
 
 function toggleProgramDesktopPick(add) {
@@ -881,14 +885,14 @@ function programRowTitle(item) {
 
 function renderProgramSummary(row, item) {
   const summary = row.querySelector(".program-summary");
-  summary.querySelector(".program-sum-time").textContent = item.time || "--:--";
-  summary.querySelector(".program-sum-title").textContent = programRowTitle(item) || "Ohne Titel";
-  summary.querySelector(".program-sum-person").textContent = item.person || "";
+  put(summary.querySelector(".program-sum-time"), "textContent", item.time || "--:--");
+  put(summary.querySelector(".program-sum-title"), "textContent", programRowTitle(item) || "Ohne Titel");
+  put(summary.querySelector(".program-sum-person"), "textContent", item.person || "");
   // The running row: its steps still playing or showing get a stop key.
   const running = item.id && item.id === PROGRAM_STATUS.current_id
     ? new Map((PROGRAM_STATUS.running || []).map(entry => [entry.step, entry])) : null;
   renderProgramChips(summary.querySelector(".program-sum-chips"), programChips(item, running), !item.group);
-  if (!summary.disabled) summary.title = row.classList.contains("program-open") ? "Zuklappen" : "Bearbeiten";
+  if (!summary.disabled) put(summary, "title", row.classList.contains("program-open") ? "Zuklappen" : "Bearbeiten");
 }
 
 // noGroup: the row has no mute group; a red chip comes first.
@@ -979,7 +983,7 @@ function fillProgramFields(row, item, force = false) {
       setSelectOptions(control, groupOptions, NO_PROGRAM_GROUP, value);
     } else if (!keep) {
       if (field === "desktop") writeSteps(control, item.desktop || []);
-      else control.value = Array.isArray(item[field]) ? item[field].join(",") : (item[field] ?? "");
+      else put(control, "value", Array.isArray(item[field]) ? item[field].join(",") : (item[field] ?? ""));
     }
   }
   row.querySelectorAll(".program-bible-box").forEach(syncProgramBibleChips);
@@ -1001,8 +1005,8 @@ function updateProgramLive(row, item) {
   const live = row.querySelector(".program-live");
   if (!live) return;
   const text = item && item.id === PROGRAM_STATUS.current_id ? programLiveText() : "";
-  live.textContent = text;
-  live.title = text ? "So lange läuft dieser Programmpunkt schon" : "";
+  put(live, "textContent", text);
+  put(live, "title", text ? "So lange läuft dieser Programmpunkt schon" : "");
 }
 
 // Delay, running/next/done and hidden of an existing row.
@@ -1010,10 +1014,10 @@ function updateProgramRowState(row, item) {
   updateProgramLive(row, item);
   const delay = row.querySelector(".program-delay");
   const seconds = item.last_delay_seconds;
-  delay.textContent = formatProgramDelay(seconds);
-  delay.className = "program-delay" + (seconds === null || seconds === undefined ? ""
-    : seconds > 0 ? " late" : seconds < 0 ? " early" : " ontime");
-  delay.title = item.last_played_at ? `Zuletzt geklickt: ${item.last_played_at}` : "Noch nicht gestartet";
+  put(delay, "textContent", formatProgramDelay(seconds));
+  put(delay, "className", "program-delay" + (seconds === null || seconds === undefined ? ""
+    : seconds > 0 ? " late" : seconds < 0 ? " early" : " ontime"));
+  put(delay, "title", item.last_played_at ? `Zuletzt geklickt: ${item.last_played_at}` : "Noch nicht gestartet");
   const current = item.id === PROGRAM_STATUS.current_id;
   row.classList.toggle("program-current", current);
   row.classList.toggle("program-next", item.id === PROGRAM_STATUS.next_id);
@@ -1023,21 +1027,21 @@ function updateProgramRowState(row, item) {
   const label = item.title || "Programmpunkt";
   const hide = row.querySelector('[data-program-action="hide"]');
   if (hide && hide.getAttribute("aria-pressed") !== String(hidden)) {
-    hide.setAttribute("aria-pressed", String(hidden));
+    putAttr(hide, "aria-pressed", String(hidden));
     hide.innerHTML = hidden ? ICON_EYE : ICON_EYE_OFF;
   }
   if (hide) {
-    hide.title = hidden ? "Wieder einblenden: „Weiter“ startet ihn wieder" : "Ausblenden: grau, „Weiter“ überspringt ihn";
-    hide.setAttribute("aria-label", `${label} ${hidden ? "wieder einblenden" : "ausblenden und überspringen"}`);
+    put(hide, "title", hidden ? "Wieder einblenden: „Weiter“ startet ihn wieder" : "Ausblenden: grau, „Weiter“ überspringt ihn");
+    putAttr(hide, "aria-label", `${label} ${hidden ? "wieder einblenden" : "ausblenden und überspringen"}`);
   }
   // PLAY names its row (screen readers, the tooltip on a desktop).
   const play = row.querySelector('[data-program-action="play"]');
   if (play) {
-    play.title = `„${label}“ jetzt starten`;
-    play.setAttribute("aria-label", `„${label}“ starten`);
+    put(play, "title", `„${label}“ jetzt starten`);
+    putAttr(play, "aria-label", `„${label}“ starten`);
   }
   const menu = row.querySelector('[data-program-action="menu"]');
-  if (menu) menu.setAttribute("aria-label", `${label}: duplizieren, als Programmpunkt-Vorlage speichern, Programmpunkt-Vorlage laden oder löschen`);
+  if (menu) putAttr(menu, "aria-label", `${label}: duplizieren, als Programmpunkt-Vorlage speichern, Programmpunkt-Vorlage laden oder löschen`);
 }
 
 // Rows are kept and updated in place (focus, cursor and the draft row
@@ -1398,63 +1402,63 @@ function updateProgramCue() {
     && $("program-items").querySelector(`tr[data-program-id="${CSS.escape(PROGRAM_STATUS.current_id)}"]`);
   if (liveRow) updateProgramLive(liveRow, { id: PROGRAM_STATUS.current_id });
   const stop = $("program-stop-btn");
-  stop.disabled = !PROGRAM_STATUS.started || PROGRAM_STOPPING;
-  stop.title = PROGRAM_STATUS.started
+  put(stop, "disabled", !PROGRAM_STATUS.started || PROGRAM_STOPPING);
+  put(stop, "title", PROGRAM_STATUS.started
     ? `Stopp: ${PROGRAM_STATUS.started === 1 ? "das" : `die ${PROGRAM_STATUS.started}`} vom Programmablauf Gestartete beenden (Musik blendet aus, Fenster und Bilder gehen zu)`
-    : "Stopp: nichts vom Programmablauf läuft";
+    : "Stopp: nichts vom Programmablauf läuft");
   const now = new Date();
-  $("program-clock").textContent = clockText(now);
+  put($("program-clock"), "textContent", clockText(now));
   const next = PROGRAM_ITEMS.find(item => item.id === PROGRAM_STATUS.next_id);
   const go = $("program-go-btn");
   const count = $("program-cue-count");
   // In the running row's song Weiter steps the song first (programWeiter).
   const weiter = programWeiter();
   const said = programWeiterText(weiter, SONG_LIVE.song ? songDisplaySlides(SONG_LIVE.song, SONG_SETTINGS || {}) : [], next);
-  go.dataset.step = weiter.step;
+  put(go.dataset, "step", weiter.step);
   $("program-cue-label").classList.toggle("warn", !!weiter.song_down || (weiter.step === "row" && !!PROGRAM_STATUS.next_chosen));
-  $("program-go-sub").textContent = said.sub;
-  $("program-go-sub").hidden = !said.sub;
-  go.setAttribute("aria-label", said.sub ? `Weiter: ${said.title}` : "Weiter");
-  go.disabled = weiter.step === "end" || PROGRAM_BUSY.size > 0;
+  put($("program-go-sub"), "textContent", said.sub);
+  put($("program-go-sub"), "hidden", !said.sub);
+  putAttr(go, "aria-label", said.sub ? `Weiter: ${said.title}` : "Weiter");
+  put(go, "disabled", weiter.step === "end" || PROGRAM_BUSY.size > 0);
   const back = programZurueck();
   const backSaid = programZurueckText(back, PROGRAM_ITEMS.find(item => item.id === back.back_id));
   const backKey = $("program-back-btn");
-  backKey.dataset.step = back.step;
-  $("program-back-sub").textContent = backSaid.sub;
-  $("program-back-sub").hidden = !backSaid.sub;
-  backKey.title = backSaid.title;
-  backKey.setAttribute("aria-label", backSaid.sub ? `Zurück: ${backSaid.title}` : "Zurück");
-  backKey.disabled = back.step === "none" || PROGRAM_BUSY.size > 0;
+  put(backKey.dataset, "step", back.step);
+  put($("program-back-sub"), "textContent", backSaid.sub);
+  put($("program-back-sub"), "hidden", !backSaid.sub);
+  put(backKey, "title", backSaid.title);
+  putAttr(backKey, "aria-label", backSaid.sub ? `Zurück: ${backSaid.title}` : "Zurück");
+  put(backKey, "disabled", back.step === "none" || PROGRAM_BUSY.size > 0);
   if (["slide", "blank", "page", "hide"].includes(weiter.step)) {
-    $("program-cue-label").textContent = said.label;
-    $("program-cue-title").textContent = said.text;
-    count.textContent = "";
-    count.classList.remove("late");
-    go.title = said.title;
+    put($("program-cue-label"), "textContent", said.label);
+    put($("program-cue-title"), "textContent", said.text);
+    put(count, "textContent", "");
+    count.classList.toggle("late", false);
+    put(go, "title", said.title);
     return;
   }
   if (!next) {
-    $("program-cue-label").textContent = PROGRAM_ITEMS.length ? "Programm" : "Als Nächstes";
-    $("program-cue-title").textContent = PROGRAM_ITEMS.length ? "Ende – alle Punkte gestartet" : "Noch keine Programmpunkte";
-    count.textContent = "";
-    count.classList.remove("late");
-    go.title = "Kein weiterer Programmpunkt";
+    put($("program-cue-label"), "textContent", PROGRAM_ITEMS.length ? "Programm" : "Als Nächstes");
+    put($("program-cue-title"), "textContent", PROGRAM_ITEMS.length ? "Ende – alle Punkte gestartet" : "Noch keine Programmpunkte");
+    put(count, "textContent", "");
+    count.classList.toggle("late", false);
+    put(go, "title", "Kein weiterer Programmpunkt");
     return;
   }
-  $("program-cue-label").textContent = weiter.song_down ? said.label
-    : PROGRAM_STATUS.next_chosen ? "Als Nächstes – mit Zurück gewählt" : "Als Nächstes";
-  $("program-cue-title").textContent = `${next.time} · ${programRowTitle(next)}${next.person ? " · " + next.person : ""}`;
-  go.title = weiter.song_down ? said.title : `„${next.title}“ starten`;
+  put($("program-cue-label"), "textContent", weiter.song_down ? said.label
+    : PROGRAM_STATUS.next_chosen ? "Als Nächstes – mit Zurück gewählt" : "Als Nächstes");
+  put($("program-cue-title"), "textContent", `${next.time} · ${programRowTitle(next)}${next.person ? " · " + next.person : ""}`);
+  put(go, "title", weiter.song_down ? said.title : `„${next.title}“ starten`);
   if (!/^\d{2}:\d{2}$/.test(next.time || "")) {  // a row without a time has nothing to count down to
-    count.textContent = "";
-    count.classList.remove("late");
+    put(count, "textContent", "");
+    count.classList.toggle("late", false);
     return;
   }
   const anchor = programRunAnchor();
   const due = programDue(next.time, now, anchor);
   const diff = Math.round((due - now) / 1000);
   const shown = programCountdownShown(diff, !!anchor);
-  count.textContent = shown ? programCountdownText(diff) : "";
+  put(count, "textContent", shown ? programCountdownText(diff) : "");
   count.classList.toggle("late", shown && diff < 0);
 }
 
@@ -2087,9 +2091,9 @@ $("program-reset-btn").addEventListener("click", async event => {
 // row then); with no rows at all it also says how else to start (it replaces
 // the empty note, which is left for a load error).
 function renderProgramAddRow() {
-  $("program-add-row").hidden = PROGRAM_DRAFT;
-  $("program-add-row-hint").hidden = PROGRAM_ITEMS.length > 0;
-  $("program-empty").hidden = true;
+  put($("program-add-row"), "hidden", PROGRAM_DRAFT);
+  put($("program-add-row-hint"), "hidden", PROGRAM_ITEMS.length > 0);
+  put($("program-empty"), "hidden", true);
 }
 
 // A new row that has something typed in is not thrown away by one tap on the

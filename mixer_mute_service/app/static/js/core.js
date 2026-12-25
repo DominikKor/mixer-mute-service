@@ -40,6 +40,21 @@ function showBuildId() {
   }
 }
 
+// Write to the page only what is different. The polls draw the same state over
+// and over; writing an equal text, title or class again still makes the
+// browser style, lay out and paint (and wakes every observer).
+function put(el, prop, value) {
+  const now = el[prop];
+  const next = typeof now === "boolean" ? !!value : typeof now === "string" ? String(value) : value;
+  if (now !== next) el[prop] = next;
+}
+function putAttr(el, name, value) {
+  if (el.getAttribute(name) !== String(value)) el.setAttribute(name, String(value));
+}
+function putStyle(el, name, value) {
+  if (el.style.getPropertyValue(name) !== value) el.style.setProperty(name, value);
+}
+
 // localStorage may be unavailable (private mode, storage full, blocked): the
 // page then works without it. Everything per device goes through these.
 function storeGet(key) {
@@ -138,26 +153,156 @@ function formatDb(value) {
 // (status 0), so every caller handles both the same way. data is always an
 // object or an array. A request that gets no answer within ``timeout`` ms is
 // given up (a hanging request would otherwise freeze whatever waits for it).
-// Two GETs of the same path at the same time share one request.
+// Two GETs of the same path at the same time share one request; one that
+// started before an action finished is not shared with a caller after it (it
+// may still carry the state from before).
+//
+// The browser opens at most six connections to the service. So that a press
+// never waits behind the polls, requests a poll starts (apiBackground, see
+// poll() in js/app.js) go through a small queue, while everything else (keys,
+// dialogs) starts at once:
+// - a poll starts only while fewer than API_POLL_MAX requests are on the way
+//   (with the Bible's long poll that leaves a connection free for a press);
+// - the live state (API_LIVE) goes first and always finds a place: the other
+//   polls take API_POLL_OTHERS places, one more after API_POLL_WAIT_MS;
+// - while an action is on the way the other polls wait, but never longer than
+//   API_POLL_WAIT_MS;
+// - a press that would find every connection taken (a slow service, the reads
+//   after the press before) ends reads on the way; they are asked again when
+//   there is room.
 const API_TIMEOUT_MS = 10000;
+const API_POLL_MAX = 4;
+const API_POLL_OTHERS = 2;
+const API_POLL_WAIT_MS = 800;
+const API_CONNECTIONS = 5;   // the browser's six without the Bible's long poll
+const API_LIVE = new Set(["/state", "/health", "/program/status", "/songs/live"]);
 
-const API_GETS = new Map();
+const API_GETS = new Map();   // path -> {promise, start (null: already sent)}
+const API_LOAD = { background: false, queue: [], live: 0, others: 0, key: 0, actions: 0, timer: null,
+  open: 0, leaving: 0, running: new Set() };   // requests on the way; those being ended; the reads
+
+// Run a poll: the GETs it starts (before its first await) are polls.
+function apiBackground(fn) {
+  const before = API_LOAD.background;
+  API_LOAD.background = true;
+  try { return fn(); } finally { API_LOAD.background = before; }
+}
+
+// May this waiting poll start now? Pure.
+function apiPollMayStart(live, waitedMs, load) {
+  if (load.open - load.leaving >= API_POLL_MAX) return false;
+  if (live) return true;
+  const waited = waitedMs >= API_POLL_WAIT_MS;
+  if (load.actions > 0 && !waited) return false;
+  return load.others < API_POLL_OTHERS + (waited ? 1 : 0);
+}
+
+function apiPump() {
+  const now = Date.now();
+  // The live state first, then in the order they came.
+  for (const live of [true, false]) {
+    for (const job of API_LOAD.queue.filter(entry => entry.live === live)) {
+      if (apiPollMayStart(live, now - job.at, API_LOAD)) job.start(true);
+    }
+  }
+  clearTimeout(API_LOAD.timer);
+  API_LOAD.timer = API_LOAD.queue.some(job => now - job.at < API_POLL_WAIT_MS)
+    ? setTimeout(apiPump, API_POLL_WAIT_MS / 4) : null;
+}
+
+// Every request goes through here, so that it is known how many are open.
+function apiSend(method, path, body, timeout, ctrl) {
+  API_LOAD.open++;
+  return apiRequest(method, path, body, timeout, ctrl).finally(() => { API_LOAD.open--; });
+}
+
+// Before a key's request is sent: a connection for it. Reads on the way give
+// way (first the other polls, then the live state, for an action also a key's
+// own reads) and are asked again; what was sent to change something is never
+// ended. Returns whether there is room.
+function apiMakeRoom(lanes) {
+  for (const lane of lanes) {
+    for (const job of [...API_LOAD.running].filter(entry => entry.lane === lane)) {
+      if (API_LOAD.open - API_LOAD.leaving < API_CONNECTIONS) return true;
+      API_LOAD.running.delete(job);
+      API_LOAD.leaving++;
+      job.again = true;
+      job.ctrl.abort();
+    }
+  }
+  return API_LOAD.open - API_LOAD.leaving < API_CONNECTIONS;
+}
+
+function apiGet(path, timeout) {
+  const entry = { promise: null, start: null };
+  const job = { live: API_LIVE.has(path), at: Date.now(), start: null, ctrl: null, again: false, lane: null };
+  const wait = () => {
+    entry.start = job.start;
+    API_LOAD.queue.push(job);
+  };
+  entry.promise = new Promise(resolve => {
+    // counted: as a poll; otherwise a key wants the data now.
+    job.start = async counted => {
+      entry.start = null;
+      const at = API_LOAD.queue.indexOf(job);
+      if (at >= 0) API_LOAD.queue.splice(at, 1);
+      const lane = job.lane = !counted ? "key" : job.live ? "live" : "others";
+      job.ctrl = new AbortController();
+      API_LOAD[lane]++;
+      API_LOAD.running.add(job);
+      const result = await apiSend("GET", path, undefined, timeout, job.ctrl);
+      API_LOAD[lane]--;
+      API_LOAD.running.delete(job);
+      if (job.again) {   // gave way to an action: once more, a key's read before the polls
+        job.again = false;
+        API_LOAD.leaving--;
+        if (lane === "key") job.live = true;
+        wait();
+      } else {
+        if (API_GETS.get(path) === entry) API_GETS.delete(path);
+        resolve(result);
+      }
+      apiPump();
+    };
+  });
+  API_GETS.set(path, entry);
+  if (API_LOAD.background) {
+    wait();
+    apiPump();
+  } else if (apiMakeRoom(["others", "live"])) {
+    job.start(false);
+  } else {   // only presses and their reads on the way: next in line
+    job.live = true;
+    wait();
+  }
+  return entry;
+}
+
+async function apiAction(method, path, body, timeout) {
+  API_LOAD.actions++;
+  apiMakeRoom(["others", "live", "key"]);
+  try {
+    return await apiSend(method, path, body, timeout);
+  } finally {
+    API_LOAD.actions--;
+    for (const [key, entry] of API_GETS) if (!entry.start) API_GETS.delete(key);
+    apiPump();
+  }
+}
 
 function api(method, path, body, { timeout = API_TIMEOUT_MS } = {}) {
-  if (method !== "GET" || body !== undefined) return apiRequest(method, path, body, timeout);
-  if (!API_GETS.has(path)) {
-    API_GETS.set(path, apiRequest(method, path, body, timeout).finally(() => API_GETS.delete(path)));
-  }
+  if (method !== "GET" || body !== undefined) return apiAction(method, path, body, timeout);
+  const entry = API_GETS.get(path) || apiGet(path, timeout);
+  if (entry.start && !API_LOAD.background && apiMakeRoom(["others", "live"])) entry.start(false);
   // Each caller gets its own copy: some edit the data they receive.
-  return API_GETS.get(path).then(r => ({ ...r, data: structuredCloneSafe(r.data) }));
+  return entry.promise.then(r => ({ ...r, data: structuredCloneSafe(r.data) }));
 }
 
 function structuredCloneSafe(data) {
   try { return structuredClone(data); } catch (_) { return JSON.parse(JSON.stringify(data)); }
 }
 
-async function apiRequest(method, path, body, timeout) {
-  const ctrl = new AbortController();
+async function apiRequest(method, path, body, timeout, ctrl = new AbortController()) {
   const timer = setTimeout(() => ctrl.abort(), timeout);
   const opt = { method, headers: {}, signal: ctrl.signal };
   if (body !== undefined) { opt.headers["Content-Type"] = "application/json"; opt.body = JSON.stringify(body); }
@@ -193,7 +338,9 @@ async function act(method, path, body, label, options) {
     const details = mixerReasonDetails(r.data.details);
     toast(`${label}: ${reason}${details ? " — " + details : ""}`, false);
   }
-  await refresh();
+  // A mixer key is done once the mixer's state is in; the rest (profiles,
+  // cameras, beamer) does not hold it up.
+  await refresh({ light: /^\/(channels|groups)\//.test(path) });
   return ok;
 }
 

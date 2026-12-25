@@ -330,7 +330,7 @@ function markSectionJump(active) {
   for (const key of $("section-jump").querySelectorAll("[data-jump]")) {
     const on = key.dataset.jump === active;
     key.classList.toggle("active", on);
-    if (on) key.setAttribute("aria-current", "true"); else key.removeAttribute("aria-current");
+    if (on) putAttr(key, "aria-current", "true"); else key.removeAttribute("aria-current");
     const panel = SECTION_PANELS[key.dataset.jump];
     key.classList.toggle("folded", !!panel && !panel.classList.contains("open"));
   }

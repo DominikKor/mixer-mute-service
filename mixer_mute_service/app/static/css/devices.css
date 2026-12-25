@@ -61,6 +61,8 @@ button.person-key.group-solo.lit {
   box-shadow: 0 0 14px rgba(241, 196, 15, .5), inset 0 1px 0 rgba(255, 255, 255, .45), 0 2px 4px rgba(0, 0, 0, .65);
 }
 button.person-key.locked { cursor: not-allowed; opacity: .55; }
+/* Pressed: the check and its commands are on the way (js/groups.js groupKeyRun). */
+button.person-key.busy { cursor: progress; opacity: .6; }
 /* Service or mixer gone: the lit state may be old. Grey like the strips, with "?". */
 button.person-key.unknown { filter: grayscale(1); box-shadow: none; text-shadow: none; }
 button.person-key.unknown::after { content: " ?"; }

@@ -480,6 +480,24 @@ function setPersonChannelFader(personId, ch) {
 // command mid-way (the state changed between check and send), the rest is not
 // sent; channels already sent stay as they are -- no automatic recovery writes.
 
+// The group key working right now ("<group id>:mute"): shown pressed from the
+// tap on, while the check and the commands run. A second tap on it meanwhile
+// would only send the same again.
+const GROUP_BUSY = new Set();
+async function groupKeyRun(personId, action, run) {
+  const key = `${personId}:${action}`;
+  if (GROUP_BUSY.has(key)) return;
+  GROUP_BUSY.add(key);
+  renderPersons();
+  try {
+    await run();
+  } finally {
+    GROUP_BUSY.delete(key);
+    renderPersons();
+  }
+}
+const groupKeyBusy = (personId, action) => GROUP_BUSY.has(`${personId}:${action}`);
+
 // buildSteps(state) returns the commands as [{ ch, path, body }], in send order.
 async function runGroupAction(label, buildSteps) {
   const st = await api("GET", "/state");
@@ -749,9 +767,9 @@ function buildPersonsHtml() {
             <span class="led${allMuted ? " mute" : ""}" title="${allMuted ? "alle Kanäle gemutet" : "nicht alle Kanäle gemutet"}"></span>
           </button>
         </div>
-        <button data-action="person-mute" data-pid="${pid}" class="person-key group-mute${keys.all ? " lit" : ""}${muteLocked ? " locked" : ""}${keys.unknown ? " unknown" : ""}" aria-pressed="${keys.unknown ? "mixed" : keys.all}"
+        <button data-action="person-mute" data-pid="${pid}" class="person-key group-mute${groupKeyBusy(person.id, "mute") ? " busy" : ""}${keys.all ? " lit" : ""}${muteLocked ? " locked" : ""}${keys.unknown ? " unknown" : ""}" aria-pressed="${keys.unknown ? "mixed" : keys.all}"
           title="${keys.unknown ? "Zustand unbekannt: " + escapeAttr(keys.lock.text) : keys.all ? "Alle Kanäle der Gruppe sind gemutet" : "Alle Kanäle der Gruppe muten"}">Mute</button>
-        <button data-action="person-solo" data-pid="${pid}" class="person-key group-solo${keys.soloed ? " lit" : ""}${soloLocked ? " locked" : ""}${keys.unknown ? " unknown" : ""}" aria-pressed="${keys.unknown ? "mixed" : keys.soloed}"
+        <button data-action="person-solo" data-pid="${pid}" class="person-key group-solo${groupKeyBusy(person.id, "solo") ? " busy" : ""}${keys.soloed ? " lit" : ""}${soloLocked ? " locked" : ""}${keys.unknown ? " unknown" : ""}" aria-pressed="${keys.unknown ? "mixed" : keys.soloed}"
           title="${keys.unknown ? "Zustand unbekannt: " + escapeAttr(keys.lock.text) : keys.soloed ? "Nur diese Gruppe ist offen" : "Diese Gruppe öffnen, alle anderen Kanäle muten (außer Immer an)"}">Solo</button>
         ${menuButtonHtml(`${person.name}: bearbeiten, umbenennen, Use All, Kanal-Einstellungen, duplizieren, löschen`, `person:${person.id}`, `data-person-menu="${pid}"`)}
       </div>

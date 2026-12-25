@@ -317,7 +317,17 @@ row, and with Steuerung *Bearbeiten* Taste and Kategorie (no head keys any
 more). All share one class (`ghost-add`) and one dispatcher (`data-ghost-add`,
 `js/menus.js`); they hide while arranging and while that object is created.
 
-The page polls `/state`, `/health` and `/groups` about once per second.
+The page polls `/state` and `/health` once per second and the rest every 1.5 to
+30 seconds (`js/main.js`); nothing while it is hidden, and a folded section again
+the moment it opens. A press never waits behind the polls: requests a poll starts
+(`poll()` in `js/app.js`) go through a small queue in `js/core.js` (at most four on
+the way, the live state first, the others wait while an action runs, at most
+0.8 s); a key's request starts at once and, if the browser's six connections are
+taken, ends a read on the way, which is then asked again. A poll that brings the same data writes
+nothing to the page: code that runs with a poll uses `put()`, `putAttr()` and
+`putStyle()` (`js/core.js`) instead of setting `textContent`, `title`, `hidden` …
+directly. Camera players exist only while their picture is in sight.
+`python -m tests.test_ui_idle` checks this.
 
 ## Beamer Hide / Unhide
 

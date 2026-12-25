@@ -60,17 +60,19 @@ function faderBlockReason(ch) {
 function setFaderVisual(f, value) {
   f.value = value;
   const frac = value === null ? 1 : 1 - value / FADER_MAX;
-  f.cap.style.top = `calc(${FADER_CAP_PX / 2}px + ${frac.toFixed(4)} * (100% - ${FADER_CAP_PX}px))`;
-  f.db.textContent = formatDb(value);
+  // The browser gives a calc() back in its own words: compare what was written.
+  const top = `calc(${FADER_CAP_PX / 2}px + ${frac.toFixed(4)} * (100% - ${FADER_CAP_PX}px))`;
+  if (f.top !== top) { f.top = top; f.cap.style.top = top; }
+  put(f.db, "textContent", formatDb(value));
   f.db.classList.toggle("unk", value === null);
   // No observed position: no cap at all, rather than one that looks pulled down.
   f.el.classList.toggle("unknown", value === null);
   if (value === null) {
     f.el.removeAttribute("aria-valuenow");
   } else {
-    f.el.setAttribute("aria-valuenow", value.toFixed(1));
+    putAttr(f.el, "aria-valuenow", value.toFixed(1));
   }
-  f.el.setAttribute("aria-valuetext", formatDb(value));
+  putAttr(f.el, "aria-valuetext", formatDb(value));
 }
 
 function moveFaderTo(f, value) {
@@ -120,7 +122,7 @@ function attachFader(ch, el, dbEl) {
   const f = {
     ch, el, db: dbEl, cap: el.querySelector(".fader-cap"), value: null,
     dragging: false, lastY: 0, holdUntil: 0, pending: null, inflight: false,
-    lastSent: 0, timer: null, failed: false, state: null, capX: 0, fine: false,
+    lastSent: 0, timer: null, failed: false, state: null, capX: 0, travel: 1, fine: false, top: null,
   };
   FADERS[ch] = f;
   setFaderVisual(f, null);
@@ -137,20 +139,21 @@ function attachFader(ch, el, dbEl) {
     f.lastY = e.clientY;
     const cap = f.cap.getBoundingClientRect();
     f.capX = cap.left + cap.width / 2;  // the cap only moves up and down
+    // On-screen travel: the stage view may show the strip scaled. Measured
+    // once, not at every move (that would lay out the page each time).
+    const rect = el.getBoundingClientRect();
+    f.travel = (el.clientHeight - FADER_CAP_PX) * (rect.height / el.clientHeight || 1);
     f.fine = false;
     el.classList.add("dragging");
     el.focus({ preventScroll: true });
   });
   f.cap.addEventListener("pointermove", (e) => {
     if (!f.dragging) return;
-    // On-screen travel: the stage view may show the strip scaled.
-    const rect = el.getBoundingClientRect();
-    const travel = (el.clientHeight - FADER_CAP_PX) * (rect.height / el.clientHeight || 1);
     const dy = e.clientY - f.lastY;
     f.lastY = e.clientY;
     f.fine = faderFine(f.capX, e.clientX, e.shiftKey, f.fine);
     el.classList.toggle("fine", f.fine);
-    moveFaderTo(f, faderDragStep(f.value, dy, travel, f.fine));
+    moveFaderTo(f, faderDragStep(f.value, dy, f.travel, f.fine));
   });
   for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) {
     f.cap.addEventListener(type, () => {
@@ -183,8 +186,8 @@ function syncFader(ch, c) {
   const reason = faderBlockReason(ch);
   const enabled = reason === null;
   f.el.classList.toggle("disabled", !enabled);
-  f.el.setAttribute("aria-disabled", String(!enabled));
-  f.el.title = enabled ? "Ziehen am Griff; seitlich neben dem Fader (oder mit Shift) fein. Pfeiltasten" : `Gesperrt: ${reason}`;
+  putAttr(f.el, "aria-disabled", String(!enabled));
+  put(f.el, "title", enabled ? "Ziehen am Griff; seitlich neben dem Fader (oder mit Shift) fein. Pfeiltasten" : `Gesperrt: ${reason}`);
   if (!enabled) endFaderDrag(f);
   const busy = f.dragging || f.inflight || f.timer || f.pending !== null || Date.now() < f.holdUntil;
   if (!busy) {
@@ -270,9 +273,9 @@ function applyStripColor(ch) {
   if (!card) return;
   const color = CHANNEL_COLORS[String(ch)];
   if (color && STRIP_COLORS[color]) {
-    card.dataset.color = color;
-    card.style.setProperty("--strip-rgb", STRIP_COLORS[color]);
-  } else {
+    put(card.dataset, "color", color);
+    putStyle(card, "--strip-rgb", STRIP_COLORS[color]);
+  } else if (card.dataset.color !== undefined) {
     delete card.dataset.color;
     card.style.removeProperty("--strip-rgb");
   }

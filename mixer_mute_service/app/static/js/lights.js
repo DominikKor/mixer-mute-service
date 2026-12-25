@@ -33,8 +33,8 @@ function lightPct(value) { return Math.round((value || 0) * 100 / 255); }
 function lightPercent(value) { return `${lightPct(value)} %`; }
 
 function lightStatus(message) {
-  $("light-status").hidden = !message;
-  $("light-status").textContent = message || "";
+  put($("light-status"), "hidden", !message);
+  put($("light-status"), "textContent", message || "");
 }
 
 // ---- colour: one slider warm <-> cold over the two white channels -----------------
@@ -67,9 +67,9 @@ function toneText(fixture) { return `W${lightPct(fixture.warm)} K${lightPct(fixt
 // A lamp (card head, preset dot): colour, glow by brightness, dark when off.
 function paintLamp(lamp, fixture) {
   const lit = fixture.on !== false && fixture.level !== 0;
-  lamp.style.setProperty("--lamp", toneRgb(toneOf({ warm: fixture.warm ?? 255, cold: fixture.cold ?? 50 })));
-  lamp.style.setProperty("--glow", lit ? String(0.3 + (0.7 * (fixture.level ?? 255)) / 255) : "0");
-  lamp.dataset.state = fixture.on === false ? "off" : fixture.on === true ? "on" : "keep";
+  putStyle(lamp, "--lamp", toneRgb(toneOf({ warm: fixture.warm ?? 255, cold: fixture.cold ?? 50 })));
+  putStyle(lamp, "--glow", lit ? String(0.3 + (0.7 * (fixture.level ?? 255)) / 255) : "0");
+  put(lamp.dataset, "state", fixture.on === false ? "off" : fixture.on === true ? "on" : "keep");
 }
 
 // ---- stage lights: one card each ------------------------------------------------------
@@ -132,22 +132,22 @@ function fixtureCard(zone) {
 // Show one light; a slider the user holds keeps its place.
 function setFixture(card, fixture, label, fallback) {
   card.classList.toggle("off", !fixture.on);
-  card.dataset.defaultName = fallback;
-  card.querySelector(".light-name").textContent = label;
+  put(card.dataset, "defaultName", fallback);
+  put(card.querySelector(".light-name"), "textContent", label);
   const nameKey = card.querySelector("[data-light-rename]");
-  nameKey.title = LIGHTS.renaming === "stage" ? `${label} umbenennen` : "";
-  nameKey.tabIndex = LIGHTS.renaming === "stage" ? 0 : -1;
+  put(nameKey, "title", LIGHTS.renaming === "stage" ? `${label} umbenennen` : "");
+  put(nameKey, "tabIndex", LIGHTS.renaming === "stage" ? 0 : -1);
   const key = card.querySelector(".light-zone-key");
   key.classList.toggle("on", fixture.on);
-  key.setAttribute("aria-pressed", String(fixture.on));
-  key.textContent = fixture.on ? "An" : "Aus";
-  key.setAttribute("aria-label", `${label} ${fixture.on ? "ausschalten" : "einschalten"}`);
+  putAttr(key, "aria-pressed", String(fixture.on));
+  put(key, "textContent", fixture.on ? "An" : "Aus");
+  putAttr(key, "aria-label", `${label} ${fixture.on ? "ausschalten" : "einschalten"}`);
   const level = card.querySelector('[data-light-kind="level"]');
   const tone = card.querySelector('[data-light-kind="tone"]');
-  level.setAttribute("aria-label", `${label} Helligkeit${fixture.on ? "" : " (aus: wird gemerkt)"}`);
-  tone.setAttribute("aria-label", `${label} Farbe warm bis kalt`);
-  if (!lightSliderHeld(level)) level.value = String(fixture.level);
-  if (!lightSliderHeld(tone)) tone.value = String(toneOf(fixture));
+  putAttr(level, "aria-label", `${label} Helligkeit${fixture.on ? "" : " (aus: wird gemerkt)"}`);
+  putAttr(tone, "aria-label", `${label} Farbe warm bis kalt`);
+  if (!lightSliderHeld(level)) put(level, "value", String(fixture.level));
+  if (!lightSliderHeld(tone)) put(tone, "value", String(toneOf(fixture)));
   showFixtureSliders(card, fixture.on);
 }
 
@@ -165,9 +165,9 @@ function showFixtureSliders(card, on) {
   const level = card.querySelector('[data-light-kind="level"]');
   const tone = card.querySelector('[data-light-kind="tone"]');
   const shown = { on, level: Number(level.value), ...toneChannels(Number(tone.value)) };
-  level.style.setProperty("--fill", `${(shown.level * 100) / 255}%`);
-  level.closest(".fixture-row").querySelector(".light-value").textContent = lightPercent(shown.level);
-  tone.closest(".fixture-row").querySelector(".light-value").textContent = toneText(shown);
+  putStyle(level, "--fill", `${(shown.level * 100) / 255}%`);
+  put(level.closest(".fixture-row").querySelector(".light-value"), "textContent", lightPercent(shown.level));
+  put(tone.closest(".fixture-row").querySelector(".light-value"), "textContent", toneText(shown));
   paintLamp(card.querySelector(".fixture-lamp"), shown);
 }
 
@@ -178,7 +178,7 @@ function renderFixtures() {
     setFixture(fixtureCard(zone), fixture, label, (data.zone_defaults || {})[zone] || label);
   }
   const link = $("light-link");
-  link.setAttribute("aria-pressed", String(LIGHTS.link));
+  putAttr(link, "aria-pressed", String(LIGHTS.link));
   $("light-fixtures").classList.toggle("linked", LIGHTS.link);
   renderLightBlockHeads();
 }
@@ -200,11 +200,11 @@ function renderLightSettings() {
   for (const chip of document.querySelectorAll("[data-light-setting]")) {
     const kind = chip.dataset.lightSetting;
     const open = LIGHTS.setting === kind;
-    chip.querySelector(".light-chip-value").textContent = settingText(kind, stage[kind]);
-    chip.setAttribute("aria-expanded", String(open));
+    put(chip.querySelector(".light-chip-value"), "textContent", settingText(kind, stage[kind]));
+    putAttr(chip, "aria-expanded", String(open));
   }
   const pop = $("light-setting-pop");
-  pop.hidden = !LIGHTS.setting;
+  put(pop, "hidden", !LIGHTS.setting);
   if (!LIGHTS.setting) return;
   const kind = LIGHTS.setting;
   const spec = LIGHT_SETTINGS[kind];
@@ -214,20 +214,20 @@ function renderLightSettings() {
     range = pop.querySelector("input");
     range.max = String(spec.max);
     range.step = String(spec.step);
-    range.dataset.lightSlider = kind;
-    range.dataset.lightKind = kind;
-    range.setAttribute("aria-label", spec.label);
-    pop.querySelector(".fixture-label").textContent = spec.label;
-    pop.querySelector(".light-setting-hint").textContent = spec.hint;
+    put(range.dataset, "lightSlider", kind);
+    put(range.dataset, "lightKind", kind);
+    putAttr(range, "aria-label", spec.label);
+    put(pop.querySelector(".fixture-label"), "textContent", spec.label);
+    put(pop.querySelector(".light-setting-hint"), "textContent", spec.hint);
   }
-  if (!LIGHTS.dragging.has(kind)) range.value = String(stage[kind]);
+  if (!LIGHTS.dragging.has(kind)) put(range, "value", String(stage[kind]));
   showSettingSlider(range);
 }
 
 function showSettingSlider(range) {
   const raw = Number(range.value);
-  range.style.setProperty("--fill", `${(raw * 100) / Number(range.max)}%`);
-  range.closest(".fixture-row").querySelector(".light-value").textContent = settingText(range.dataset.lightKind, raw);
+  putStyle(range, "--fill", `${(raw * 100) / Number(range.max)}%`);
+  put(range.closest(".fixture-row").querySelector(".light-value"), "textContent", settingText(range.dataset.lightKind, raw));
 }
 
 function renderLights() {
@@ -276,7 +276,7 @@ function applyLightBlocks() {
 // circuits are on (and how many do not answer), Bühne how many lights are on.
 function renderLightBlockHeads() {
   const data = LIGHTS.data;
-  const set = (name, text) => { document.querySelector(`[data-light-summary="${name}"]`).textContent = text; };
+  const set = (name, text) => { put(document.querySelector(`[data-light-summary="${name}"]`), "textContent", text); };
   if (!data) { for (const name of ["presets", "room", "stage"]) set(name, ""); return; }
   const active = data.scenes.filter(s => s.active).map(s => s.name);
   const last = data.scenes.find(s => s.id === data.last_scene);
@@ -407,33 +407,33 @@ function renderLightCircuits(circuits) {
     if (!key) {
       // Tile: the on/off key (in rename mode a tap opens its name instead).
       const tile = document.createElement("div");
-      tile.className = "light-circuit-tile";
+      put(tile, "className", "light-circuit-tile");
       key = document.createElement("button");
       key.type = "button";
-      key.className = "light-circuit";
-      key.dataset.lightCircuit = circuit.id;
-      key.dataset.lightRename = `light-circuit/${circuit.id}`;
+      put(key, "className", "light-circuit");
+      put(key.dataset, "lightCircuit", circuit.id);
+      put(key.dataset, "lightRename", `light-circuit/${circuit.id}`);
       key.innerHTML = '<span class="light-lamp" aria-hidden="true"></span><span class="light-circuit-name"></span><span class="light-circuit-state"></span>';
       tile.append(key);
       box.appendChild(tile);
     }
     const tile = key.closest(".light-circuit-tile");
-    tile.dataset.defaultName = circuit.default_label || circuit.label;
-    tile.dataset.name = circuit.label;
-    key.querySelector(".light-circuit-name").textContent = circuit.label;
+    put(tile.dataset, "defaultName", circuit.default_label || circuit.label);
+    put(tile.dataset, "name", circuit.label);
+    put(key.querySelector(".light-circuit-name"), "textContent", circuit.label);
     // A tapped key shows its new state at once; "pending" until confirmed.
     const pending = circuit.id in LIGHTS.circuitWant;
     const on = pending ? LIGHTS.circuitWant[circuit.id] : circuit.on;
     const state = on === true ? "on" : on === false ? "off" : "unknown";
-    key.dataset.state = state;
+    put(key.dataset, "state", state);
     key.classList.toggle("pending", pending);
-    key.querySelector(".light-circuit-state").textContent = { on: "An", off: "Aus", unknown: "Offline" }[state];
-    key.setAttribute("aria-pressed", String(on === true));
+    put(key.querySelector(".light-circuit-state"), "textContent", { on: "An", off: "Aus", unknown: "Offline" }[state]);
+    putAttr(key, "aria-pressed", String(on === true));
     // stale: the last question got no answer, the state is the last known
     // one. Only the tooltip says so: a Shelly missing one answer must not
     // make the key flicker.
     const stale = circuit.stale === true && !pending ? " (letzte Abfrage ohne Antwort)" : "";
-    key.title = LIGHTS.renaming === "room" ? `${circuit.label} umbenennen` : state === "unknown" ? `${circuit.label}: nicht erreichbar – antippen versucht einzuschalten` : `${circuit.label} ${state === "on" ? "ausschalten" : "einschalten"}${stale}`;
+    put(key, "title", LIGHTS.renaming === "room" ? `${circuit.label} umbenennen` : state === "unknown" ? `${circuit.label}: nicht erreichbar – antippen versucht einzuschalten` : `${circuit.label} ${state === "on" ? "ausschalten" : "einschalten"}${stale}`);
   }
 }
 
@@ -659,18 +659,18 @@ function lightPickKey(box, id, label, now, disabled = false) {
   if (!key) {
     key = document.createElement("button");
     key.type = "button";
-    key.className = "light-pick-key";
-    key.dataset.lightPick = id;
+    put(key, "className", "light-pick-key");
+    put(key.dataset, "lightPick", id);
     key.innerHTML = '<span class="light-pick-name"></span><span class="light-pick-now"></span>';
     box.appendChild(key);
   }
   const chosen = LIGHTS.pick.has(id) && !disabled;
-  key.querySelector(".light-pick-name").textContent = label;
-  key.querySelector(".light-pick-now").textContent = now;
-  key.disabled = disabled;
-  key.setAttribute("aria-pressed", String(chosen));
-  key.title = disabled ? `${label}: antwortet nicht, kann nicht gespeichert werden`
-    : `${label} ${chosen ? "nicht mehr ins Preset nehmen" : "ins Preset nehmen"}`;
+  put(key.querySelector(".light-pick-name"), "textContent", label);
+  put(key.querySelector(".light-pick-now"), "textContent", now);
+  put(key, "disabled", disabled);
+  putAttr(key, "aria-pressed", String(chosen));
+  put(key, "title", disabled ? `${label}: antwortet nicht, kann nicht gespeichert werden`
+    : `${label} ${chosen ? "nicht mehr ins Preset nehmen" : "ins Preset nehmen"}`);
   return key;
 }
 
@@ -696,11 +696,11 @@ function renderLightPick() {
   for (const all of document.querySelectorAll("[data-light-pick-all]")) {
     const keys = [...$(`light-pick-${all.dataset.lightPickAll}`).querySelectorAll("[data-light-pick]:not(:disabled)")];
     const every = keys.length > 0 && keys.every(k => LIGHTS.pick.has(k.dataset.lightPick));
-    all.textContent = every ? "Keine" : "Alle";
-    all.setAttribute("aria-label", `${every ? "Keine" : "Alle"} ${all.dataset.lightPickAll === "stage" ? "Bühnenlichter" : "Raumlicht-Kreise"} wählen`);
+    put(all, "textContent", every ? "Keine" : "Alle");
+    putAttr(all, "aria-label", `${every ? "Keine" : "Alle"} ${all.dataset.lightPickAll === "stage" ? "Bühnenlichter" : "Raumlicht-Kreise"} wählen`);
   }
   // Nothing chosen: nothing to save.
-  $("light-scene-save").disabled = !LIGHTS.pick.size;
+  put($("light-scene-save"), "disabled", !LIGHTS.pick.size);
 }
 
 // New preset (scene null): every stage light chosen. Overwriting one: its

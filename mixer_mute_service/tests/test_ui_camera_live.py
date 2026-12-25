@@ -55,6 +55,7 @@ function FakeKey(attrs) {
   this.classList = { toggle: function (c, on) { if (on) self.classes[c] = true; else delete self.classes[c]; },
                      contains: function (c) { return !!self.classes[c]; } };
   this.setAttribute = function (k, v) { self.attrs[k] = v; };
+  this.getAttribute = function (k) { return k in self.attrs ? self.attrs[k] : null; };
   this.removeAttribute = function (k) { delete self.attrs[k]; };
 }
 var document = { querySelectorAll: function (sel) {
@@ -104,6 +105,7 @@ class CameraObsKeyTests(unittest.TestCase):
         self.js.eval(js_const(lock, "MIXER_REASON_TEXTS").replace("const ", "var ", 1))
         self.js.eval(js_function(lock, "mixerReasonText"))
         self.js.eval(js_function(core, "escapeHtml"))
+        self.js.eval(js_function(core, "put") + js_function(core, "putAttr"))
         for name in ("obsKeyRole", "applyObsStatus"):
             self.js.eval(js_function(controls, name))
         self.js.eval(js_const(cameras, "CAMERA_OBS_KEYS").replace("const ", "var ", 1))

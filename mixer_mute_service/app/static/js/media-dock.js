@@ -29,12 +29,13 @@
 // (cameras.js) call renderMediaDock(); main.js calls startMediaDock().
 
 const MEDIA = { items: [], pcs: {}, timer: null, ticker: null, asking: false,
-  busy: new Set(), soon: null };
+  busy: new Set(), soon: null, sought: new Map() };
 const MEDIA_POLL_MS = 1000;
 const MEDIA_IDLE_MS = 4000;
 // Taps on a line that just appeared belong to what was there (keep in sync with css/media-dock.css).
 const MEDIA_GUARD_MS = 600;
 const MEDIA_SEEK_SECONDS = 10;
+const MEDIA_SOON_TRIES = 5;   // a start just made is looked for this often in quick succession
 const MEDIA_KIND_LABELS = { audio: "Musik", video: "Video", image: "Bild", document: "Dokument", window: "Datei" };
 
 const ICON_MEDIA_RESTART = `<svg viewBox="0 0 24 24" width="24" height="24" fill="currentColor" aria-hidden="true"><rect x="4" y="5" width="2.6" height="14" rx="1"/><path d="M19.5 5.6v12.8a1 1 0 0 1-1.5.86L8.6 13.1a1.3 1.3 0 0 1 0-2.2L18 4.74a1 1 0 0 1 1.5.86z"/></svg>`;
@@ -159,48 +160,58 @@ function buildMediaLine(line) {
   return el;
 }
 
+// A progress bar, in steps of a 400th: finer than the eye follows, and a long
+// piece does not make the browser paint at every tick.
+function mediaBarFill(fill, fraction) {
+  const step = Math.round(fraction * 400) / 400;
+  if (fill._step === step) return;
+  fill._step = step;
+  fill.style.transform = `scaleX(${step})`;
+}
+
 // Text, keys and progress of a line (called again by the ticker).
 function updateMediaLine(el, line) {
   const { item, label, sub } = line;
   const busy = MEDIA.busy.has(mediaLineKey(item));
-  el.querySelector(".md-kind").textContent = MEDIA_KIND_LABELS[item.kind] || "Medium";
-  el.querySelector(".md-title").textContent = label;
-  el.querySelector(".md-title").title = label;
-  el.querySelector(".md-sub").textContent = sub;
-  el.querySelector(".md-sub").title = sub;
-  el.querySelector(".md-time").textContent = mediaTimeText(item);
+  put(el.querySelector(".md-kind"), "textContent", MEDIA_KIND_LABELS[item.kind] || "Medium");
+  put(el.querySelector(".md-title"), "textContent", label);
+  put(el.querySelector(".md-title"), "title", label);
+  put(el.querySelector(".md-sub"), "textContent", sub);
+  put(el.querySelector(".md-sub"), "title", sub);
+  put(el.querySelector(".md-time"), "textContent", mediaTimeText(item));
   el.classList.toggle("paused", item.state === "paused");
   el.classList.toggle("ended", item.state === "ended");
   el.classList.toggle("unknown", item.state === "unknown");
   el.classList.toggle("busy", busy);
   const now = mediaNow(item);
-  const fill = el.querySelector(".md-fill");
-  fill.style.transform = `scaleX(${now.fraction != null ? now.fraction : (item.state === "ended" ? 1 : 0)})`;
+  mediaBarFill(el.querySelector(".md-fill"), now.fraction != null ? now.fraction : (item.state === "ended" ? 1 : 0));
   el.querySelector(".md-progress").classList.toggle("none", now.fraction == null && item.state !== "ended");
   const toggle = el.querySelector(".md-toggle");
   if (toggle) {
     const playing = item.state === "playing";
     const html = playing ? ICON_MEDIA_PAUSE : ICON_MEDIA_PLAY;
     if (toggle.dataset.icon !== (playing ? "pause" : "play")) {
-      toggle.dataset.icon = playing ? "pause" : "play";
+      put(toggle.dataset, "icon", playing ? "pause" : "play");
       toggle.innerHTML = html;
     }
-    toggle.title = playing ? "Pause" : (item.state === "ended" ? "Noch einmal abspielen" : "Weiter abspielen");
-    toggle.setAttribute("aria-label", toggle.title);
+    put(toggle, "title", playing ? "Pause" : (item.state === "ended" ? "Noch einmal abspielen" : "Weiter abspielen"));
+    putAttr(toggle, "aria-label", toggle.title);
   }
   const controls = item.controls && item.state !== "unknown";
-  el.querySelectorAll(".md-restart, .md-toggle, .md-seek").forEach(key => { key.disabled = busy || !controls; });
-  el.querySelectorAll(".md-back").forEach(key => { key.disabled = key.disabled || !(now.position > 0.5); });
-  el.querySelectorAll(".md-fwd").forEach(key => { key.disabled = key.disabled || item.state === "ended"; });
+  el.querySelectorAll(".md-restart, .md-toggle, .md-seek").forEach(key => {
+    put(key, "disabled", busy || !controls
+      || (key.classList.contains("md-back") && !(now.position > 0.5))
+      || (key.classList.contains("md-fwd") && item.state === "ended"));
+  });
   const pages = el.querySelectorAll(".md-page");
   if (pages.length) {
-    pages[0].disabled = busy || !(item.page > 1);
-    pages[1].disabled = busy || !(item.page < item.pages);
+    put(pages[0], "disabled", busy || !(item.page > 1));
+    put(pages[1], "disabled", busy || !(item.page < item.pages));
   }
   const stop = el.querySelector(".md-stop");
-  stop.disabled = busy;
-  stop.title = `${label} stoppen`;
-  stop.setAttribute("aria-label", stop.title);
+  put(stop, "disabled", busy);
+  put(stop, "title", `${label} stoppen`);
+  putAttr(stop, "aria-label", stop.title);
 }
 
 // Put the lines into a dock body: lines keep their element (and their
@@ -353,8 +364,14 @@ function renderMediaDesktopDock() {
     }
     const now = mediaNow(item);
     bar.classList.toggle("paused", item.state === "paused");
-    bar.firstElementChild.style.transform = `scaleX(${now.fraction != null ? now.fraction : 1})`;
+    mediaBarFill(bar.firstElementChild, now.fraction != null ? now.fraction : 1);
   }
+}
+
+// The starts of the running row that no agent has named yet. Pure.
+function mediaUnknownStarts(running, items, pcs) {
+  return running.filter(run => !items.some(item => item.id === run.start) && pcs[run.pc] !== "old")
+    .map(run => run.start);
 }
 
 function renderMediaDock() {
@@ -362,9 +379,13 @@ function renderMediaDock() {
   renderMediaRowDock();
   renderMediaDesktopDock();
   // A start the dock does not know yet (just started): ask soon.
-  const unknown = (PROGRAM_STATUS.running || []).some(run => !MEDIA.items.some(item => item.id === run.start)
-    && MEDIA.pcs[run.pc] !== "old");
-  if (unknown && !MEDIA.soon && MEDIA.timer) {
+  // Only a few times: one that never shows up (its PC is off, it has ended)
+  // comes with the ordinary poll, if at all.
+  const starts = mediaUnknownStarts(PROGRAM_STATUS.running || [], MEDIA.items, MEDIA.pcs);
+  for (const start of MEDIA.sought.keys()) if (!starts.includes(start)) MEDIA.sought.delete(start);
+  const wanted = starts.filter(start => (MEDIA.sought.get(start) || 0) < MEDIA_SOON_TRIES);
+  if (wanted.length && !MEDIA.soon && MEDIA.timer) {
+    for (const start of wanted) MEDIA.sought.set(start, (MEDIA.sought.get(start) || 0) + 1);
     MEDIA.soon = setTimeout(() => { MEDIA.soon = null; askMedia(); }, 400);
   }
   mediaTicker();
@@ -392,7 +413,7 @@ function renderMediaDesktopTilesOnly() {
     const item = id && MEDIA.items.find(entry => mediaKeyOf(entry.id) === id);
     if (!item) continue;
     const now = mediaNow(item);
-    bar.firstElementChild.style.transform = `scaleX(${now.fraction != null ? now.fraction : 1})`;
+    mediaBarFill(bar.firstElementChild, now.fraction != null ? now.fraction : 1);
   }
 }
 
@@ -406,7 +427,7 @@ async function askMedia() {
   if (MEDIA.asking || document.hidden) return;
   MEDIA.asking = true;
   try {
-    const r = await api("GET", "/media");
+    const r = await apiBackground(() => api("GET", "/media"));
     if (r.ok && r.data && r.data.ok !== false && !MEDIA.busy.size) mediaTake(r.data);
   } finally {
     MEDIA.asking = false;

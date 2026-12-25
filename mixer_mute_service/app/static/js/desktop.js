@@ -616,20 +616,30 @@ function buildChannelCard(ch) {
   // The level readout sits in the scribble strip under the name.
   const db = card.querySelector(".fader-db");
   card.querySelector(".scribble").appendChild(db);
+  // The age of the reading changes with every poll: written only while the
+  // mouse is on the strip, where the tooltip can be read.
+  card.addEventListener("pointerenter", () => { card._pointed = true; ledTitle(ch); });
+  card.addEventListener("pointerleave", () => { card._pointed = false; });
   CARDS[ch] = card;
   attachFader(ch, card.querySelector(".fader"), db);
   return card;
 }
 
+function ledTitle(ch) {
+  const c = LAST_STATE.channels && LAST_STATE.channels[ch];
+  if (!c || !CARDS[ch]) return;
+  const locked = faderBlockReason(ch);
+  put(CARDS[ch].querySelector(".led"), "title",
+    (locked ? `gesperrt: ${locked}` : "sicher") + ` · Fader gelesen ${fmtAge(c.fader_age_seconds)}`);
+}
+
 function updateChannelCard(ch, c) {
   const card = CARDS[ch];
   const known = c.muted !== null && c.muted !== undefined;
-  card.className = "card " + (known ? (c.muted ? "muted" : "unmuted") : "");
-
   const displayName = getChannelDisplayName(ch, c.name || ("Channel " + ch));
   const titleWrap = card.querySelector(".card-title-wrap");
   if (!titleWrap.querySelector("input") && titleWrap.dataset.name !== displayName) {
-    titleWrap.dataset.name = displayName;
+    put(titleWrap.dataset, "name", displayName);
     titleWrap.innerHTML = `
       <button class="card-title-btn" data-action="channel-rename" data-channel="${ch}" data-name="${escapeAttr(displayName)}"
         title="${escapeAttr(displayName)} – umbenennen, Farbe" aria-label="${escapeAttr(displayName)} umbenennen">
@@ -637,37 +647,38 @@ function updateChannelCard(ch, c) {
       </button>`;
   }
 
-  card.querySelector(".solo-tag").hidden = c.solo !== true;
+  put(card.querySelector(".solo-tag"), "hidden", c.solo !== true);
   // Locked: a toggle or fader move would not be sent (js/mixer-lock.js).
   const locked = faderBlockReason(ch);
-  card.classList.toggle("locked", !!locked);
+  put(card, "className", "card" + (known ? (c.muted ? " muted" : " unmuted") : "") + (locked ? " locked" : ""));
   const led = card.querySelector(".led");
-  led.className = "led " + (locked ? "unsafe" : "safe");
-  led.title = (locked ? `gesperrt: ${locked}` : "sicher") + ` · Fader gelesen ${fmtAge(c.fader_age_seconds)}`;
+  put(led, "className", "led " + (locked ? "unsafe" : "safe"));
+  if (!card._pointed) put(led, "title", locked ? `gesperrt: ${locked}` : "sicher");   // with its age: ledTitle
 
   // A locked key sends nothing: a tap says why instead (toggleChannel).
   // Without an observed mute state it also shows no colour.
   const key = card.querySelector(".mute-key");
   const busy = TOGGLE_BUSY.has(String(ch));
-  key.className = "mute-key " + (!known ? "unk" : c.muted ? "on" : "off") + (busy ? " busy" : "") + (locked ? " locked" : "");
-  key.disabled = false;
-  key.setAttribute("aria-disabled", String(!!locked));
-  key.textContent = known ? "MUTE" : "MUTE ?";
-  key.setAttribute("aria-pressed", known ? String(c.muted) : "mixed");
-  key.title = locked ? `Gesperrt: ${locked}`
-    : c.muted ? "Gemutet – klicken zum Unmuten" : "Live – klicken zum Muten";
+  put(key, "className", "mute-key " + (!known ? "unk" : c.muted ? "on" : "off") + (busy ? " busy" : "") + (locked ? " locked" : ""));
+  put(key, "disabled", false);
+  putAttr(key, "aria-disabled", String(!!locked));
+  put(key, "textContent", known ? "MUTE" : "MUTE ?");
+  putAttr(key, "aria-pressed", known ? String(c.muted) : "mixed");
+  put(key, "title", locked ? `Gesperrt: ${locked}`
+    : c.muted ? "Gemutet – klicken zum Unmuten" : "Live – klicken zum Muten");
   const alwaysOn = card.querySelector("[data-always-on-channel]");
   if (c.main_output) {
     // The main L/R output is always left alone by groups and solo.
-    alwaysOn.checked = true;
-    alwaysOn.disabled = true;
+    put(alwaysOn, "checked", true);
+    put(alwaysOn, "disabled", true);
     const control = alwaysOn.closest(".always-on-control");
-    control.classList.add("fixed");
-    control.title = "Hauptausgang: Gruppen und Solo schalten ihn nie";
+    control.classList.toggle("fixed", true);
+    put(control, "title", "Hauptausgang: Gruppen und Solo schalten ihn nie");
   } else {
-    if (document.activeElement !== alwaysOn) alwaysOn.checked = Boolean(c.always_on);
-    alwaysOn.disabled = ALWAYS_ON_BUSY.has(String(ch)) || STATE_STALE;
+    if (document.activeElement !== alwaysOn) put(alwaysOn, "checked", Boolean(c.always_on));
+    put(alwaysOn, "disabled", ALWAYS_ON_BUSY.has(String(ch)) || STATE_STALE);
   }
+  if (card._pointed) ledTitle(ch);
   applyStripColor(ch);
   syncFader(ch, c);
 }
