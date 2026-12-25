@@ -30,7 +30,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Dict, Iterable, List, Optional, Tuple
 
-from .jsonstore import read_json, write_json_atomic
+from .jsonstore import read_json, write_json_async
 from .protocol import WIRE_FIXED32, WIRE_VARINT, Dump, decode_fields
 
 SECTIONS = ("input", "eq", "dynamics")
@@ -130,9 +130,9 @@ class ChannelSettingsStore:
             if isinstance(snap, dict) and isinstance(snap.get("channels"), dict)
         }
 
-    def _commit(self, snapshots: Dict[str, dict]) -> None:
+    async def _commit(self, snapshots: Dict[str, dict]) -> None:
         """Write first, then switch: a failed write leaves memory unchanged."""
-        write_json_atomic(self._path, snapshots, ensure_ascii=False)
+        await write_json_async(self._path, snapshots, ensure_ascii=False)
         self._snapshots = snapshots
 
     async def capture(
@@ -178,7 +178,7 @@ class ChannelSettingsStore:
             "skipped": skipped,
         }
         async with self._lock:
-            self._commit({**self._snapshots, group: snapshot})
+            await self._commit({**self._snapshots, group: snapshot})
         return self.view(group, snapshot)
 
     async def get(self, group: str) -> Optional[dict]:
@@ -206,12 +206,12 @@ class ChannelSettingsStore:
         async with self._lock:
             if old not in self._snapshots:
                 return False
-            self._commit({(new if k == old else k): v for k, v in self._snapshots.items()})
+            await self._commit({(new if k == old else k): v for k, v in self._snapshots.items()})
             return True
 
     async def delete_group(self, group: str) -> bool:
         async with self._lock:
             if group not in self._snapshots:
                 return False
-            self._commit({k: v for k, v in self._snapshots.items() if k != group})
+            await self._commit({k: v for k, v in self._snapshots.items() if k != group})
             return True

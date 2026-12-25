@@ -197,6 +197,11 @@ def _is_active(status: Optional[dict]) -> bool:
 
 @router.get("/update/status")
 async def update_status():
+    # Read off the event loop: the disk is busiest while an update runs.
+    return JSONResponse(await asyncio.to_thread(_status_view))
+
+
+def _status_view() -> dict:
     available, reason = _support_check()
     status = _read_status()
     return {

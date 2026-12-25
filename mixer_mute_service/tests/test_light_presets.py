@@ -14,6 +14,7 @@ from unittest import mock
 from unittest.mock import patch
 
 import app.native_controls as native_mod
+from app.jsonstore import flush_writes
 from app.lights import LightSceneStore, _clean_scene, scene_is_active
 from app.native_controls import NativeControlError, NativeControlService
 from tests.helpers import app_client
@@ -31,6 +32,7 @@ class FixtureTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp_dir.cleanup)
+        self.addCleanup(flush_writes)   # the state is written in the background
         self.state_path = Path(self.temp_dir.name) / "state.json"
         self.frames = []
         patcher = patch.object(native_mod, "_send_artnet_frame", lambda host, universe, values: self.frames.append(list(values)))
@@ -175,6 +177,7 @@ class CorruptFrameTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual({f["level"] for f in state["fixtures"].values()}, {200})
             self.assertFalse(controls.keepalive_status()["active"])
             await controls.set_stage({"left": {"on": True}})
+            flush_writes()
         frame = frames[-1]
         self.assertEqual(channels(frame, "left"), [200, 255, 50])
         for zone in ("center-left", "center-right", "right"):
@@ -190,6 +193,7 @@ class CorruptFrameTests(unittest.IsolatedAsyncioTestCase):
                                         "levels": {"fade_ms": 0}}), encoding="utf-8")
             controls = NativeControlService(path)
             await controls.press({"type": "artnet-zone-toggle", "zone": "left"})
+            flush_writes()
         self.assertEqual(channels(frames[-1], "right"), [0, 9, 8])
 
 

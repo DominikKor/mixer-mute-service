@@ -374,6 +374,13 @@ class Agents:
 
 
 class ServiceMediaTests(unittest.TestCase):
+    def setUp(self):
+        # Every poll here waits for its answer (a busy test machine); how
+        # little a page really waits: tests/test_performance.py.
+        grace = patch("app.media.GRACE_SECONDS", 1.0)
+        grace.start()
+        self.addCleanup(grace.stop)
+
     def test_every_display_pc_is_asked_once(self):
         agents = Agents()
         with app_client(CONFIG, env=ENV) as (client, _folder), patch("app.display_agent._post", agents.post):

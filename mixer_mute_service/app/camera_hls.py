@@ -21,13 +21,12 @@ import logging
 import re
 import urllib.error
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
 from typing import Tuple
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 
-from . import camera_streams
+from . import camera_streams, pools
 
 router = APIRouter()
 log = logging.getLogger("mixer.camera_hls")
@@ -48,7 +47,7 @@ _opener = urllib.request.build_opener(_NoRedirect)
 # (plus the live miniatures of the Stage view) can hold many at once. They get
 # their own threads, so they can never delay the lights, cameras or OBS keys,
 # which use asyncio's shared default pool.
-_POOL = ThreadPoolExecutor(max_workers=24, thread_name_prefix="camera-hls")
+_POOL = pools.pool("camera-hls", 24)
 
 
 def _fetch(url: str, cookie: str) -> Tuple[int, list, bytes]:

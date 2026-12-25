@@ -32,7 +32,7 @@ _profile_lock = asyncio.Lock()
 @router.get("/desktop/profiles")
 async def desktop_profiles(request: Request):
     cfg = request.app.state.cfg.desktop_display
-    return {
+    return JSONResponse({
         "ready": display_agent.is_ready(cfg),
         # Today's quarter and week, for Mission Spotlight profiles, and the
         # one folder they all use.
@@ -61,7 +61,7 @@ async def desktop_profiles(request: Request):
             }
             for profile_id, profile in cfg.profiles.items()
         ],
-    }
+    })
 
 
 def _validation_reason(exc: ValidationError) -> str:

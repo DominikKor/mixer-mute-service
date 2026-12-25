@@ -47,13 +47,13 @@ async def power_off_config(request: Request):
         # The user's name (app/names.py); default_label: the profile titles.
         item["default_label"] = item["label"]
         item["label"] = names.get(item["ip"]) or item["label"]
-    return {
+    return JSONResponse({
         "ok": True,
         "available_targets": available_targets,
         "selected_targets": selection["targets"],
         "beamer": selection["beamer"],
         "beamer_label": names.get("beamer") or "Beamer",
-    }
+    })
 
 
 @router.put("/power/off-config")

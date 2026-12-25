@@ -5,6 +5,7 @@ from __future__ import annotations
 import time
 
 from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
 
 from .. import display_agent
 from ..buses import main_output_channels
@@ -20,7 +21,7 @@ router = APIRouter()
 async def health(request: Request):
     state = request.app.state
     groups = await state.groups.list()
-    return {
+    return JSONResponse({
         "ok": True,
         "enabled": state.controller.enabled,
         "mixer_connected": state.client.connected,
@@ -30,10 +31,11 @@ async def health(request: Request):
         "unavailable_features": getattr(state, "feature_errors", {}),
         "desktop_display_enabled": state.cfg.desktop_display.enabled,
         "desktop_display_ready": display_agent.is_ready(state.cfg.desktop_display),
-    }
+    })
 
 
-def _channel_view(request: Request, channel: int, cs: "ChannelState | None", always_on: set, now: float) -> dict:
+def _channel_view(request: Request, channel: int, cs: "ChannelState | None", always_on: set, now: float,
+                  main_output: set) -> dict:
     cfg, controller = request.app.state.cfg, request.app.state.controller
     fader_age = None if (cs is None or cs.fader_updated_at is None) else now - cs.fader_updated_at
     mute_age = None if (cs is None or cs.muted_updated_at is None) else now - cs.muted_updated_at
@@ -52,7 +54,7 @@ def _channel_view(request: Request, channel: int, cs: "ChannelState | None", alw
         "block_reason": controller.send_block_reason(channel, cs),
         "always_on": channel in always_on,
         # the main L/R output: groups and solo never switch it (controller)
-        "main_output": channel in main_output_channels(cfg),
+        "main_output": channel in main_output,
     }
 
 
@@ -62,7 +64,8 @@ async def state(request: Request):
     now = time.monotonic()
     snap = await app_state.store.snapshot()
     always_on = await app_state.controller.always_on_channels()
-    return {
+    main_output = main_output_channels(app_state.cfg)
+    return JSONResponse({
         "enabled": app_state.controller.enabled,
         "mixer_connected": app_state.client.connected,
         # Why nothing is sent at all right now (panic, no connection, stale link), or None.
@@ -73,10 +76,10 @@ async def state(request: Request):
         # channel may still be open (the page warns, with a "mute now" key).
         "held_open": await app_state.controller.held_open(),
         "channels": {
-            str(ch): _channel_view(request, ch, snap.get(ch), always_on, now)
+            str(ch): _channel_view(request, ch, snap.get(ch), always_on, now, main_output)
             for ch in app_state.cfg.all_channels()
         },
-    }
+    })
 
 
 @router.get("/channels/{channel}")
@@ -86,7 +89,8 @@ async def get_channel(channel: int, request: Request):
         return fail("invalid channel", 400, channel=channel)
     cs = await app_state.store.get_channel(channel)
     always_on = await app_state.controller.always_on_channels()
-    return {"channel": channel, **_channel_view(request, channel, cs, always_on, time.monotonic())}
+    return {"channel": channel, **_channel_view(request, channel, cs, always_on, time.monotonic(),
+                                                main_output_channels(app_state.cfg))}
 
 
 @router.post("/channels/{channel}/mute")

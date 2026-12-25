@@ -14,6 +14,7 @@ from copy import deepcopy
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
+from app.jsonstore import flush_writes
 from app.companion_buttons import (
     BUTTON_ALIASES, COMPANION_BUTTONS, COMPANION_BUTTONS_BY_ID, DEFAULT_CATEGORIES, NOT_IN_STEUERUNG_IDS, OVERLAY_SOURCES,
     CompanionButtonStore, resolve_alias,
@@ -75,6 +76,7 @@ class LiveKeyTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
+        self.addCleanup(flush_writes)   # some of it is written in the background
         self.controls = NativeControlService(Path(folder.name) / "state.json")
 
     async def _press(self, obs, **extra):

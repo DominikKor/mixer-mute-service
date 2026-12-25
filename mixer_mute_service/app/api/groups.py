@@ -7,7 +7,7 @@ from __future__ import annotations
 import logging
 
 from fastapi import APIRouter, Body, Request
-
+from fastapi.responses import JSONResponse
 
 from ..channel_settings import SettingsError
 from ..group_presets import PresetError
@@ -32,7 +32,7 @@ def _group_error(group: str, exc: GroupError):
 
 @router.get("/groups")
 async def list_groups(request: Request):
-    return await request.app.state.groups.list()
+    return JSONResponse(await request.app.state.groups.list())
 
 
 @router.post("/groups")
@@ -144,7 +144,7 @@ async def group_presets(request: Request):
     state = request.app.state
     if state.group_presets is None:
         return fail("group presets are not available", 503)
-    return await state.group_presets.view(await state.groups.list())
+    return JSONResponse(await state.group_presets.view(await state.groups.list()))
 
 
 @router.put("/group-presets/{group}/{channel}")

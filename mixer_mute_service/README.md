@@ -574,6 +574,7 @@ The connection closes when the service stops.
 | POST | `/desktop/{id}/open` | show/open the profile on its target PC |
 | GET  | `/desktop/agent/update.cmd` | one-click agent update (first install, agents without self-update) |
 | GET  | `/update/status` | installed release, update progress and log tail |
+| GET  | `/diagnostics/performance` | how fast the service answers here (see "Performance") |
 | POST | `/update/start` | start the GitHub update (Windows release only) |
 | GET  | `/update/agent` | the display agent of the requesting PC: present, version, current |
 | POST | `/update/agent` | push this release's agent files to it; waits until it is back |
@@ -2308,8 +2309,8 @@ Stream Deck --HTTP--> Local Service --TCP command--> Mixer
   send → log), serialised by one command lock.
 - `app/groups.py` / `app/buses.py` — mute groups (`groups.json`) and discovered
   buses (`buses.json`).
-- `app/jsonstore.py` — atomic writes for all JSON files; an unreadable file is
-  kept as `<name>.corrupt` instead of being overwritten.
+- `app/jsonstore.py` — atomic writes for all JSON files, also off the event loop;
+  an unreadable file is kept as `<name>.corrupt` instead of being overwritten.
 - `app/native_controls.py` / `app/companion_buttons.py` — Steuerung keys (lights,
   cameras, OBS, beamer) and their catalog.
 - `app/api/` — the HTTP routes, one module per area (`mixer`, `groups`,
@@ -2320,6 +2321,10 @@ Stream Deck --HTTP--> Local Service --TCP command--> Mixer
   the agent token is only ever sent to LAN addresses.
 - `app/responses.py` — answer shapes: every refusal is `{"ok": false, "reason": ...}`
   with 400/404/409/502/503.
+- `app/web_layer.py` — what every request passes: the refusals, `Cache-Control`,
+  timings and the request log.
+- `app/pools.py` / `app/performance.py` — worker threads per kind of device;
+  the numbers of `GET /diagnostics/performance`.
 - `app/request_guard.py` — refuses requests from other web sites (Origin) and
   foreign host names (DNS rebinding); extra names via `server.allowed_hosts`.
 - `app/main.py` — app setup, start order of the features, static UI.
@@ -2335,6 +2340,40 @@ Stream Deck --HTTP--> Local Service --TCP command--> Mixer
 - `tools/capture_proxy.py` — passive relay between the mixer app and the mixer
   that logs and decodes every frame (never sends anything of its own). Point
   the app's IP at `127.0.0.1`; logs go to `captures/`.
+
+## Performance
+
+The streaming PC also runs OBS, and several pages poll the service all the time.
+Everything runs on one event loop, so three rules keep it quick:
+
+- **No polled page waits for a device.** `/lights`, `/media` and `/obs/status`
+  give the last answer after about 12 ms; the newer one comes with the next poll.
+  Only without an answer (right after the service started) or right after a key
+  they wait for one, up to 1 s (`/media` 1.6 s). An answer asked for before a key is never shown
+  after it. The mixer's safety checks use none of this: they read the live state.
+- **Nothing blocks the event loop.** Calls to devices run in worker threads, each
+  kind of device in its own pool (`app/pools.py`), so one that hangs delays no
+  other. What the service saves by itself during a service (light levels, a
+  row's start) is written in the background, what a user saves in a thread
+  (`app/jsonstore.py`).
+- **Browsers keep what cannot change.** Scripts and styles with the running build
+  id in their address are kept for good; the page itself is checked every time.
+
+`GET /diagnostics/performance` shows how this works out on the real PC: the median
+and p95 of every route's last 200 answers, how late the event loop was and which code
+held it (`event_loop.last[].where`; "waiting" means the PC gave the service no
+processor time, e.g. because OBS took it), processor time, and the worker
+threads. Slow polls (over 0.25 s) and a standing event loop are also logged as
+warnings, at most once a minute each. The log has a line for each request
+that does something or fails, not for the polls.
+
+Measuring on a developer's machine, with fakes only (three browsers, devices
+quick, slow or switched off):
+
+```bash
+python -m tools.bench_service --seconds 20 --json after.json
+python -m tools.bench_service --compare before.json after.json
+```
 
 ## Protocol (reverse-engineered)
 

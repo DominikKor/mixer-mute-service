@@ -23,13 +23,12 @@ import logging
 import re
 import urllib.error
 import urllib.request
-from concurrent.futures import ThreadPoolExecutor
 from typing import Optional, Tuple
 
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse, Response
 
-from . import camera_streams
+from . import camera_streams, pools
 
 router = APIRouter()
 log = logging.getLogger("mixer.camera_webrtc")
@@ -42,7 +41,7 @@ _MAX_BODY = 64 * 1024  # an SDP offer is a few kB
 # (sourceOnDemand), which can take a few seconds after the first viewer.
 _TIMEOUT = 15
 _PASS_HEADERS = ("content-type", "etag", "accept-patch", "link", "cache-control")
-_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="camera-webrtc")
+_POOL = pools.pool("camera-webrtc", 8)
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):

@@ -4,6 +4,7 @@ import unittest
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from app.jsonstore import flush_writes
 from app.program_items import ProgramItemStore
 
 
@@ -15,6 +16,7 @@ class ProgramStoreTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp_dir.cleanup)
+        self.addCleanup(flush_writes)   # some of it is written in the background
         self.path = Path(self.temp_dir.name) / "program.json"
         self.store = ProgramItemStore(self.path)
 
@@ -66,6 +68,7 @@ class ProgramHiddenTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp_dir.cleanup)
+        self.addCleanup(flush_writes)   # some of it is written in the background
         self.path = Path(self.temp_dir.name) / "program.json"
         self.store = ProgramItemStore(self.path)
         self.now = datetime(2026, 11, 8, 10, 5).astimezone()

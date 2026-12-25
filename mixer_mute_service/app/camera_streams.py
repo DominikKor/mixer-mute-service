@@ -16,7 +16,7 @@ from urllib.parse import quote, urlsplit, urlunsplit
 
 import yaml
 
-from .jsonstore import backup_corrupt, read_json, write_json_atomic
+from .jsonstore import backup_corrupt, read_json, write_json_async
 
 log = logging.getLogger("mixer.camera_streams")
 HLS_PORT = 8888  # MediaMTX HLS, bound to 127.0.0.1 only
@@ -161,8 +161,9 @@ class CameraStreamStore:
             "has_credentials": bool(camera.get("username") or camera.get("password")),
         }
 
-    def _persist(self) -> None:
-        write_json_atomic(self._path, {"cameras": self._cameras})
+    async def _save(self) -> None:
+        """Off the event loop; the caller holds the lock."""
+        await write_json_async(self._path, {"cameras": self._cameras})
 
     async def add(self, name: str, rtsp_url: str, username: str = "", password: str = "") -> dict:
         name = self._validate_name(name)
@@ -176,7 +177,7 @@ class CameraStreamStore:
                 "password": password,
             }
             self._cameras.append(camera)
-            self._persist()
+            await self._save()
             return self._public(camera)
 
     async def update(
@@ -192,7 +193,7 @@ class CameraStreamStore:
             new_rtsp_url = rtsp_url.strip() or camera["rtsp_url"]
             _validate_source(new_rtsp_url, new_username, new_password)
             camera.update({"name": name, "rtsp_url": new_rtsp_url, "username": new_username, "password": new_password})
-            self._persist()
+            await self._save()
             return self._public(camera)
 
     async def delete(self, camera_id: str) -> None:
@@ -201,7 +202,7 @@ class CameraStreamStore:
             if len(updated) == len(self._cameras):
                 raise KeyError(camera_id)
             self._cameras = updated
-            self._persist()
+            await self._save()
 
     @staticmethod
     def _validate_name(name: str) -> str:

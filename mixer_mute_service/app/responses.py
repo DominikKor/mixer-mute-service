@@ -5,6 +5,10 @@ Every answer is a JSON object with "ok". A refusal carries a short English
 400 bad input, 404 unknown thing, 409 refused in the current state
 (mixer, safety, program), 502 a device answered badly or not at all,
 503 a feature is switched off or not configured.
+
+The routes the pages poll return a JSONResponse themselves: a plain dict goes
+through FastAPI's jsonable_encoder first, which costs more than the rest of
+the answer. Such a dict must hold JSON types only.
 """
 
 from __future__ import annotations

@@ -48,7 +48,7 @@ from typing import Awaitable, Callable, Dict, Iterable, List, Optional, Tuple
 
 from fastapi import APIRouter, Request
 
-from . import display_agent
+from . import display_agent, pools
 from .agent_features import needed as feature_needed
 from .buses import main_output_channels
 from .camera_program import CAMERA_LABELS, CAMERAS, LIVE_BUTTON_IDS
@@ -532,7 +532,7 @@ async def check_obs(state, rows: List[dict]) -> List[dict]:
     bible = getattr(state, "bible", None)
     bible_obs = bool(bible is not None and any(r.get("bible") for r in rows) and bible.overlay_mode() == "mixer"
                      and any(o.get("kind") == "obs" for o in bible.outputs()))
-    return await asyncio.to_thread(obs_items_blocking, scenes, bible_obs, state.cfg.server.port)
+    return await pools.run("obs", obs_items_blocking, scenes, bible_obs, state.cfg.server.port)
 
 
 async def check_cameras(state, rows: List[dict]) -> List[dict]:
@@ -549,7 +549,7 @@ async def check_cameras(state, rows: List[dict]) -> List[dict]:
 
     async def probe(cam):
         host, port = native_controls.VISCA_CAMERAS[cam]
-        return await asyncio.to_thread(native_controls.visca_reachable, host, port)
+        return await pools.run("cameras", native_controls.visca_reachable, host, port)
 
     reachable = await asyncio.gather(*(probe(cam) for cam in cams))
     store = getattr(state, "companion_button_store", None)
@@ -734,7 +734,7 @@ async def check_lights(state, rows: List[dict]) -> List[dict]:
     items: List[dict] = []
     cache = state.light_circuits
     try:
-        circuits = await asyncio.wait_for(cache.get(native), timeout=3.0)
+        circuits = await asyncio.wait_for(cache.get(native, wait=0.4), timeout=3.0)
     except asyncio.TimeoutError:
         circuits = cache.snapshot()
     names = state.names.get("light-circuit") if getattr(state, "names", None) else {}
@@ -749,7 +749,7 @@ async def check_lights(state, rows: List[dict]) -> List[dict]:
         items.append(item("lights-room", OK, f"Raumlicht erreichbar ({len(SHELLY_HOSTS)} Kreise)", state_text,
                           section="lights"))
     try:
-        node = await asyncio.to_thread(native_controls.artnet_status)
+        node = await pools.run("artnet-poll", native_controls.artnet_status)
     except (native_controls.NativeControlError, OSError) as exc:
         node, error = None, str(exc)
     else:

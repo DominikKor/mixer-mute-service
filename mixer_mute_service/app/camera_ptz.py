@@ -11,7 +11,7 @@ import asyncio
 import logging
 from typing import Dict, Optional
 
-from . import native_controls
+from . import native_controls, pools
 from .native_controls import VISCA_CAMERAS, NativeControlError
 
 log = logging.getLogger("mixer.camera_ptz")
@@ -78,7 +78,7 @@ class PanTiltControl:
 
     async def _send(self, camera: str, direction: str) -> None:
         # Looked up on the module so tests can mock the TCP send.
-        await asyncio.to_thread(native_controls._visca_tcp, *VISCA_CAMERAS[camera], pan_tilt_payload(direction))
+        await pools.run("cameras", native_controls._visca_tcp, *VISCA_CAMERAS[camera], pan_tilt_payload(direction))
 
     def _arm(self, camera: str) -> None:
         self._disarm(camera)
