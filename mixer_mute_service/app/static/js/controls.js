@@ -19,8 +19,8 @@ let POWER_OFF_BUSY = false;
 function syncBeamerCommandButtons() {
   const known = typeof BEAMER_HIDDEN === "boolean";
   for (const button of document.querySelectorAll('[data-companion-press="beamer-hide"], [data-companion-press="beamer-unhide"]')) {
-    button.disabled = !known;
-    button.title = known ? "Zustandsbewusst ausführen" : "Zuerst den aktuellen Beamerzustand festlegen";
+    put(button, "disabled", !known);
+    put(button, "title", known ? "Zustandsbewusst ausführen" : "Zuerst den aktuellen Beamerzustand festlegen");
   }
 }
 
@@ -31,22 +31,22 @@ let BEAMER_FROZEN = null;
 function renderBeamerState(data) {
   BEAMER_FROZEN = data && typeof data.frozen === "boolean" ? data.frozen : null;
   document.querySelectorAll("[data-beamer-frozen]").forEach(button => {
-    button.setAttribute("aria-pressed", String(BEAMER_FROZEN === (button.dataset.beamerFrozen === "true")));
+    putAttr(button, "aria-pressed", String(BEAMER_FROZEN === (button.dataset.beamerFrozen === "true")));
   });
-  $("beamer-frozen-badge").hidden = BEAMER_FROZEN !== true;
+  put($("beamer-frozen-badge"), "hidden", BEAMER_FROZEN !== true);
   // Program head: frozen in amber; unknown quietly (a freeze step would send nothing).
   const badge = $("program-freeze-badge");
-  badge.hidden = BEAMER_FROZEN === false || !data;
+  put(badge, "hidden", BEAMER_FROZEN === false || !data);
   badge.classList.toggle("unknown", BEAMER_FROZEN === null);
-  badge.textContent = BEAMER_FROZEN === null ? "Freeze: unbekannt" : "Beamer eingefroren";
-  badge.title = BEAMER_FROZEN === null
+  put(badge, "textContent", BEAMER_FROZEN === null ? "Freeze: unbekannt" : "Beamer eingefroren");
+  put(badge, "title", BEAMER_FROZEN === null
     ? "Ein Freeze kam vielleicht nicht am Beamer an (keine Antwort): der Dienst weiß nicht, ob er eingefroren ist, Freeze-Schritte senden nichts. In Steuerung unter „Freeze-Zustand festlegen“ setzen."
-    : "Der Beamer ist eingefroren: erst ein Schritt „Beamer auftauen“ oder die Taste „Beamer freeze“ zeigt wieder Neues";
+    : "Der Beamer ist eingefroren: erst ein Schritt „Beamer auftauen“ oder die Taste „Beamer freeze“ zeigt wieder Neues");
   BEAMER_HIDDEN = data && typeof data.hidden === "boolean" ? data.hidden : null;
   const label = BEAMER_HIDDEN === null ? "Zustand unbekannt" : `Ist-Zustand: ${BEAMER_HIDDEN ? "Hide" : "Unhide"}`;
-  $("beamer-state-current").textContent = data && data.ok === false ? "Status nicht erreichbar" : label;
+  put($("beamer-state-current"), "textContent", data && data.ok === false ? "Status nicht erreichbar" : label);
   document.querySelectorAll("[data-beamer-state]").forEach(button => {
-    button.setAttribute("aria-pressed", String(BEAMER_HIDDEN === (button.dataset.beamerState === "true")));
+    putAttr(button, "aria-pressed", String(BEAMER_HIDDEN === (button.dataset.beamerState === "true")));
   });
   syncBeamerCommandButtons();
   syncHeaderBeamer();
@@ -64,12 +64,12 @@ function syncHeaderBeamer() {
   group.classList.toggle("unknown", !known);
   for (const key of group.querySelectorAll("[data-header-beamer]")) {
     const hide = key.dataset.headerBeamer === "beamer-hide";
-    key.setAttribute("aria-pressed", String(known && BEAMER_HIDDEN === hide));
-    key.disabled = !known || HEADER_BEAMER_BUSY;
+    putAttr(key, "aria-pressed", String(known && BEAMER_HIDDEN === hide));
+    put(key, "disabled", !known || HEADER_BEAMER_BUSY);
   }
-  group.title = known ? `Beamer: ${BEAMER_HIDDEN ? "Hide" : "Unhide"}`
-    : "Beamerzustand unbekannt: in Steuerung unter „Beamer-Zustand festlegen“ setzen";
-  $("header-freeze").hidden = BEAMER_FROZEN !== true;
+  put(group, "title", known ? `Beamer: ${BEAMER_HIDDEN ? "Hide" : "Unhide"}`
+    : "Beamerzustand unbekannt: in Steuerung unter „Beamer-Zustand festlegen“ setzen");
+  put($("header-freeze"), "hidden", BEAMER_FROZEN !== true);
 }
 
 $("header-beamer").addEventListener("click", async event => {
@@ -106,8 +106,8 @@ function renderPowerOffConfig(data) {
   const signature = JSON.stringify(config);
   if (signature === POWER_OFF_CONFIG_SIGNATURE) {
     const selected = new Set(config ? config.selected_targets || [] : []);
-    $("power-off-selected").disabled = POWER_OFF_CONFIG_BUSY || POWER_OFF_BUSY
-      || !config || (!selected.size && config.beamer !== true);
+    put($("power-off-selected"), "disabled", POWER_OFF_CONFIG_BUSY || POWER_OFF_BUSY
+      || !config || (!selected.size && config.beamer !== true));
     return;
   }
   POWER_OFF_CONFIG_SIGNATURE = signature;
@@ -262,8 +262,8 @@ function applyObsStatus() {
     const preview = !!status && !program && status.preview === scene;
     key.classList.toggle("obs-program", program);
     key.classList.toggle("obs-preview", preview);
-    if (program) key.setAttribute("aria-description", "live in OBS");
-    else if (preview) key.setAttribute("aria-description", "in der OBS-Vorschau");
+    if (program) putAttr(key, "aria-description", "live in OBS");
+    else if (preview) putAttr(key, "aria-description", "in der OBS-Vorschau");
     else key.removeAttribute("aria-description");
   }
   // Bibel keys: red while the text shows in the scene on air ("@live": the
@@ -283,13 +283,13 @@ function applyObsStatus() {
     }
     key.classList.toggle("obs-program", onAir);
     key.classList.toggle("obs-preview", shown && !onAir);
-    if (onAir) key.setAttribute("aria-description", "Bibeltext live");
-    else if (shown) key.setAttribute("aria-description", "Bibeltext eingeblendet, Szene nicht live");
+    if (onAir) putAttr(key, "aria-description", "Bibeltext live");
+    else if (shown) putAttr(key, "aria-description", "Bibeltext eingeblendet, Szene nicht live");
     else key.removeAttribute("aria-description");
   }
   const ms = status && status.transition ? status.transition.duration_ms : null;
   for (const key of document.querySelectorAll("button.companion-key[data-obs-transition]")) {
-    if (typeof ms === "number") key.dataset.value = `${ms} ms`;
+    if (typeof ms === "number") put(key.dataset, "value", `${ms} ms`);
     else delete key.dataset.value;
   }
   applyObsHealth();

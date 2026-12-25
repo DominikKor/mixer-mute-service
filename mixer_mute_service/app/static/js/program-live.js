@@ -166,7 +166,7 @@ function renderProgramLeftover() {
     programLiveArm(box);
     if (typeof sizeProgramList === "function") sizeProgramList();
   }
-  box.querySelectorAll(".program-leftover-sub").forEach((el, index) => { el.textContent = subs[index] || ""; });
+  box.querySelectorAll(".program-leftover-sub").forEach((el, index) => { put(el, "textContent", subs[index] || ""); });
 }
 
 function renderBibleDock() {

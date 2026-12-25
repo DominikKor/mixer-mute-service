@@ -322,6 +322,9 @@ class HeaderQuickKeysTests(unittest.TestCase):
           function renderCameraControls() {}
           function confirmDelete(anchor, question) { ASKED.push(anchor.name); return Promise.resolve(ANSWER); }
         """)
+        core = (JS / "core.js").read_text(encoding="utf-8")
+        for name in ("put", "putAttr"):
+            self.js.eval(re.search(rf"(?ms)^function {name}\(.*?^\}}\n", core).group(0))
         self.js.eval((JS / "controls.js").read_text(encoding="utf-8"))
         self.js.eval("""
           var group = $("header-beamer");

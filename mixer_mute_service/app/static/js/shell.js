@@ -37,7 +37,10 @@ function renderConnectionNotice(info) {
   if (!bar) return;
   // A lost poll shows only from the second one on; the other notices at once.
   const notice = !info.reachable && CONN_FAILS < CONN_FAILS_BEFORE_NOTICE ? null : connectionNotice(info);
-  if (!notice) { bar.hidden = true; bar.textContent = ""; return; }
+  if (!notice) {
+    if (!bar.hidden) { bar.hidden = true; bar.textContent = ""; }
+    return;
+  }
   const key = notice.level + "|" + notice.text;
   if (bar.dataset.notice === key && !bar.hidden) return;   // unchanged: do not redraw every second
   bar.dataset.notice = key;

@@ -317,7 +317,17 @@ row, and with Steuerung *Bearbeiten* Taste and Kategorie (no head keys any
 more). All share one class (`ghost-add`) and one dispatcher (`data-ghost-add`,
 `js/menus.js`); they hide while arranging and while that object is created.
 
-The page polls `/state`, `/health` and `/groups` about once per second.
+The page polls `/state` and `/health` once per second and the rest every 1.5 to
+30 seconds (`js/main.js`); nothing while it is hidden, and a folded section again
+the moment it opens. A press never waits behind the polls: requests a poll starts
+(`poll()` in `js/app.js`) go through a small queue in `js/core.js` (at most four on
+the way, the live state first, the others wait while an action runs, at most
+0.8 s); a key's request starts at once and, if the browser's six connections are
+taken, ends a read on the way, which is then asked again. A poll that brings the same data writes
+nothing to the page: code that runs with a poll uses `put()`, `putAttr()` and
+`putStyle()` (`js/core.js`) instead of setting `textContent`, `title`, `hidden` …
+directly. Camera players exist only while their picture is in sight.
+`python -m tests.test_ui_idle` checks this.
 
 ## Beamer Hide / Unhide
 
@@ -681,6 +691,19 @@ verbindet sich per WebRTC, auf jedem Geraet (iPad, andere PCs, Streaming-PC):
   „HLS“, ist die Firewall am Streaming-PC noch nicht richtig eingerichtet.
   Bricht ein laufendes WebRTC-Bild ab (Kamera weg, Dienst-Neustart), verbindet
   der Player neu und bleibt bei WebRTC.
+
+**Sparbild:** Zwei Kamerabilder in voller Bewegung (je 1080p, 30 Bilder/s) kosten
+den Browser ein Mehrfaches der uebrigen Seite, und am Streaming-PC braucht OBS
+diese Leistung. Dort (Aufruf ueber `localhost` oder die eigene Adresse, `this_pc`
+in `GET /camera-streams`) zeigt die Seite deshalb ab Werk nur die Keyframes, also
+etwa ein Bild pro Sekunde; oben links steht dann „Sparbild“. iPad und andere PCs
+zeigen volle Bewegung. Die Taste **Sparbild** im Abschnitt Kameras schaltet um,
+gemerkt je Geraet. Wird eine Kamera von dieser Seite aus bewegt (Preset, Schwenken,
+Zoom), laeuft ihr Bild bis 15 s danach voll, im Vollbild immer. Liegen die Keyframes
+einer Kamera mehr als 4 s auseinander oder kann der Browser es nicht
+(`RTCRtpScriptTransform`), bleibt es bei voller Bewegung. Der Netzverkehr aendert
+sich nicht. Noch sparsamer, fuer alle Geraete: bei der Kamera den zweiten, kleineren
+RTSP-Stream eintragen.
 
 `install-service.ps1` (laeuft auch bei jedem Update) richtet die Firewall dafuer ein:
 

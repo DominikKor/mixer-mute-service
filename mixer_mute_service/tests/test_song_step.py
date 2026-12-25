@@ -178,6 +178,9 @@ class SongStepTests(unittest.TestCase):
                      "ICON_PATH_RESET", "STEP_PSEUDO"):
             self.js.eval(const_line(PROGRAM, name))
         self.js.eval(STUBS)
+        core = (STATIC / "js" / "core.js").read_text(encoding="utf-8")
+        for name in ("put", "putAttr"):
+            self.js.eval(function_body(core, name))
         for name in ("readSteps", "writeSteps", "stepProfileId", "stepProfile", "programStepLabel",
                      "buildProgramDesktop", "programRowSong", "syncProgramDesktop", "commitProgramSteps",
                      "changeProgramDesktop", "pickStepSong", "programChips"):

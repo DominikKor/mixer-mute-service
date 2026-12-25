@@ -10,6 +10,18 @@ from unittest.mock import patch
 from app.camera_streams import CameraStreamError, CameraStreamStore, MediaMTXRelay, _relay_config, _validate_source
 
 
+class ThisPcTest(unittest.TestCase):
+    def test_the_streaming_pc_itself_is_known_by_its_address(self):
+        from types import SimpleNamespace
+
+        from app.api.cameras import _from_this_pc
+        for client, server, want in (("127.0.0.1", "127.0.0.1", True), ("::1", "::1", True),
+                                     ("192.168.188.20", "192.168.188.20", True),
+                                     ("192.168.188.11", "192.168.188.20", False), (None, "192.168.188.20", False)):
+            request = SimpleNamespace(client=SimpleNamespace(host=client) if client else None, scope={"server": (server, 8765)})
+            self.assertEqual(_from_this_pc(request), want, client)
+
+
 class FakeProcess:
     def __init__(self):
         self.returncode = None

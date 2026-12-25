@@ -70,11 +70,11 @@ function renderBible() {
   const onAir = !!(live.on_air && live.current) && chips.some(chip => chip.on);
   const now = bibleNowText(live, onAir);
   $("bible-livebar").classList.toggle("on-air", onAir);
-  $("bible-now-label").textContent = now.label;
-  $("bible-now-page").textContent = now.page;
-  $("bible-prev").disabled = !onAir || live.page <= 0;
-  $("bible-next").disabled = !onAir || live.page + 1 >= live.pages;
-  $("bible-hide").disabled = !onAir;
+  put($("bible-now-label"), "textContent", now.label);
+  put($("bible-now-page"), "textContent", now.page);
+  put($("bible-prev"), "disabled", !onAir || live.page <= 0);
+  put($("bible-next"), "disabled", !onAir || live.page + 1 >= live.pages);
+  put($("bible-hide"), "disabled", !onAir);
 
   const outs = $("bible-outs");
   const outSignature = JSON.stringify(chips);
@@ -95,9 +95,9 @@ function renderBible() {
   // The line under the field: the error of a typed reference, else a hint.
   const status = $("bible-status");
   const error = BIBLE.previewError || BIBLE.liveError;
-  status.textContent = error || "";
-  status.className = "bible-status" + (error ? " err" : "");
-  $("bible-ref").setAttribute("aria-invalid", String(!!BIBLE.previewError));
+  put(status, "textContent", error || "");
+  put(status, "className", "bible-status" + (error ? " err" : ""));
+  putAttr($("bible-ref"), "aria-invalid", !!BIBLE.previewError);
 
   const pages = $("bible-pages");
   const labels = onAir ? live.labels || [] : [];
@@ -184,8 +184,8 @@ function renderBibleRefs() {
 
 function renderBibleHint() {
   const hint = BIBLE.status && BIBLE.status.hint;
-  $("bible-hint").hidden = !hint;
-  $("bible-hint-text").textContent = hint || "";
+  put($("bible-hint"), "hidden", !hint);
+  put($("bible-hint-text"), "textContent", hint || "");
 }
 
 // ---- book picker (BibleShow-like) ----------------------------------------------------
@@ -243,7 +243,7 @@ function biblePickKey(text, attrs, extra) {
 function renderBiblePicker() {
   const picker = $("bible-picker");
   const data = BIBLE.books;
-  picker.hidden = !(data && data.books && data.books.length);
+  put(picker, "hidden", !(data && data.books && data.books.length));
   if (picker.hidden) return;
   const pick = BIBLE.pick;
   const book = biblePickBook();
@@ -399,6 +399,10 @@ async function loadBibleStatus() {
 async function followBibleLive() {
   let version = null;
   for (;;) {
+    // Nobody looks: no request held open. Asked again as soon as the page shows.
+    while (document.hidden) {
+      await new Promise(resolve => document.addEventListener("visibilitychange", resolve, { once: true }));
+    }
     try {
       const url = version === null ? "/bible/live" : `/bible/live?after=${version}`;
       const answer = await fetch(url, { cache: "no-store" });

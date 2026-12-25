@@ -15,34 +15,64 @@ function renderPanic() {
   // key still disables: when in doubt, stop sending.
   const pb = $("panic-btn");
   const disabled = SERVICE_ENABLED === false;
-  pb.textContent = disabled ? "Senden ein" : "Panic";
-  pb.title = disabled ? "Senden an das Pult wieder erlauben" : "Panic: sofort jedes Senden an das Pult sperren";
-  pb.className = disabled ? "primary" : "danger";
+  put(pb, "textContent", disabled ? "Senden ein" : "Panic");
+  put(pb, "title", disabled ? "Senden an das Pult wieder erlauben" : "Panic: sofort jedes Senden an das Pult sperren");
+  put(pb, "className", disabled ? "primary" : "danger");
 }
 
 let refreshSeq = 0;
+let refreshShown = 0;   // the newest refresh whose outcome is on the page
+let refreshShownAt = 0;
+const REFRESH_DROP_MS = 2000;
 // The 1 s poll only asks for the mixer state; profiles, cameras, beamer and
 // power settings change rarely and are read every 5 s (and after every click).
+// They never hold up the mixer state: with light the caller does not wait for
+// them at all.
 const REFRESH_SLOW_MS = 5000;
 let REFRESH_SLOW_AT = 0;
-const SKIPPED = Promise.resolve({ ok: false, skipped: true, status: 0, data: {} });
+let refreshSlowSeq = 0;
 
 async function refresh({ light = false } = {}) {
-  const seq = ++refreshSeq;
   const slow = !light || Date.now() - REFRESH_SLOW_AT >= REFRESH_SLOW_MS;
-  if (slow) REFRESH_SLOW_AT = Date.now();
-  const [health, state, desktop, cameras, beamer, power] = await Promise.all([
-    api("GET", "/health"), api("GET", "/state"),
-    slow ? api("GET", "/desktop/profiles") : SKIPPED,
-    slow ? api("GET", "/camera-streams") : SKIPPED,
-    slow ? api("GET", "/beamer/state") : SKIPPED,
-    slow ? api("GET", "/power/off-config") : SKIPPED,
+  // The state is asked for first; both start before the first await (a poll's
+  // requests are only recognised until then, see apiBackground in core.js).
+  const state = refreshState();
+  const rest = slow ? refreshSlow() : null;
+  if (rest && light) rest.catch(err => console.error(err));
+  await state;
+  if (rest && !light) await rest;
+}
+
+async function refreshSlow() {
+  const seq = ++refreshSlowSeq;
+  REFRESH_SLOW_AT = Date.now();
+  // Each is drawn as soon as it is there, unless a newer refresh has started.
+  const draw = async (path, fn) => {
+    const r = await api("GET", path);
+    if (seq === refreshSlowSeq) fn(r);
+  };
+  await Promise.all([
+    draw("/desktop/profiles", r => { if (r.ok) renderDesktopProfiles(r.data); }),
+    draw("/camera-streams", r => { if (r.ok) renderCameraStreams(r.data); }),
+    draw("/beamer/state", r => renderBeamerState(r.ok ? r.data : null)),
+    draw("/power/off-config", r => renderPowerOffConfig(r.ok ? r.data : null)),
   ]);
+}
+
+async function refreshState() {
+  const seq = ++refreshSeq;
+  const [health, state] = await Promise.all([api("GET", "/health"), api("GET", "/state")]);
+  const stateOk = state.ok && state.data && typeof state.data.channels === "object";
   // Drop a stale response if a newer refresh has since started (e.g. the
   // per-second poll resolving after a click's own refresh) -- otherwise it
-  // would overwrite the fresh state with pre-click data.
-  if (seq !== refreshSeq) return;
-  const stateOk = state.ok && state.data && typeof state.data.channels === "object";
+  // would overwrite the fresh state with pre-click data. But press after press
+  // must not put off the locks: a state that did not come counts, and so does
+  // one that did when the page has shown none for REFRESH_DROP_MS (unless a
+  // newer one is already shown).
+  if (seq < refreshShown) return;
+  if (stateOk && seq !== refreshSeq && Date.now() - refreshShownAt < REFRESH_DROP_MS) return;
+  refreshShown = seq;
+  refreshShownAt = Date.now();
   if (stateOk) {
     STATE_STALE = false;
     CONFIRMED_STATE = LAST_STATE = state.data;
@@ -56,18 +86,18 @@ async function refresh({ light = false } = {}) {
 
   const h = health.ok ? health.data : {};
   if (!health.ok && !stateOk) {
-    $("txt-conn").textContent = "Dienst nicht erreichbar";
-    $("dot-conn").className = "dot bad";
-    $("txt-en").textContent = "Status unbekannt";
-    $("dot-en").className = "dot bad";
+    put($("txt-conn"), "textContent", "Dienst nicht erreichbar");
+    put($("dot-conn"), "className", "dot bad");
+    put($("txt-en"), "textContent", "Status unbekannt");
+    put($("dot-en"), "className", "dot bad");
   } else {
     const connected = health.ok ? h.mixer_connected : LAST_STATE.mixer_connected;
-    $("dot-conn").className = "dot " + (connected ? "ok" : "bad");
-    $("txt-conn").textContent = connected ? "Mixer verbunden" : "Mixer getrennt";
-    $("dot-en").className = "dot " + (SERVICE_ENABLED ? "ok" : "bad");
-    $("txt-en").textContent = SERVICE_ENABLED ? "Senden aktiv" : "PANIC: Senden gesperrt";
+    put($("dot-conn"), "className", "dot " + (connected ? "ok" : "bad"));
+    put($("txt-conn"), "textContent", connected ? "Mixer verbunden" : "Mixer getrennt");
+    put($("dot-en"), "className", "dot " + (SERVICE_ENABLED ? "ok" : "bad"));
+    put($("txt-en"), "textContent", SERVICE_ENABLED ? "Senden aktiv" : "PANIC: Senden gesperrt");
   }
-  $("txt-age").textContent = "Pult-Daten: " + fmtAge(h.last_update_age_seconds);
+  put($("txt-age"), "textContent", "Pult-Daten: " + fmtAge(h.last_update_age_seconds));
   renderPanic();
   renderConnectionNotice({
     reachable: health.ok || stateOk,
@@ -76,10 +106,6 @@ async function refresh({ light = false } = {}) {
     ageSeconds: health.ok ? (h.last_update_age_seconds ?? null) : null,
   });
   if (health.ok) noticeNewBuild(h.build_id);
-  if (desktop.ok) renderDesktopProfiles(desktop.data);
-  if (cameras.ok) renderCameraStreams(cameras.data);
-  if (!beamer.skipped) renderBeamerState(beamer.ok ? beamer.data : null);
-  if (!power.skipped) renderPowerOffConfig(power.ok ? power.data : null);
   if (stateOk) await bootstrapPersonsFromBackend();
   renderChannels(LAST_STATE);
   renderPersons();
@@ -164,7 +190,7 @@ function poll(fn, ms) {
     if (job.running) return;
     job.running = true;
     try {
-      if (!document.hidden) await job.fn();
+      if (!document.hidden) await apiBackground(job.fn);
     } catch (err) {
       console.error(err);
     } finally {
@@ -177,8 +203,13 @@ function poll(fn, ms) {
   run();
 }
 
+// Everything again now, not at its next turn.
+function pollNow() {
+  for (const job of POLLS) job.run();
+}
+
 document.addEventListener("visibilitychange", () => {
-  if (!document.hidden) for (const job of POLLS) job.run();
+  if (!document.hidden) pollNow();
 });
 
 // ---- A new version on the service ---------------------------------------------
@@ -205,8 +236,16 @@ function saveUiPrefs(prefs) {
 function setSectionOpen(panel, open) {
   const toggle = panel.querySelector(".section-toggle");
   if (!toggle) return;  // Programm: always open, it has no toggle
+  const opened = open && !panel.classList.contains("open");
   panel.classList.toggle("open", open);
   toggle.setAttribute("aria-expanded", String(open));
+  if (opened) pollNow();   // folded sections are not polled: up to date at once
+}
+
+// Can this section's content be seen? Open, or on the stage (all are shown).
+function sectionShown(section) {
+  const panel = document.querySelector(`.panel[data-section="${section}"]`);
+  return STAGE.on || (!!panel && panel.classList.contains("open"));
 }
 
 function initCompanionEditing() {
@@ -359,11 +398,11 @@ async function refreshUpdateButton() {
   if (!data) return;
   const agentDue = agentNeedsUpdate(agent);
   // Also with nothing new: the key then restarts the Display Services.
-  btn.hidden = !data.available && !agentDue && !agentsToRestart(agent).length;
+  put(btn, "hidden", !data.available && !agentDue && !agentsToRestart(agent).length);
   btn.classList.toggle("running", !!data.active);
-  btn.textContent = data.active ? "Update läuft" : "Update";
-  btn.title = [data.installed ? `Installiert: ${data.installed}` : "", agentDue ? "Ein Display Service ist veraltet" : ""]
-    .filter(Boolean).join(" — ") || "Mixer Service und die Display Services aktualisieren";
+  put(btn, "textContent", data.active ? "Update läuft" : "Update");
+  put(btn, "title", [data.installed ? `Installiert: ${data.installed}` : "", agentDue ? "Ein Display Service ist veraltet" : ""]
+    .filter(Boolean).join(" — ") || "Mixer Service und die Display Services aktualisieren");
 }
 
 async function openUpdateDialog() {

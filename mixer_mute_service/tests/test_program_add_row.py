@@ -44,8 +44,8 @@ class ProgramAddRowTest(unittest.TestCase):
     def test_shown_by_the_list(self):
         self.assertIn("renderProgramAddRow();", function_body(PROGRAM_JS, "renderProgramItems"))
         body = function_body(PROGRAM_JS, "renderProgramAddRow")
-        self.assertIn('$("program-add-row").hidden = PROGRAM_DRAFT;', body)
-        self.assertIn('$("program-add-row-hint").hidden = PROGRAM_ITEMS.length > 0;', body)
+        self.assertIn('put($("program-add-row"), "hidden", PROGRAM_DRAFT);', body)
+        self.assertIn('put($("program-add-row-hint"), "hidden", PROGRAM_ITEMS.length > 0);', body)
 
     def test_style(self):
         # The shared placeholder look (dashed, see-through), as high as a closed row.

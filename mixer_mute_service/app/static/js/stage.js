@@ -152,6 +152,7 @@ function setStage(on, animate) {
   // Back in the columns, the right one starts at the section that was on stage.
   else if (shown) revealSection(shown.dataset.section, false);
   if (firsts) stageFlip(firsts);
+  pollNow();   // the stage shows the folded sections too
 }
 
 function stageShow(section) {

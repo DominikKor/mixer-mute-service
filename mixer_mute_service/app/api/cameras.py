@@ -30,12 +30,21 @@ async def _relay_status(request: Request) -> dict:
     return {"relay_ready": status["ready"], "reason": status["reason"]}
 
 
+def _from_this_pc(request: Request) -> bool:
+    """The browser runs on the service's own PC: it came over loopback, or from
+    the very address it called (http://192.168.188.20:8765 opened there)."""
+    client = request.client.host if request.client else None
+    server = request.scope.get("server")
+    return client in ("127.0.0.1", "::1") or (client is not None and bool(server) and client == server[0])
+
+
 @router.get("/camera-streams")
 async def camera_streams(request: Request):
     relay = request.app.state.camera_relay
     return JSONResponse({
         "ok": True,
         "relay_ready": relay.ready,
+        "this_pc": _from_this_pc(request),
         "reason": relay.reason,
         "cameras": await request.app.state.camera_streams.public_snapshot(),
     })

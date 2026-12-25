@@ -12,13 +12,64 @@ let CAMERA_STREAMS = [];
 // Every device gets the WebRTC player (lowest delay), signalled through the
 // service's own port; it falls back to HLS by itself when the WebRTC media
 // port of the streaming PC cannot be reached (static/camera-player.html).
-function cameraPlayerUrl(cameraId) {
-  return `/camera-player.html?cam=${encodeURIComponent(cameraId)}`;
+function cameraPlayerUrl(cameraId, eco) {
+  return `/camera-player.html?cam=${encodeURIComponent(cameraId)}${eco ? "&eco=1" : ""}`;
+}
+
+// ---- Sparbild --------------------------------------------------------------
+// About one picture a second instead of full motion (camera-player.html): two
+// moving pictures cost the browser several times what the rest of the page
+// does. On by default on the streaming PC, where OBS needs that power, off on
+// every other device; the key "Sparbild" switches it, remembered per device.
+// A camera moved from this page runs at full motion meanwhile.
+const CAMERA_ECO_KEY = "mixer_camera_eco";
+const CAMERA_SMOOTH_MS = 15000;
+let CAMERA_THIS_PC = false;      // this page runs on the streaming PC itself
+const CAMERA_SMOOTH = new Map(); // VISCA camera -> timer while it runs at full motion
+
+// Pure: is the picture a Sparbild? stored: "1", "0" or null (never chosen).
+function cameraEcoWanted(stored, thisPc) {
+  return stored === null ? thisPc : stored === "1";
+}
+
+function cameraEcoPossible() { return typeof RTCRtpScriptTransform === "function"; }
+
+function cameraEcoOf(view) {
+  return cameraEcoPossible() && cameraEcoWanted(storeGet(CAMERA_ECO_KEY), CAMERA_THIS_PC)
+    && !CAMERA_SMOOTH.has(view.dataset.playerVisca);
+}
+
+function applyCameraEco() {
+  const key = $("camera-eco-btn");
+  const on = cameraEcoWanted(storeGet(CAMERA_ECO_KEY), CAMERA_THIS_PC);
+  put(key, "hidden", !cameraEcoPossible());
+  putAttr(key, "aria-pressed", String(on));
+  put(key, "title", on ? "Kamerabilder etwa einmal pro Sekunde, das entlastet diesen PC. Antippen für volle Bewegung"
+    : "Kamerabilder in voller Bewegung. Antippen für etwa ein Bild pro Sekunde, das entlastet diesen PC");
+  for (const view of document.querySelectorAll(".camera-view[data-player-camera]")) {
+    const frame = view.querySelector("iframe");
+    if (frame && frame.contentWindow) frame.contentWindow.postMessage({ cameraEco: cameraEcoOf(view) }, location.origin);
+  }
+}
+
+function toggleCameraEco() {
+  storeSet(CAMERA_ECO_KEY, cameraEcoWanted(storeGet(CAMERA_ECO_KEY), CAMERA_THIS_PC) ? "0" : "1");
+  applyCameraEco();
+}
+
+// The camera is being moved from here: full motion until it has settled.
+function cameraSmooth(cam) {
+  const running = CAMERA_SMOOTH.has(cam);
+  clearTimeout(CAMERA_SMOOTH.get(cam));
+  CAMERA_SMOOTH.set(cam, setTimeout(() => { CAMERA_SMOOTH.delete(cam); applyCameraEco(); }, CAMERA_SMOOTH_MS));
+  if (!running) applyCameraEco();
 }
 
 function renderCameraStreams(data) {
   const grid = $("camera-grid");
   const cameras = data.cameras || [];
+  CAMERA_THIS_PC = data.this_pc === true;
+  applyCameraEco();
   const signature = JSON.stringify({ relay_ready: data.relay_ready, reason: data.reason, cameras });
   if (signature === CAMERA_STREAMS_SIGNATURE) return;
   CAMERA_STREAMS_SIGNATURE = signature;
@@ -43,12 +94,9 @@ function renderCameraStreams(data) {
     const view = document.createElement("div");
     view.className = "camera-view";
     if (data.relay_ready) {
-      const frame = document.createElement("iframe");
-      frame.src = cameraPlayerUrl(camera.id);
-      frame.title = `${camera.name} live`;
-      frame.allow = "autoplay; fullscreen";
-      frame.allowFullscreen = true;
-      view.append(frame);
+      view.dataset.playerCamera = camera.id;
+      view.dataset.playerTitle = `${camera.name} live`;
+      view.dataset.playerVisca = viscaCameraId(camera.name);
     } else {
       const message = document.createElement("div");
       message.className = "camera-unavailable";
@@ -63,6 +111,50 @@ function renderCameraStreams(data) {
     grid.append(card);
   }
   renderCameraControls();
+  watchCameraPlayers();
+}
+
+// ---- Players only in sight -------------------------------------------------
+// A player receives and decodes video all the time. It exists only while its
+// picture can be seen: section open and the picture on (or near) the screen.
+// Out of sight for CAMERA_PLAYER_KEEP_MS it is removed, which ends its
+// connection; back in sight a new one starts at once.
+const CAMERA_PLAYER_KEEP_MS = 4000;
+const CAMERA_PLAYER_NEAR = "300px";   // started a bit before it scrolls into view
+let CAMERA_PLAYER_WATCH = null;
+
+function setCameraPlayer(view, on) {
+  clearTimeout(view._playerGone);
+  view._playerGone = 0;
+  const frame = view.querySelector("iframe");
+  if (on && !frame) {
+    const player = document.createElement("iframe");
+    player.src = cameraPlayerUrl(view.dataset.playerCamera, cameraEcoOf(view));
+    player.onload = applyCameraEco;   // switched while the player was loading
+    player.title = view.dataset.playerTitle;
+    player.allow = "autoplay; fullscreen";
+    player.allowFullscreen = true;
+    view.append(player);
+  } else if (!on && frame) {
+    view._playerGone = setTimeout(() => {
+      // A picture shown full screen covers its place on the page.
+      if (document.fullscreenElement === frame) return setCameraPlayer(view, false);
+      frame.remove();
+    }, CAMERA_PLAYER_KEEP_MS);
+  }
+}
+
+function watchCameraPlayers() {
+  const views = document.querySelectorAll(".camera-view[data-player-camera]");
+  if (CAMERA_PLAYER_WATCH) CAMERA_PLAYER_WATCH.disconnect();
+  if (typeof IntersectionObserver === "undefined") {
+    for (const view of views) setCameraPlayer(view, true);
+    return;
+  }
+  CAMERA_PLAYER_WATCH = new IntersectionObserver(entries => {
+    for (const entry of entries) setCameraPlayer(entry.target, entry.isIntersecting);
+  }, { rootMargin: CAMERA_PLAYER_NEAR });
+  for (const view of views) CAMERA_PLAYER_WATCH.observe(view);
 }
 
 // ---- PTZ controls in the camera section ----------------------------------
@@ -239,8 +331,8 @@ function applyCameraOnAir() {
   const health = obsHealthText(OBS_STATUS);
   const line = $("camera-obs-status");
   const show = !!health && !!document.querySelector(".camera-card .camera-obs-live");
-  line.hidden = !show;
-  if (show && line.textContent !== health) line.textContent = health;
+  put(line, "hidden", !show);
+  if (show) put(line, "textContent", health);
   for (const card of document.querySelectorAll(".camera-card")) {
     const key = card.querySelector(".camera-obs-live[data-obs-scene]");
     const scene = key ? key.dataset.obsScene : null;
@@ -250,14 +342,14 @@ function applyCameraOnAir() {
     if (!state) { if (badge) badge.remove(); continue; }
     if (!badge) {
       badge = document.createElement("span");
-      badge.className = "camera-onair";
-      badge.setAttribute("role", "status");
+      put(badge, "className", "camera-onair");
+      putAttr(badge, "role", "status");
       head.insertBefore(badge, head.querySelector(".menu-btn"));
     }
-    badge.dataset.state = state;
-    badge.textContent = CAMERA_ONAIR_TEXT[state];
-    badge.title = state === "live" ? `„${scene}“ ist in OBS live`
-      : state === "preview" ? `„${scene}“ ist in der OBS-Vorschau` : health;
+    put(badge.dataset, "state", state);
+    put(badge, "textContent", CAMERA_ONAIR_TEXT[state]);
+    put(badge, "title", state === "live" ? `„${scene}“ ist in OBS live`
+      : state === "preview" ? `„${scene}“ ist in der OBS-Vorschau` : health);
   }
 }
 
@@ -303,6 +395,7 @@ async function pressCameraPreset(key) {
   if (key.closest(".camera-controls.renaming")) return startCameraPresetRename(key);
   if (key.disabled) return;
   key.disabled = true;
+  cameraSmooth(key.dataset.camera);
   try {
     const result = await api("POST", `/companion/buttons/${encodeURIComponent(key.dataset.cameraPreset)}/press`);
     if (!result.ok || result.data.ok === false) {
@@ -338,6 +431,7 @@ async function recallCameraPresetNumber(form) {
   }
   if (go.disabled) return;
   go.disabled = true;
+  cameraSmooth(cam);
   try {
     const result = await api("POST", `/cameras/${encodeURIComponent(cam)}/preset/recall`, { preset });
     if (!result.ok || result.data.ok === false) {
@@ -474,6 +568,7 @@ function cameraMoveState(camera, kind) {
 // never lets "stop" overtake its move.
 function sendCameraMove(state, direction) {
   const kind = CAMERA_MOVE_KINDS[state.kind];
+  cameraSmooth(state.camera);
   state.chain = state.chain
     .then(() => api("POST", `/cameras/${encodeURIComponent(state.camera)}/${kind.path}`, { direction }))
     .then(result => {

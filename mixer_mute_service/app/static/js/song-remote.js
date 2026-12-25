@@ -37,7 +37,7 @@ function renderSongRemote(data) {
   const el = $("sr-status");
   el.textContent = status.text;
   el.className = `sr-status ${status.cls}`;
-  $("song-remote-dot").hidden = !data.connected;
+  put($("song-remote-dot"), "hidden", !data.connected);
   $("sr-off").disabled = !data.enabled;
   $("sr-error").hidden = true;
   $("sr-lan").hidden = !data.url || data.lan !== false;
@@ -52,7 +52,7 @@ function renderSongRemote(data) {
 // The Handy key's green dot: from every /songs/live poll (songs.js renderSongLive),
 // which says whether a phone remote polls; a step's answer leaves it as it is.
 function renderSongRemoteDot() {
-  if ("remote_connected" in SONG_LIVE) $("song-remote-dot").hidden = !SONG_LIVE.remote_connected;
+  if ("remote_connected" in SONG_LIVE) put($("song-remote-dot"), "hidden", !SONG_LIVE.remote_connected);
 }
 
 function songRemoteError(result) {

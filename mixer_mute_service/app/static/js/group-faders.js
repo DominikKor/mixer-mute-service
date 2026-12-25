@@ -67,8 +67,8 @@ document.addEventListener("click", (e) => {
   switch (a) {
     case "channel-toggle": return toggleChannel(ch);
     case "channel-rename": return startRenameChannel(Number(ch), btn.dataset.name);
-    case "person-mute":        return mutePersonChannels(btn.dataset.pid);
-    case "person-solo":        return soloPersonChannels(btn.dataset.pid);
+    case "person-mute":        return groupKeyRun(btn.dataset.pid, "mute", () => mutePersonChannels(btn.dataset.pid));
+    case "person-solo":        return groupKeyRun(btn.dataset.pid, "solo", () => soloPersonChannels(btn.dataset.pid));
     case "person-use-all":     return useAllPersonFaders(btn.dataset.pid);
     case "person-toggle-collapse": return toggleGroupCollapsed(btn.dataset.pid);
     case "person-edit-done":   return togglePersonEditing(btn.dataset.pid);
@@ -169,6 +169,7 @@ $("desktop-profiles").addEventListener("click", (event) => {
   );
 });
 $("camera-add-btn").addEventListener("click", () => openCameraDialog());
+$("camera-eco-btn").addEventListener("click", toggleCameraEco);
 $("camera-form").addEventListener("submit", saveCamera);
 $("camera-cancel").addEventListener("click", () => $("camera-dialog").close());
 $("camera-grid").addEventListener("click", async (event) => {

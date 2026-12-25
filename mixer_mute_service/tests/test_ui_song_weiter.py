@@ -61,8 +61,8 @@ class WiringTest(unittest.TestCase):
         self.assertIn('<span class="program-go-text">Weiter</span>', go)
         self.assertIn('id="program-go-sub"', go)
         cue = function_body(PROGRAM_JS, "updateProgramCue")
-        self.assertIn('$("program-go-sub").hidden = !said.sub;', cue)
-        self.assertIn('go.disabled = weiter.step === "end"', cue)
+        self.assertIn('put($("program-go-sub"), "hidden", !said.sub);', cue)
+        self.assertIn('put(go, "disabled", weiter.step === "end"', cue)
 
     def test_a_poll_never_puts_an_old_slide_back(self):
         poll = function_body(SONGS_JS, "refreshSongLive")
