@@ -428,6 +428,21 @@ async def _running(store) -> tuple:
     return status, current
 
 
+def _names_song(expected_step: Optional[str]) -> bool:
+    """The key of a state in a song (app/songs.py live_step_key)."""
+    return expected_step is not None and expected_step.startswith("song:")
+
+
+async def _song_only(request: Request, direction: str, expected_step: str):
+    """Weiter / Zurück pressed in a song: a step in it, or refused; never a
+    row. So it does not wait for the program lock, which a row holds until
+    all it starts is done (seconds, with a slow PC): the row's own song can
+    be stepped meanwhile. The song decides under its own lock."""
+    status, current = await _running(request.app.state.program_items)
+    answer = await row_step(request, current, direction, expected_step)
+    return answer if answer is not None else fail("program moved on", 409, next_id=status["next_id"])
+
+
 @router.post("/program/next")
 async def play_next_program_item(request: Request, body: Optional[dict] = Body(None)):
     """Weiter. First what steps inside the running row (app/program_steps.py:
@@ -441,6 +456,8 @@ async def play_next_program_item(request: Request, body: Optional[dict] = Body(N
     expected_step, error = _expected_step(body)
     if error is not None:
         return error
+    if _names_song(expected_step):
+        return await _song_only(request, "next", expected_step)
     async with _program_lock:
         status, current = await _running(request.app.state.program_items)
         answer = await row_step(request, current, "next", expected_step)
@@ -467,6 +484,8 @@ async def program_back(request: Request, body: Optional[dict] = Body(None)):
     expected_step, error = _expected_step(body)
     if error is not None:
         return error
+    if _names_song(expected_step):
+        return await _song_only(request, "back", expected_step)
     async with _program_lock:
         store = request.app.state.program_items
         status, current = await _running(store)

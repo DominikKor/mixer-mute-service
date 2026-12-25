@@ -36,15 +36,27 @@ function songScreenReason(reason) {
 
 // "Streaming PC · Monitor 1: nicht erreichbar; …" of the screens that failed.
 function songScreensFailedText(screens) {
-  return (screens || []).filter(screen => !screen.ok)
+  return (screens || []).filter(screen => screen.ok === false)   // null: no answer yet
     .map(screen => `${songScreenName(screen)}: ${songScreenReason(screen.reason)}`).join("; ");
 }
 
 // After a key press: the screens that did not take it (the others did).
 // Said once per change: a PC that stays off is then marked in the
 // Liedanzeige and the dock (⚠), not toasted at every verse.
+// A screen still on its way when the service answered ("pending") is asked
+// for once it must have answered.
 let SONG_SCREENS_FAILED = "";
+let SONG_SCREENS_TIMER = 0;
+const SONG_SCREENS_LATER_MS = 1300;   // SONG_SCREEN_TIMEOUT (app/songs.py) and a little
 function noteSongScreensFailed(data) {
+  clearTimeout(SONG_SCREENS_TIMER);
+  if (data && data.pending && data.pending.length) {
+    SONG_SCREENS_TIMER = setTimeout(async () => {
+      await refreshSongLive();
+      if (!songStepsPending()) noteSongScreensFailed({ failed: SONG_LIVE.screens });
+    }, SONG_SCREENS_LATER_MS);
+    return;
+  }
   const text = songScreensFailedText(data && data.failed);
   if (text && text !== SONG_SCREENS_FAILED) toast(`Lied nicht überall: ${text}`, false);
   SONG_SCREENS_FAILED = text;

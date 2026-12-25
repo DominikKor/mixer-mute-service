@@ -25,8 +25,8 @@
 //
 // Hooks: renderProgramItems() (program.js) and renderSongLive() (songs.js)
 // call renderSongDock(), and startProgram() while Weiter is pressed; it only
-// reads PROGRAM_ITEMS, PROGRAM_STATUS, PROGRAM_BUSY, SONG_LIVE, SONG_SETTINGS
-// and SONG_BUSY.
+// reads PROGRAM_ITEMS, PROGRAM_STATUS, PROGRAM_BUSY, SONG_LIVE, SONG_SETTINGS,
+// SONG_BUSY and SONG_QUEUE.
 
 const SONG_DOCK = { cell: null, chipsSig: "", observer: null, played: null, armedAt: 0, live: null };
 const SONG_DOCK_MS = 260;   // slide out / in (keep in sync with css/song-dock.css)
@@ -400,7 +400,9 @@ function renderSongDock() {
   SONG_DOCK.live = !!live;
   cell.classList.toggle("live", !!live);
   // Keys wait for the last press (no grey flash); Weiter also for the cue bar's.
-  cell.classList.toggle("busy", SONG_BUSY || PROGRAM_BUSY.has("next"));
+  // A step in the song does not wait for a row that is still starting.
+  const starting = PROGRAM_BUSY.has("next") && !programSongStep(programWeiter());
+  cell.classList.toggle("busy", SONG_BUSY || starting);
   if (!live) {
     const known = SONG_INDEX.get(target.item.song);
     const title = known ? songLabel(known) : target.item.song.replace(/\.(foil|pptx)$/i, "");
@@ -441,7 +443,7 @@ function renderSongDock() {
     : blank ? `wieder Folie ${index + 1}: ${songDockFirstLine(slides[index])}`
     : index >= last ? "schwarz (Ende des Lieds)" : songDockFirstLine(slides[index + 1]);
   renderSongDockPreview(cell);
-  cell.querySelector(".sd-pos").textContent = `${index + 1}/${slides.length}`;
+  cell.querySelector(".sd-pos").textContent = `${index + 1}/${slides.length}${SONG_QUEUE.late ? " …" : ""}`;
   // A screen that did not take the last step (song-screens.js): tap for which and why.
   const failed = songScreensFailedText(SONG_LIVE.screens);
   const warn = cell.querySelector(".sd-warn");
@@ -456,7 +458,7 @@ function renderSongDock() {
   next.querySelector(".sd-next-text").textContent = finished ? "Ende" : "Weiter";
   next.setAttribute("aria-label", finished ? "Lied zu Ende" : ended || down ? "Nächster Programmpunkt" : index >= last && !blank ? "Bildschirm schwarz" : "Nächste Folie");
   cell.querySelector(".sd-prev").disabled = SONG_BUSY || PROGRAM_BUSY.has("back") || (!blank && index === 0);
-  next.disabled = SONG_BUSY || PROGRAM_BUSY.has("next") || finished;
+  next.disabled = SONG_BUSY || starting || finished;
   blankKey.disabled = SONG_BUSY;
   cell.querySelector(".sd-hide").disabled = SONG_BUSY;
   strip.querySelectorAll(".sd-chip").forEach(chip => { chip.disabled = SONG_BUSY; });

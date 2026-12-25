@@ -46,7 +46,8 @@ size per song and monitor). A display agent from before several song
 monitors refuses them (400): it gets its first monitor only (remembered as
 its /song form, below), and the screen says so ("note").
 Every show, blank and hide is queued for all of them at once (ScreenSender:
-in order, 1 s timeout); a step waits only for the screens that answer,
+in order, 1 s timeout); a step waits only until one of them has it (the
+others get SONG_SCREENS_GRACE more, then the answer names them "pending"),
 never for one that is down, which keeps only the newest slide and gets it
 again every 5 s until it answers. Answers and /songs/live carry "screens" (per screen: ok, or the
 reason it failed). "target_ip" is the PC that holds the library; "monitor"
@@ -81,6 +82,7 @@ import json
 import logging
 import re
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import List, Literal, Optional, Tuple
 
@@ -277,6 +279,11 @@ class SongSettings(BaseModel):
         return value.lower()
 
 
+# Laying out runs in threads of its own: the shared ones may all be waiting
+# for a device that does not answer.
+_LAYOUT_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="song-layout")
+
+
 class SongService:
     """Settings, the parsed library and what is on screen right now."""
 
@@ -313,6 +320,8 @@ class SongService:
         self.layout_lock = asyncio.Lock()
         self.preview_lock = asyncio.Lock()
         self.preview_latest: dict = {}
+        # The live song measured or laid out again beside the steps (_prepare_live).
+        self.relayout_task: Optional[asyncio.Task] = None
 
     def _load_settings(self) -> SongSettings:
         data = read_json(self._settings_path, dict, default={})
@@ -358,6 +367,8 @@ class SongService:
         return screens
 
     def close(self) -> None:
+        if self.relayout_task is not None:
+            self.relayout_task.cancel()
         for sender in self.senders.values():
             sender.close()
         self.senders.clear()
@@ -628,12 +639,9 @@ def _keep_metrics(service: "SongService", key: tuple, entry: dict) -> None:
         del service.metrics[old]
 
 
-async def _screen_for(request: Request, target: "SongTarget", settings: "SongSettings", chars: set):
-    """(Screen, source) of one target: the font widths and window size its
-    display agent measured ("agent"), asked for the characters still
-    missing; else an estimate ("estimate": an agent from before /song/metrics
-    or one that does not answer)."""
-    service: SongService = request.app.state.songs
+def _known_screen(service: "SongService", target: "SongTarget", settings: "SongSettings", chars: set) -> tuple:
+    """(metrics entry or None, the characters to ask the display agent for):
+    what is known of a screen without asking anybody."""
     memory = service.agent_memory
     key = (target.ip, target.monitor, settings.fullscreen, settings.font)
     entry = service.metrics.get(key)
@@ -652,9 +660,32 @@ async def _screen_for(request: Request, target: "SongTarget", settings: "SongSet
     missing = (chars - entry["metrics"].widths.keys()) if entry else (chars | set(BASE_CHARS))
     sender = service.senders.get(target.ip)
     # Never wait for a screen that is down (the step does not either).
-    if (missing and not (sender is not None and not sender.up)
-            and not _remembered(service.agent_memory, target.ip, "no_metrics")
-            and not _remembered(service.agent_memory, target.ip, "metrics_failed", METRICS_RETRY_SECONDS)):
+    if ((sender is not None and not sender.up)
+            or _remembered(memory, target.ip, "no_metrics")
+            or _remembered(memory, target.ip, "metrics_failed", METRICS_RETRY_SECONDS)):
+        missing = set()
+    return entry, missing
+
+
+def _screen_of(entry: Optional[dict], settings: "SongSettings") -> tuple:
+    """(Screen, source) from a metrics entry, or the estimate without one."""
+    if entry:
+        return layout_engine.Screen(entry["metrics"], entry["width"], entry["height"], entry["style"]), "agent"
+    # An agent that fits the slides itself: a current one draws them like STYLE_TOP.
+    width, height = ESTIMATE_SCREEN[settings.fullscreen]
+    return layout_engine.Screen(layout_engine.estimate_metrics(), width, height), "estimate"
+
+
+async def _screen_for(request: Request, target: "SongTarget", settings: "SongSettings", chars: set):
+    """(Screen, source) of one target: the font widths and window size its
+    display agent measured ("agent"), asked for the characters still
+    missing; else an estimate ("estimate": an agent from before /song/metrics
+    or one that does not answer)."""
+    service: SongService = request.app.state.songs
+    memory = service.agent_memory
+    key = (target.ip, target.monitor, settings.fullscreen, settings.font)
+    entry, missing = _known_screen(service, target, settings, chars)
+    if missing:
         asked = "".join(sorted(missing))[:MAX_METRICS_CHARS]
         payload = {"font": settings.font, "monitor": target.monitor, "fullscreen": settings.fullscreen, "chars": asked}
         try:
@@ -683,11 +714,32 @@ async def _screen_for(request: Request, target: "SongTarget", settings: "SongSet
             else:
                 log.warning("Display agent %s sent invalid font widths", target.ip)
                 service.agent_memory[(target.ip, "metrics_failed")] = (True, time.monotonic())
-    if entry:
-        return layout_engine.Screen(entry["metrics"], entry["width"], entry["height"], entry["style"]), "agent"
-    # An agent that fits the slides itself: a current one draws them like STYLE_TOP.
-    width, height = ESTIMATE_SCREEN[settings.fullscreen]
-    return layout_engine.Screen(layout_engine.estimate_metrics(), width, height), "estimate"
+    return _screen_of(entry, settings)
+
+
+def _metrics_key(found: list) -> list:
+    return [(source, screen.width, screen.height, len(screen.metrics.widths), screen.style)
+            for screen, source in found]
+
+
+def _layout_chars(inputs: list) -> set:
+    return set("".join(slide.text for slide in inputs)) | {" "}
+
+
+def current_layout(service: "SongService", song_id: str) -> Optional[dict]:
+    """The song's layout if it is still right: nothing to measure, nothing
+    to lay out again. None: ensure_layout() has work to do. Asks nobody."""
+    plan = service.layouts.get(song_id)
+    song, settings = service.songs[song_id], service.settings
+    if plan is None or plan["inputs"] != SongService._inputs_key(song_id, song, settings):
+        return None
+    chars = _layout_chars(service.layout_inputs(song, settings))
+    known = [_known_screen(service, target, settings, chars) for target in settings.displays()]
+    if any(missing for _entry, missing in known):
+        return None
+    if plan["metrics"] != _metrics_key([_screen_of(entry, settings) for entry, _missing in known]):
+        return None
+    return plan
 
 
 async def plan_layout(request: Request, song_id: str, song: dict, settings: "SongSettings",
@@ -696,16 +748,16 @@ async def plan_layout(request: Request, song_id: str, song: dict, settings: "Son
     ``known`` (an earlier layout) is returned as it is if nothing changed."""
     service: SongService = request.app.state.songs
     inputs = service.layout_inputs(song, settings)
-    chars = set("".join(slide.text for slide in inputs)) | {" "}
+    chars = _layout_chars(inputs)
     found = await asyncio.gather(*(_screen_for(request, t, settings, chars) for t in settings.displays()))
     inputs_key = SongService._inputs_key(song_id, song, settings)
-    metrics_key = [(source, screen.width, screen.height, len(screen.metrics.widths), screen.style)
-                   for screen, source in found]
+    metrics_key = _metrics_key(found)
     if known is not None and known["inputs"] == inputs_key and known["metrics"] == metrics_key:
         return known
     screens = [screen for screen, _source in found]
-    layouts = await asyncio.to_thread(layout_engine.plan_song, screens, inputs, settings.font_size,
-                                      settings.show_next_preview, song["copyright"])
+    layouts = await asyncio.get_running_loop().run_in_executor(
+        _LAYOUT_POOL, layout_engine.plan_song, screens, inputs, settings.font_size,
+        settings.show_next_preview, song["copyright"])
     # One slide per verse: the song's slides, with the rows each one has.
     entries = [{**origin, "title_row": slide.title, "copyright_row": slide.copyright}
                for origin, slide in zip(service.base_slides(song_id, song, settings), inputs)]
@@ -787,6 +839,9 @@ async def ensure_layout(request: Request, song_id: str, locked: bool = False) ->
     thread, without the song lock: stepping never waits for a long song).
     locked: the caller holds ``service.lock`` (then it is kept under it)."""
     service: SongService = request.app.state.songs
+    ready = current_layout(service, song_id)
+    if ready is not None:
+        return ready   # also while another song is being laid out or measured
     async with service.layout_lock:
         song, settings = service.songs[song_id], service.settings
         old = service.layouts.get(song_id)
@@ -879,6 +934,9 @@ async def _agent_call(cfg, target: str, path: str, payload: dict, timeout: float
 SONG_SCREEN_TIMEOUT = 1.0   # a live display agent answers at once (202)
 SONG_SCREEN_RETRY = 5.0     # a screen that is down gets the newest slide again this often
 UNREACHABLE = "display agent unavailable"
+# Once a screen has the slide, the others get this long to say so too; a
+# slower one goes on in the background (GET /songs/live says how it went).
+SONG_SCREENS_GRACE = 0.05
 
 
 class ScreenSender:
@@ -1005,15 +1063,35 @@ def screen_bodies(settings: "SongSettings", payload) -> dict:
     return bodies
 
 
+def _any_taken(futures: list) -> bool:
+    return any(future.done() and not future.cancelled() and future.result()[0] for future in futures)
+
+
+async def _first_taken(futures: list) -> None:
+    """Wait until one of the screens took the request and the others had
+    SONG_SCREENS_GRACE more, or until all are done or SONG_SCREEN_TIMEOUT is over."""
+    end = time.monotonic() + SONG_SCREEN_TIMEOUT + 0.2
+    pending = set(futures)
+    while pending and not _any_taken(futures):
+        _done, pending = await asyncio.wait(pending, timeout=max(0.0, end - time.monotonic()),
+                                            return_when=asyncio.FIRST_COMPLETED)
+        if time.monotonic() >= end:
+            return
+    if pending:
+        await asyncio.wait(pending, timeout=min(SONG_SCREENS_GRACE, max(0.0, end - time.monotonic())))
+
+
 async def _step(request: Request, plan):
     """One show/blank/hide on every screen. ``plan(service)`` runs under the
     lock (a coroutine: awaited) and returns (payload, new live state, log
     text), or an answer; the payload is one request for all screens or a
     function (screen index -> request), as each screen gets its own layout. The
     lock is held only to decide and queue (the next press steps on from the
-    new state); then the step waits for the screens that are up, at most
-    SONG_SCREEN_TIMEOUT, never for one that is down. If no screen took it,
-    the live state AND every screen's queue go back to the last step a screen
+    new state); then the step waits until a screen has taken it, the others
+    only SONG_SCREENS_GRACE longer: a slow screen holds up neither the
+    answer nor the other screens (the answer names it under "pending"). While
+    none has, it waits at most SONG_SCREEN_TIMEOUT, never for one that is
+    down. If no screen took it, the live state AND every screen's queue go back to the last step a screen
     took: the page and the screens (also the ones that come back later)
     always agree, and the presses that reached no screen are dropped."""
     service: SongService = request.app.state.songs
@@ -1035,18 +1113,20 @@ async def _step(request: Request, plan):
         futures = {target.ip: senders[target.ip].submit(seq, cfg, bodies[target.ip]) for target in targets}
         service.live, service.live_seq = live, seq
     waited = [futures[ip] for ip in (up or futures)]
-    await asyncio.wait(waited, timeout=SONG_SCREEN_TIMEOUT + 0.2)
+    await _first_taken(waited)
     screens, failure = [], None
     for target in targets:
         future = futures[target.ip]
         if future.done() and not future.cancelled():
             ok, result, status = future.result()
+        elif target.ip in up and _any_taken(waited):   # still on its way there; it says later how it went
+            ok, result, status = None, {}, 202
         else:   # down (not waited for) or still busy
             ok, result, status = False, {"ok": False, "reason": senders[target.ip].reason or UNREACHABLE}, 502
         entry = {"ip": target.ip, "monitor": target.monitor, "ok": ok}
         if target.monitors:
             entry["monitors"] = list(target.monitors)
-        if not ok:
+        if ok is False:
             entry["reason"] = result.get("reason") or f"HTTP {status}"
             failure = failure or (result, status)
         screens.append(entry)
@@ -1064,8 +1144,10 @@ async def _step(request: Request, plan):
         result, status = failure
         return reply({**result, "screens": screens}, status)
     log.info(note)
-    failed = [entry for entry in screens if not entry["ok"]]
-    return {"ok": True, **_live_view(service), **({"failed": failed} if failed else {})}
+    failed = [entry for entry in screens if entry["ok"] is False]
+    pending = [entry["ip"] for entry in screens if entry["ok"] is None]
+    return {"ok": True, **_live_view(service), **({"failed": failed} if failed else {}),
+            **({"pending": pending} if pending else {})}
 
 
 def _song_view(song_id: str, song: dict, plan: Optional[dict], slides: list) -> dict:
@@ -1110,12 +1192,17 @@ async def show_slide(request: Request, song_id: str, slide: int, rev: Optional[i
     return await _step(request, lambda service: _plan_show(request, service, song_id, slide, rev))
 
 
-async def _plan_show(request: Request, service: SongService, song_id: str, slide: int, rev: Optional[int] = None):
+async def _plan_show(request: Request, service: SongService, song_id: str, slide: int, rev: Optional[int] = None,
+                     step: bool = False):
+    """step: one step in the live song, which never waits for an agent to
+    measure its font (_prepare_live has asked)."""
     song = service.songs.get(song_id)
     if song is None:
         reason = "song library not loaded" if not service.songs else "unknown song"
         return JSONResponse({"ok": False, "reason": reason, "song_id": song_id}, 409 if not service.songs else 404)
-    plan = await ensure_layout(request, song_id, locked=True)   # the slide numbers as they are now
+    plan = _step_layout(service, song_id) if step else None
+    if plan is None:
+        plan = await ensure_layout(request, song_id, locked=True)   # the slide numbers as they are now
     if rev is not None and rev != plan.get("rev"):
         # The page counted in an older layout (title slide switched): the same verse now.
         older = service.layout_history.get(song_id, {}).get(rev)
@@ -1255,9 +1342,46 @@ async def song_show(request: Request, body: dict = Body(...)):
 # Next/back read the current slide under the lock: two quick presses step
 # two slides instead of both showing the same one.
 
+# A step waits this long for the live song's new layout (a live display agent
+# measures within milliseconds); the slide is not held up longer than that.
+STEP_LAYOUT_WAIT = 0.05
+
+
 async def _prepare_live(request: Request) -> None:
-    """Lay the live song out before a step takes the lock."""
-    await relayout_live(request)
+    """Lay the live song out before a step takes the lock. Where its layout
+    is no longer right (an agent was restarted, a window has another size),
+    a step does not wait for an agent that is slow to measure: it goes on
+    with the layout there is, and the slide is sent again once the new one
+    is ready."""
+    service: SongService = request.app.state.songs
+    song_id = service.live["song_id"]
+    if song_id not in service.songs or current_layout(service, song_id) is not None:
+        return
+    if _step_layout(service, song_id) is None:
+        await relayout_live(request)   # no layout for these slides yet
+        return
+    if service.relayout_task is None or service.relayout_task.done():
+        service.relayout_task = asyncio.get_running_loop().create_task(_relayout_beside(request))
+    await asyncio.wait([service.relayout_task], timeout=STEP_LAYOUT_WAIT)
+
+
+async def _relayout_beside(request: Request) -> None:
+    started = time.monotonic()
+    try:
+        await relayout_live(request)
+        if time.monotonic() - started > STEP_LAYOUT_WAIT:   # a step went out with the old one
+            await resend_live(request)
+    except Exception:  # noqa: BLE001 - the steps go on with the layout there is
+        log.exception("SONG: the live song could not be laid out again")
+
+
+def _step_layout(service: SongService, song_id: str) -> Optional[dict]:
+    """The song's layout for a step: the slides are the right ones, even if
+    a screen is to be measured again."""
+    plan = service.layouts.get(song_id)
+    if plan is None or plan["inputs"] != SongService._inputs_key(song_id, service.songs[song_id], service.settings):
+        return None
+    return plan
 
 
 def _plan_next(request: Request, service: SongService):
@@ -1273,7 +1397,7 @@ def _plan_next(request: Request, service: SongService):
         return {"ok": True, **_live_view(service)}  # already dark after the end
     if live["slide"] >= last:
         return _plan_blank(service)
-    return _plan_show(request, service, live["song_id"], live["slide"] + (0 if live["blank"] else 1))
+    return _plan_show(request, service, live["song_id"], live["slide"] + (0 if live["blank"] else 1), step=True)
 
 
 async def _expected_step(request: Request) -> Optional[str]:
@@ -1435,7 +1559,8 @@ def _plan_prev(request: Request, service: SongService):
     live = service.live
     if live["song_id"] not in service.songs:
         return JSONResponse({"ok": False, "reason": "no song selected"}, 409)
-    return _plan_show(request, service, live["song_id"], live["slide"] if live["blank"] else max(0, live["slide"] - 1))
+    return _plan_show(request, service, live["song_id"], live["slide"] if live["blank"] else max(0, live["slide"] - 1),
+                      step=True)
 
 
 @router.post("/songs/prev")

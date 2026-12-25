@@ -185,7 +185,7 @@ class SongRequestHandlerTests(unittest.TestCase):
             finally:
                 server.shutdown()
                 server.server_close()
-        self.assertTrue(raw.startswith(b"HTTP/1.0 202"), raw[:40])
+        self.assertTrue(raw.startswith(b"HTTP/1.1 202"), raw[:40])
         self.assertEqual(raw.count(b"HTTP/1."), 1, "a second response followed the 202")
         self.assertEqual(requests.get_nowait()["action"], "hide")
 

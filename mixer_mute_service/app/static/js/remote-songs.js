@@ -4,14 +4,18 @@
 // (app/song_remote.py). Weiter goes up to black after the last slide and stops;
 // the next program row stays with the main page. Every step names the state it
 // steps from ("expected_step"): a tap that another device beat is refused and
-// the page just shows the new state, so no slide is skipped. Once the program
+// the page just shows the new state, so no slide is skipped. A tap shows its
+// slide at once and is sent meanwhile; quick taps are sent one after the
+// other, and when one is refused the ones after it are dropped. Once the program
 // runs a row that is not this song, the service says "ended" (no steps).
 
 const RM = {
   token: new URLSearchParams(location.hash.slice(1)).get("t") || "",
   state: null,          // the last answer: {song_id, slide, blank, slide_count, step_key, at_start, at_end, ended, settings}
   song: null,           // the live song (kept while the poll says "song_unchanged")
-  busy: false,          // a step is on its way: further taps wait for it
+  queue: [],            // taps shown but not sent yet: {direction, from, to} (step keys)
+  sent: null,           // the tap on its way
+  base: null,           // the state before the first of them: back to it without an answer
   steps: 0,             // counts the step answers: a poll sent before one is dropped
   timer: null,
   revoked: false,
@@ -21,6 +25,7 @@ const RM = {
 };
 const RM_POLL_MS = 1000;
 const RM_TIMEOUT_MS = 4000;
+const RM_QUEUE_MAX = 4;   // taps on their way; more are not taken
 const RM_NEXT = 4;   // next slides drawn
 const rm$ = id => document.getElementById(id);
 
@@ -75,7 +80,7 @@ async function rmPoll() {
   const result = await rmFetch("GET", `/remote/api/songs/state${have}`);
   if (result.status === 401) { rmRefused(result.data); return; }
   RM.offline = result.status === 0 || result.status >= 500;
-  if (result.ok && steps === RM.steps) rmTake(result.data);
+  if (result.ok && steps === RM.steps && !rmPending()) rmTake(result.data);
   else rmRender();
   if (!RM.revoked && !document.hidden) RM.timer = setTimeout(rmPoll, RM_POLL_MS);
 }
@@ -87,19 +92,54 @@ function rmPulse(button) {
   if (navigator.vibrate) { try { navigator.vibrate(12); } catch (_) {} }
 }
 
-async function rmStep(direction) {
+function rmPending() { return !!RM.sent || RM.queue.length > 0; }
+
+// The state after a tap, as the service steps (remote_song_step, app/songs.py).
+function rmAhead(s, direction) {
+  const last = s.slide_count - 1;
+  let slide = s.slide, blank = false;
+  if (direction === "next") {
+    if (!s.blank && slide >= last) blank = true;
+    else if (!s.blank) slide += 1;
+  } else if (!s.blank) slide = Math.max(0, slide - 1);
+  return { ...s, slide, blank, step_key: `song:${s.song_id}:${slide}:${blank ? 1 : 0}`,
+    at_start: !blank && slide <= 0, at_end: blank && slide >= last };
+}
+
+function rmStep(direction) {
   const s = RM.state;
-  if (RM.busy || RM.revoked || !s || !s.step_key) return;
+  if (RM.revoked || !s || !s.step_key) return;
   if (direction === "next" ? s.at_end : s.at_start) return;
-  const button = rm$(direction === "next" ? "rm-weiter" : "rm-prev");
-  rmPulse(button);
-  RM.busy = true;
-  rmRender();
-  const result = await rmFetch("POST", `/remote/api/songs/${direction === "next" ? "next" : "prev"}`, { expected_step: s.step_key });
-  RM.busy = false;
+  if (RM.queue.length + (RM.sent ? 1 : 0) >= RM_QUEUE_MAX) return;
+  rmPulse(rm$(direction === "next" ? "rm-weiter" : "rm-prev"));
+  if (!rmPending()) RM.base = s;
+  RM.state = rmAhead(s, direction);
+  RM.queue.push({ direction, from: s.step_key, to: RM.state.step_key });
   RM.steps++;
-  if (result.status === 401) { rmRefused(result.data); return; }
-  RM.offline = result.status === 0;
+  rmSend();
+  rmRender();
+}
+
+async function rmSend() {
+  if (RM.sent) return;
+  while (RM.queue.length) {
+    const tap = RM.sent = RM.queue.shift();
+    const result = await rmFetch("POST", `/remote/api/songs/${tap.direction === "next" ? "next" : "prev"}`, { expected_step: tap.from });
+    RM.sent = null;
+    RM.steps++;
+    if (result.status === 401) { RM.queue = []; rmRefused(result.data); return; }
+    RM.offline = result.status === 0;
+    if (!result.ok || result.data.step_key !== tap.to) RM.queue = [];   // not where the later taps went on from
+    rmAnswerMessage(result);
+    // More on the way: the phone stays at the slide of the last tap.
+    if ("step_key" in result.data) RM.base = result.data;
+    if (!RM.queue.length) rmTake(RM.base);
+  }
+  rmRender();
+  rmPoll();   // also puts the slide right that got no answer
+}
+
+function rmAnswerMessage(result) {
   const code = result.data.code;
   if (result.ok) {
     rmMessage(result.data.screens_failed ? "Ein Liedbildschirm hat nicht geantwortet." : "", "warn");
@@ -112,9 +152,6 @@ async function rmStep(direction) {
   } else {
     rmMessage("Ging nicht – bitte nochmal tippen.", "err");
   }
-  rmTake(result.data);
-  rmRender();
-  rmPoll();
 }
 
 // "Titelfolie · 1 / 9", "Folie 4 / 9": the position as the main page counts it.
@@ -143,7 +180,6 @@ function rmRender() {
   const live = !!(s && s.song_id && song);
   const main = rm$("rm");
   main.classList.toggle("idle", !live);
-  main.classList.toggle("busy", RM.busy);
   rm$("rm-link").className = `rm-link ${RM.revoked || !RM.token ? "" : RM.offline ? "off" : "on"}`;
   if (RM.revoked || !RM.token) {
     rm$("rm-title").textContent = "Fernbedienung";
@@ -197,8 +233,8 @@ function rmRender() {
     if (last - first < RM_NEXT - 1) rmThumb(null);
   }
   const offline = RM.offline;
-  prev.disabled = offline || s.at_start || RM.busy;
-  weiter.disabled = offline || s.at_end || RM.busy;
+  prev.disabled = offline || s.at_start;
+  weiter.disabled = offline || s.at_end;
   weiter.classList.toggle("ended", !!s.at_end);
   rm$("rm-weiter-sub").textContent = s.at_end ? "Ende" : !s.blank && s.slide >= last ? "dann schwarz" : "";
 }

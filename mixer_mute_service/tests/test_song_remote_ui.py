@@ -160,16 +160,15 @@ class PagesTest(unittest.TestCase):
             self.assertTrue(path.startswith("/remote/api/songs/"), path)
         self.assertIn('"X-Remote-Token": RM.token', PHONE_JS)
         self.assertIn('new URLSearchParams(location.hash.slice(1)).get("t")', PHONE_JS)   # the fragment: in no log
-        self.assertIn("{ expected_step: s.step_key }", PHONE_JS)
+        self.assertIn("{ expected_step: tap.from }", PHONE_JS)
         self.assertNotIn("/program", PHONE_JS)
         self.assertNotIn("/songs/show", PHONE_JS)
 
     def test_phone_stops_and_refreshes(self):
-        step = PHONE_JS[PHONE_JS.index("async function rmStep"):PHONE_JS.index("function rmSlideName")]
+        step = PHONE_JS[PHONE_JS.index("function rmStep"):PHONE_JS.index("function rmSlideName")]
         self.assertIn('if (direction === "next" ? s.at_end : s.at_start) return;', step)
-        self.assertIn("if (RM.busy", step)
         self.assertIn('code === "stale"', step)
-        self.assertIn("rmTake(result.data);", step)           # a refused tap shows the new state
+        self.assertIn("rmTake(RM.base);", step)           # a refused tap shows the new state
         poll = PHONE_JS[PHONE_JS.index("async function rmPoll"):PHONE_JS.index("function rmPulse")]
         self.assertIn("if (document.hidden) return;", poll)  # asleep: no polling
         self.assertIn("steps === RM.steps", poll)            # a poll from before a step is dropped
@@ -201,11 +200,10 @@ class PagesTest(unittest.TestCase):
 
     def test_liedanzeige_keys_send_expected_step(self):
         songs_js = (STATIC / "js" / "songs.js").read_text(encoding="utf-8")
-        self.assertIn("function songStepKey() { return `song:${SONG_LIVE.song_id}:${SONG_LIVE.slide}:${SONG_LIVE.blank ? 1 : 0}`; }", songs_js)
+        self.assertIn("function songStepKey(live = SONG_LIVE) { return `song:${live.song_id}:${live.slide}:${live.blank ? 1 : 0}`; }", songs_js)
         self.assertIn('songAction("/songs/next", { expected_step: songStepKey() })', songs_js)
         self.assertIn('songAction("/songs/prev", { expected_step: songStepKey() })', songs_js)
-        action = songs_js[songs_js.index("async function songAction"):songs_js.index("function songStepKey")]
-        self.assertIn('result.status === 409 && result.data && result.data.code === "stale"', action)
+        self.assertIn('data.code === "stale"', songs_js)   # refused: just the new state (tests/test_ui_song_steps.py)
 
     def test_tap_targets(self):
         self.assertRegex(PHONE_CSS, r"\.rm-key \{[^}]*min-height: clamp\(88px")

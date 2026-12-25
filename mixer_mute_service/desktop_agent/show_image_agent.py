@@ -62,7 +62,20 @@ FEATURES = (["clock", "web"] if webpage is not None else []) + ["monitors", "son
 
 HOST = "0.0.0.0"
 PORT = 8766
-requests: queue.Queue[dict] = queue.Queue()
+
+
+class _Requests(queue.Queue):
+    """What the HTTP threads want done on the Tk thread. ``on_put`` wakes
+    that thread (start_draining): a slide does not wait for a timer."""
+    on_put = None
+
+    def put(self, item, block=True, timeout=None):
+        super().put(item, block, timeout)
+        if self.on_put is not None:
+            self.on_put()
+
+
+requests: queue.Queue[dict] = _Requests()
 
 # Self-update: the service sends the agent files of its own release (POST
 # /update); they replace ours, version.txt records the version (POST /info
@@ -4252,6 +4265,22 @@ def _preview_layout(measure, lines: list[str], next_lines: list[str], px: float,
     return (pp, wrapped[:count]) if count >= 1 else None
 
 
+MAX_SLIDE_FONTS = 40
+
+
+def _slide_font(canvas: tk.Canvas, family: str, px: float, weight: str = "normal") -> tkfont.Font:
+    """A font of the canvas's slides, kept: the slides of a song share their
+    sizes, and making (and loading) five fonts per slide takes longer than
+    drawing it."""
+    fonts = canvas.__dict__.setdefault("slide_fonts", {})
+    key = (family, max(1, round(px)), weight)
+    if key not in fonts:
+        if len(fonts) >= MAX_SLIDE_FONTS:
+            fonts.clear()   # Tk keeps those of the slide on screen until it goes
+        fonts[key] = tkfont.Font(family=family, size=-key[1], weight=weight)
+    return fonts[key]
+
+
 def _draw_slide(canvas: tk.Canvas, width: int, height: int, body: dict) -> None:
     """The slide replaces the one on the canvas: its items are made first and
     the old ones deleted after them, in the same Tk call (never an empty or
@@ -4273,13 +4302,9 @@ def _draw_slide_items(canvas: tk.Canvas, width: int, height: int, body: dict) ->
     align = style.get("align", "center")
     pad_x, pad_y = SLIDE_PAD_X * width, SLIDE_PAD_Y * height
     title_h = SLIDE_TITLE_H * height if body["title"] else 0
-    fonts = {}
 
     def measure(text: str, size: float) -> int:
-        key = max(1, round(size))
-        if key not in fonts:
-            fonts[key] = tkfont.Font(family=style["font"], size=-key)
-        return fonts[key].measure(text)
+        return _slide_font(canvas, style["font"], size).measure(text)
 
     layout = body.get("layout")
     own_layout = layout is not None and layout["screen"] == [width, height]
@@ -4298,7 +4323,7 @@ def _draw_slide_items(canvas: tk.Canvas, width: int, height: int, body: dict) ->
     mid_anchor = {"left": "w", "center": "center", "right": "e"}[align]
 
     px, lines, preview = _slide_layout(measure, body, width, height, box_w, box_h)
-    font = tkfont.Font(family=style["font"], size=-max(1, round(px)))
+    font = _slide_font(canvas, style["font"], px)
     subtitle = body.get("subtitle", "")
     under = _subtitle_height(px, bool(subtitle))
     if own_layout and "top" in layout:
@@ -4315,31 +4340,31 @@ def _draw_slide_items(canvas: tk.Canvas, width: int, height: int, body: dict) ->
         sp = SUBTITLE_SCALE * px
         canvas.create_text(x, top + shown * px * SLIDE_LINE + SUBTITLE_GAP * px, text=subtitle, anchor=top_anchor,
                            fill=_mix_color(style["text_color"], style["background_color"], SUBTITLE_MIX),
-                           font=tkfont.Font(family=style["font"], size=-max(1, round(sp))), justify=align)
+                           font=_slide_font(canvas, style["font"], sp), justify=align)
     for i, line in enumerate(lines[:shown]):
         canvas.create_text(x, top + i * px * SLIDE_LINE, text=line, anchor=top_anchor,
                            fill=style["text_color"], font=font, justify=align)
     if preview:
         pp, shown = preview
-        preview_font = tkfont.Font(family=style["font"], size=-max(1, round(pp)))
+        preview_font = _slide_font(canvas, style["font"], pp)
         grey = _mix_color(style["text_color"], style["background_color"], PREVIEW_MIX)
         preview_top = pad_y + title_h + box_h - len(shown) * pp * SLIDE_LINE
         for i, line in enumerate(shown):
             canvas.create_text(x, preview_top + i * pp * SLIDE_LINE, text=line, anchor=top_anchor,
                                fill=grey, font=preview_font, justify=align)
     if body["title"]:
-        title_font = tkfont.Font(family=style["font"], size=-round(0.05 * height), weight="bold")
+        title_font = _slide_font(canvas, style["font"], 0.05 * height, "bold")
         canvas.create_text(x, pad_y + title_h / 2, text=body["title"], anchor=mid_anchor,
                            fill=style["text_color"], font=title_font, width=box_w, justify=align)
     if copy:
         cpx, copy_lines = copy
-        copy_font = tkfont.Font(family=style["font"], size=-max(1, round(cpx)))
+        copy_font = _slide_font(canvas, style["font"], cpx)
         copy_top = height - pad_y - len(copy_lines) * cpx * SLIDE_LINE   # the last line ends at the margin
         for i, line in enumerate(copy_lines):
             canvas.create_text(x, copy_top + i * cpx * SLIDE_LINE, text=line, anchor=top_anchor,
                                fill=style["text_color"], font=copy_font, justify=align)
     elif body["copyright"]:
-        copy_font = tkfont.Font(family=style["font"], size=-round(0.026 * height))
+        copy_font = _slide_font(canvas, style["font"], 0.026 * height)
         canvas.create_text(x, height - pad_y - copy_h / 2, text=body["copyright"], anchor=mid_anchor,
                            fill=style["text_color"], font=copy_font, width=box_w, justify=align)
 
@@ -5177,7 +5202,27 @@ def _place_song_window(root, x: int, y: int, width: int, height: int, restyled: 
         raise ctypes.WinError()
 
 
+# The service keeps its connection open between two slides (no new one per
+# slide): HTTP/1.1 for these requests, every other answer closes it, as does
+# a service from before (it asks for that). An idle one ends after this long,
+# later than the service stops using it (app/display_agent.py KEEP_CONNECTION_SECONDS).
+KEEP_ALIVE_PATHS = frozenset({"/song", "/song/metrics", "/bible"})
+KEEP_ALIVE_SECONDS = 120
+
+
 class DisplayHandler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+    timeout = KEEP_ALIVE_SECONDS
+    # An answer goes out at once and in one piece: written in two, Windows may
+    # hold the second back until the first is acknowledged (up to 0.2 s).
+    disable_nagle_algorithm = True
+    wbufsize = -1
+
+    def end_headers(self) -> None:
+        if getattr(self, "path", None) not in KEEP_ALIVE_PATHS and not self.close_connection:
+            self.send_header("Connection", "close")
+        super().end_headers()
+
     def do_POST(self):
         if self.path not in ("/display", "/audio", "/close", "/song", "/bible", "/song/metrics", "/songs/library",
                              "/songs/save", "/power", "/info", "/update", "/restart", "/pick-file",
@@ -5625,6 +5670,7 @@ class DisplayHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(encoded)))
         self.end_headers()
         self.wfile.write(encoded)
+        self.wfile.flush()   # now, not when the handler is done (a restart follows some answers)
 
     def _handle_update(self, body: dict) -> None:
         if not _valid_update_request(body):
@@ -5757,17 +5803,69 @@ def _pick_file(start: str) -> str | None:
     return path or None
 
 
-def drain_requests(root: tk.Tk, image_label: tk.Label, canvas: tk.Canvas) -> None:
+# How the Tk thread learns of a new request. The HTTP threads never touch Tk
+# themselves: they only set an event. One thread of its own waits for it and
+# sends the root a virtual event, the one Tk call that tkinter hands over to
+# the Tk thread from another thread; if Tk is busy, only that thread waits.
+# The timer below stays as the safety net: slow once a wake has really arrived
+# on the Tk thread, short (a slide waits about 8 ms on average) until then and
+# again whenever the timer finds a request before its wake does.
+WAKE_EVENT = "<<AgentRequest>>"
+DRAIN_MS, DRAIN_MS_WITHOUT_WAKE = 100, 15
+_wake = threading.Event()
+_wake_works = False
+
+
+def _wake_tk(root) -> None:
+    """The waking thread."""
+    failures = 0
+    while failures < 5:
+        _wake.wait()
+        _wake.clear()
+        try:
+            root.event_generate(WAKE_EVENT, when="tail")
+            failures = 0
+        except Exception:  # noqa: BLE001 - the main loop does not run (yet); the timer finds the request
+            failures += 1
+            logger.warning("The Tk thread could not be woken (%s of 5)", failures, exc_info=True)
+    requests.on_put = None
+    logger.warning("Requests are found by the timer only (every %s ms)", DRAIN_MS_WITHOUT_WAKE)
+
+
+def start_draining(root, image_label, canvas) -> None:
+    """Handle the requests on the Tk thread from now on (before mainloop)."""
+    def woken(_event) -> None:
+        global _wake_works
+        _wake_works = True
+        handle_requests(root, image_label, canvas)
+
+    root.bind(WAKE_EVENT, woken)
+    drain_requests(root, image_label, canvas)
+    requests.on_put = _wake.set
+    threading.Thread(target=_wake_tk, args=(root,), name="tk-wake", daemon=True).start()
+
+
+def handle_requests(root: tk.Tk, image_label: tk.Label, canvas: tk.Canvas) -> int:
+    """Everything waiting, on the Tk thread; how many it was."""
+    handled = 0
     try:
         while True:
             profile = requests.get_nowait()
+            handled += 1
             try:
                 handle_request(root, image_label, canvas, profile)
             except Exception as exc:
                 logger.exception("Profile %s failed: %s", profile["id"], exc)
     except queue.Empty:
-        pass
-    root.after(100, drain_requests, root, image_label, canvas)
+        return handled
+
+
+def drain_requests(root: tk.Tk, image_label: tk.Label, canvas: tk.Canvas) -> None:
+    """The timer (see WAKE_EVENT)."""
+    global _wake_works
+    if handle_requests(root, image_label, canvas):
+        _wake_works = False
+    root.after(DRAIN_MS if _wake_works else DRAIN_MS_WITHOUT_WAKE, drain_requests, root, image_label, canvas)
 
 
 def handle_request(root, image_label, canvas, profile: dict) -> None:
@@ -5865,7 +5963,7 @@ def main() -> None:
         return
 
     root, label, canvas = create_root()
-    root.after(100, drain_requests, root, label, canvas)
+    start_draining(root, label, canvas)
 
     # After a self-update the old agent may still hold the port for a moment.
     for attempt in range(40):
