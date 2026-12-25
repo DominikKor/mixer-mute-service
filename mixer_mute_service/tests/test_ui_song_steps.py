@@ -5,8 +5,10 @@ Verifies: a press changes the live song at once, before the service has
 answered; the page's idea of a step is the service's (_plan_next,
 _plan_prev); quick presses are sent one after the other, each with the
 state it was pressed from; a refused press, one no screen took, or one
-without an answer drops the presses after it and the page is back at what
-the service last said; no more than a few presses wait; a press whose
+without an answer drops the steps after it (with a message) and the page is
+back at what the service last said, but "Schwarz" and "Aus" still go out,
+a jump to a slide only while its song is on screen; a refused "show" never
+takes the live song off the page; no more than a few presses wait; a press whose
 result the page cannot know locks the keys until the answer; a screen that
 is still busy ("pending") is not reported as failed but asked for later;
 Weiter in the song goes out while a row is still starting, and quick
@@ -66,6 +68,7 @@ function songScreenName(screen) { return screen.ip; }
 function songScreenReason(reason) { return reason; }
 var SONG = { id: "a.foil", slides: [1, 2, 3], layout_rev: 1 };
 var SONG_SETTINGS = {}, SONG_BUSY = false, SONG_LIVE_STEPS = 0;
+function songLiveRev() { return { rev: SONG_LIVE.song.layout_rev }; }
 var SONG_LIVE = { song_id: "a.foil", slide: 0, blank: false, song: SONG, screens: [] };
 function live(slide, blank, more) { return { ok: true, song_id: "a.foil", slide, blank, song: SONG, screens: [], ...more }; }
 var PROGRAM_BUSY = new Set(), STARTED = [];
@@ -102,7 +105,7 @@ class JsCase(unittest.TestCase):
 
 @unittest.skipIf(quickjs is None, "quickjs not installed")
 class PageTest(JsCase):
-    source = (PAGE_STUBS + between(SONGS_JS, "const SONG_QUEUE = {", "function songBlankToggle()")
+    source = (PAGE_STUBS + between(SONGS_JS, "const SONG_QUEUE = {", '$("song-next-btn").addEventListener')
               + between(SCREENS_JS, "function songScreensFailedText", "// ---- Liedanzeige: where")
               + function_body(PROGRAM_JS, "programSongStep")
               + between(PROGRAM_JS, "const PROGRAM_ROW_GUARD_MS", "// ---- Zurück: the mirror")
@@ -151,7 +154,7 @@ class PageTest(JsCase):
         self.assertEqual(self.state(), [0, False])   # the page claims no slide that is nowhere
         self.assertEqual(self.get("SENT.length"), 1)   # the others are dropped
         self.assertFalse(self.get("songStepsPending()"))
-        self.assertEqual(self.get("TOASTS"), ["Lied: x: down"])
+        self.assertEqual(self.get("TOASTS"), ["2 weitere Eingaben wurden nicht ausgeführt", "Lied: x: down"])
         self.assertEqual(self.get("ASKED"), 1)
 
     def test_goes_back_to_the_last_slide_a_screen_took(self):
@@ -165,7 +168,68 @@ class PageTest(JsCase):
         self.run_js("answer(409, {...live(2, true), ok: false, code: 'stale'})")
         self.assertEqual(self.state(), [2, True])
         self.assertEqual(self.get("SENT.length"), 1)
-        self.assertEqual(self.get("TOASTS"), [])
+        self.assertEqual(self.get("TOASTS"), ["Eine weitere Eingabe wurde nicht ausgeführt"])
+
+    STALE = "answer(409, {...live(2, false), ok: false, code: 'stale'})"
+
+    def test_refused_show_keeps_the_live_song(self):
+        for status, reason in ((404, "unknown song"), (409, "song library not loaded"), (400, "no such slide")):
+            with self.subTest(reason=reason):
+                self.setUp()
+                self.run_js("songAction('/songs/show', {song_id: 'weg.foil', slide: 0})")
+                self.run_js(f"answer({status}, {{ok: false, reason: {json.dumps(reason)}, song_id: 'weg.foil'}})")
+                self.assertEqual(self.get("[SONG_LIVE.song_id, SONG_LIVE.slide, !!SONG_LIVE.song]"), ["a.foil", 0, True])
+                self.assertEqual((self.get("ASKED"), self.get("SONG_BUSY")), (1, False))   # asks what is on screen
+                self.assertEqual(self.get("TOASTS"), [f"Lied: {reason}"])
+
+    def test_black_is_sent_after_a_refused_step(self):
+        self.run_js("songNext(); songBlankToggle()")
+        self.run_js(self.STALE)
+        self.assertEqual(self.get("SENT[1]")["path"], "/songs/blank")
+        self.assertEqual(self.state(), [2, True])   # black over the slide the phone went to
+        self.run_js("answer(200, live(2, true))")
+        self.assertEqual((self.state(), self.get("TOASTS")), ([2, True], []))
+        self.assertFalse(self.get("songStepsPending()"))
+
+    def test_black_and_off_are_sent_whatever_went_wrong(self):
+        for failed in ("answer(502, {ok: false, reason: 'down', screens: []})", "answer(0, {reason: 'weg'})", self.STALE):
+            with self.subTest(failed=failed):
+                self.setUp()
+                self.run_js("songNext(); songNext(); songBlankToggle(); songAction('/songs/hide')")
+                self.run_js(failed)
+                self.assertTrue(self.get("SONG_BUSY"))   # "Aus" still waits
+                self.run_js(failed)
+                self.assertEqual([p["path"] for p in self.get("SENT")], ["/songs/next", "/songs/blank", "/songs/hide"])
+                self.assertIn("Eine weitere Eingabe wurde nicht ausgeführt", self.get("TOASTS"))
+                self.run_js("answer(200, {ok: true, song_id: null, slide: 0, blank: false, song: null, screens: []})")
+                self.assertEqual(self.get("[SONG_LIVE.song_id, SONG_BUSY]"), [None, False])
+
+    def test_back_from_black_shows_the_slide_that_is_live(self):
+        self.run_js("songNext(); songBlankToggle(); songBlankToggle()")
+        self.run_js(self.STALE)
+        self.assertEqual(self.state(), [2, False])
+        self.run_js("answer(200, live(2, true))")
+        self.assertEqual(self.get("SENT[2]"), {"path": "/songs/show", "body": {"song_id": "a.foil", "slide": 2, "rev": 1}})
+
+    def test_jump_goes_out_while_its_song_is_on_screen(self):
+        jump = "songNext(); songAction('/songs/show', {song_id: 'a.foil', slide: 0, rev: 1})"
+        self.run_js(jump)
+        self.run_js(self.STALE)
+        self.assertEqual((self.get("SENT[1].body.slide"), self.state(), self.get("TOASTS")), (0, [0, False], []))
+        for failed in ("answer(409, {...live(1, false), song_id: 'b.foil', ok: false, code: 'stale'})",   # another song now
+                       "answer(0, {reason: 'weg'})"):   # nobody knows
+            with self.subTest(failed=failed):
+                self.setUp()
+                self.run_js(jump)
+                self.run_js(failed)
+                self.assertEqual(self.get("SENT.length"), 1)
+                self.assertIn("Eine weitere Eingabe wurde nicht ausgeführt", self.get("TOASTS"))
+
+    def test_another_song_is_sent_after_a_refused_step(self):
+        self.run_js("songNext(); songAction('/songs/show', {song_id: 'b.foil', slide: 0})")
+        self.run_js(self.STALE)
+        self.assertEqual(self.get("SENT[1].body.song_id"), "b.foil")
+        self.assertTrue(self.get("SONG_BUSY"))
 
     def test_no_answer(self):
         self.run_js("songNext()")
@@ -309,6 +373,11 @@ class PhoneTest(JsCase):
         self.run_js("answer(409, {...state(2, true), ok: false, code: 'stale'})")
         self.assertEqual(self.at(), "song:a.foil:2:1")
         self.assertEqual(self.get("SENT.length"), 1)
+        self.assertEqual(self.get("MESSAGES.pop()"), "Jemand war schneller – bitte nochmal tippen.")
+
+    def test_one_refused_tap_just_shows_the_new_state(self):
+        self.run_js("rmStep('next'); answer(409, {...state(2, true), ok: false, code: 'stale'})")
+        self.assertEqual(self.get("MESSAGES"), [""])
 
     def test_no_answer_goes_back(self):
         self.run_js("rmStep('next'); rmStep('next'); answer(0, {})")

@@ -10,7 +10,8 @@ others (the answer and /songs/live name it with its reason, the live state
 moves on), all failing leaves the live state alone; a screen that HANGS
 costs a step at most the 1 s timeout once, then steps do not wait for it at
 all, three quick steps land in order on the live screen, and the hanging
-screen gets only the newest slide; with all screens down, presses that
+screen gets only the newest slide; a screen slower than the presses skips the
+slides in between, and the steps it skipped are still answered; with all screens down, presses that
 reach no screen are dropped everywhere (page and returning screens agree);
 the library stays on its own PC. No
 request leaves the process (display_agent._post is replaced).
@@ -18,6 +19,7 @@ request leaves the process (display_agent._post is replaced).
 Run from mixer_mute_service:  python -m tests.test_song_screens
 """
 
+import asyncio
 import json
 import os
 import tempfile
@@ -26,6 +28,7 @@ import time
 import unittest
 import urllib.error
 from pathlib import Path
+from unittest.mock import patch
 
 from tests.helpers import use_app_config  # noqa: E402
 
@@ -36,6 +39,7 @@ os.environ["SONG_SCREENS_TOKEN"] = "test-token"
 from fastapi.testclient import TestClient  # noqa: E402
 
 import app.display_agent as display_agent  # noqa: E402
+import app.songs as songs  # noqa: E402
 from app.main import app  # noqa: E402
 from app.songs import SongService, SongSettings  # noqa: E402
 
@@ -114,6 +118,52 @@ class MigrationTest(unittest.TestCase):
                 SongSettings(targets=targets)
         settings = SongSettings(targets=[{"ip": STREAMING, "monitor": 1}, {"ip": ANZEIGE, "monitor": 2}])
         self.assertEqual(settings.monitor, 1)   # the first screen's
+
+
+class BehindTest(unittest.IsolatedAsyncioTestCase):
+    """ScreenSender: a screen that is slower than the presses."""
+
+    async def asyncSetUp(self):
+        self.sent, self.answers = [], {}
+        self.first = asyncio.Event()   # the first request is on its way until this is set
+
+        async def call(cfg, ip, path, payload, timeout, memory):
+            self.sent.append(payload["n"])
+            if len(self.sent) == 1:
+                await self.first.wait()
+            return self.answers.get(payload["n"], ({"ok": True}, 200))
+
+        patcher = patch.object(songs, "_agent_call", call)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.sender = songs.ScreenSender(ANZEIGE)
+        self.addCleanup(self.sender.close)
+
+    async def press(self, count):
+        futures = [self.sender.submit(1, None, {"n": 1})]
+        await asyncio.sleep(0)   # the first one goes out, the others wait
+        return futures + [self.sender.submit(n, None, {"n": n}) for n in range(2, count + 1)]
+
+    async def test_goes_straight_to_the_newest(self):
+        futures = await self.press(5)
+        self.first.set()
+        results = await asyncio.wait_for(asyncio.gather(*futures), 2)
+        self.assertEqual(self.sent, [1, 5])
+        self.assertEqual([ok for ok, _result, _status in results], [True] * 5)   # nobody waits for ever
+
+    async def test_skipped_steps_fail_with_the_newest(self):
+        self.answers[3] = ({"ok": False, "reason": "down"}, 502)
+        futures = await self.press(3)
+        self.first.set()
+        results = await asyncio.wait_for(asyncio.gather(*futures), 2)
+        self.assertEqual([ok for ok, _result, _status in results], [True, False, False])
+
+    async def test_going_back_replaces_what_waits(self):
+        await self.press(3)
+        self.sender.reset(None, {"n": 0})   # no screen took them: _step's rollback
+        self.first.set()
+        await asyncio.wait_for(self.sender.task, 2)
+        self.assertEqual(self.sent, [1, 0])
 
 
 class ScreensTest(unittest.TestCase):
@@ -239,6 +289,47 @@ class ScreensTest(unittest.TestCase):
         self.assertEqual(hung[-1], "Eins")
         self.agents.hang.clear()
 
+    def test_failed_newest_goes_back_to_the_last_slide_shown(self):
+        """The only screen is behind and refuses the newest slide: the steps it
+        skipped fail with it, page and screen are back at the last one shown."""
+        self.client.put("/songs/settings", json={"targets": [{"ip": ANZEIGE, "monitor": 2}]})
+        self.client.post("/songs/show", json={"song_id": "Testlied.foil", "slide": 0})
+        self.agents.calls.clear()
+        real, begun, go = display_agent._post, threading.Event(), threading.Event()
+
+        def post(url, token, payload, timeout):
+            answer = real(url, token, payload, timeout)
+            if payload.get("text") == "Zwei":   # the first press: slow, but shown
+                begun.set()
+                go.wait(2)
+            elif payload["action"] == "blank":
+                raise urllib.error.URLError("down")
+            return answer
+
+        codes = {}
+        with patch.object(display_agent, "_post", post):
+            def press(name, path, body=None):
+                codes[name] = self.client.post(path, json=body).status_code
+            threads = [threading.Thread(target=press, args=("next", "/songs/next"))]
+            threads[0].start()
+            self.assertTrue(begun.wait(2))
+            for name, path, body in (("prev", "/songs/prev", None), ("blank", "/songs/blank", None)):
+                threads.append(threading.Thread(target=press, args=(name, path, body)))
+                threads[-1].start()
+                time.sleep(0.1)   # queued in this order
+            go.set()
+            for thread in threads:
+                thread.join()
+        self.assertEqual(codes, {"next": 200, "prev": 502, "blank": 502})
+        live = self.client.get("/songs/live").json()
+        self.assertEqual((live["slide"], live["blank"]), (1, False))
+        deadline = time.monotonic() + 7   # tried again after SONG_SCREEN_RETRY at the latest
+        while self.agents.song_calls()[-1][1].get("text") != "Zwei" and time.monotonic() < deadline:
+            time.sleep(0.02)
+        sent = [p.get("text", p["action"]) for _ip, p in self.agents.song_calls()]
+        self.assertEqual((sent[0], sent[-1]), ("Zwei", "Zwei"))
+        self.assertNotIn("Eins", sent)   # the one in between was left out
+
     def test_quick_taps_at_once_all_count(self):
         self.client.post("/songs/show", json={"song_id": "Testlied.foil", "slide": 0})
         self.client.put("/songs/settings", json={"title_slide": True})
@@ -267,7 +358,6 @@ class ScreensTest(unittest.TestCase):
         """All screens down: the presses reach no screen, so the page stays on
         its slide, and the screens get that one (not the failed steps, not
         "Aus") when they come back."""
-        import app.songs as songs
         retry, songs.SONG_SCREEN_RETRY = songs.SONG_SCREEN_RETRY, 0.1
         try:
             self.client.post("/songs/show", json={"song_id": "Testlied.foil", "slide": 0})
