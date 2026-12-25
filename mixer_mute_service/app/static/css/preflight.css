@@ -6,9 +6,9 @@
 button.preflight-key { position: relative; }
 .preflight-key-dot { display: none; width: 9px; height: 9px; border-radius: 50%; margin-left: 2px; }
 button.preflight-key[data-status] .preflight-key-dot { display: inline-block; }
-button.preflight-key[data-status="ok"] .preflight-key-dot { background: var(--c-live); box-shadow: 0 0 6px rgba(62,224,127,.8); }
-button.preflight-key[data-status="warn"] .preflight-key-dot { background: var(--c-warn); box-shadow: 0 0 6px rgba(255,191,77,.8); }
-button.preflight-key[data-status="bad"] .preflight-key-dot { background: var(--c-bad); box-shadow: 0 0 6px rgba(255,75,58,.8); }
+button.preflight-key[data-status="ok"] .preflight-key-dot { background: var(--c-live); box-shadow: none; }
+button.preflight-key[data-status="warn"] .preflight-key-dot { background: var(--c-warn); box-shadow: none; }
+button.preflight-key[data-status="bad"] .preflight-key-dot { background: var(--c-bad); box-shadow: none; }
 /* A narrow Programm (desktop 1280 px, two columns): the key keeps its shield
    only, 44 x 44, so the head stays one line; the dot sits on the shield. */
 @container section (max-width: 680px) {
@@ -32,11 +32,11 @@ dialog.preflight-dialog { width: min(1260px, calc(100vw - 32px)); max-height: ca
 }
 .preflight-summary::before { content: ""; flex: none; width: 12px; height: 12px; border-radius: 50%; background: var(--c-off); }
 .preflight-summary.s-ok { color: #8ff5b4; }
-.preflight-summary.s-ok::before { background: var(--c-live); box-shadow: 0 0 8px rgba(62,224,127,.9); }
+.preflight-summary.s-ok::before { background: var(--c-live); box-shadow: none; }
 .preflight-summary.s-warn { color: #ffd68a; }
-.preflight-summary.s-warn::before { background: var(--c-warn); box-shadow: 0 0 8px rgba(255,191,77,.9); }
+.preflight-summary.s-warn::before { background: var(--c-warn); box-shadow: none; }
 .preflight-summary.s-bad { color: #ff9a8e; }
-.preflight-summary.s-bad::before { background: var(--c-bad); box-shadow: 0 0 8px rgba(255,75,58,.9); }
+.preflight-summary.s-bad::before { background: var(--c-bad); box-shadow: none; }
 .preflight-summary.s-pending::before { animation: preflight-pulse 1s ease-in-out infinite alternate; }
 .preflight-unchecked { font-size: 13px; font-weight: 600; color: var(--muted); }
 .preflight-progress { height: 4px; border-radius: 2px; background: #0b0d10; overflow: hidden; }
@@ -63,7 +63,8 @@ dialog.preflight-dialog { width: min(1260px, calc(100vw - 32px)); max-height: ca
   font: inherit; text-align: left; line-height: 1.35;
 }
 button.preflight-item { cursor: pointer; border-color: #000; background: linear-gradient(to bottom, #262a32, #20242b); }
-button.preflight-item:hover { border-color: #3a4150; }
+@media (hover: hover) { button.preflight-item:hover { border-color: #3a4150; } }
+
 .preflight-item.s-warn { box-shadow: inset 3px 0 0 var(--c-warn); }
 .preflight-item.s-bad { box-shadow: inset 3px 0 0 var(--c-bad); }
 .preflight-text { display: flex; flex-direction: column; gap: 2px; flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }

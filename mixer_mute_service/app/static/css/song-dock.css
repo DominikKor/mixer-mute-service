@@ -11,16 +11,15 @@
    Another song or none on screen: the preview and a line with "Zeigen". */
 .program-table tr.song-docked {
   position: relative; padding-top: calc(var(--sd-pad, 6px) + var(--sd-h, 0px));
-  transition: box-shadow .2s, opacity .2s, padding-top .26s ease-out;
 }
 .program-table td.song-dock {
   position: absolute; top: 0; left: 0; right: 0; height: var(--sd-h, 0px); padding: 0;
   display: flex; flex-direction: column; justify-content: flex-end; overflow: hidden;
-  border-radius: 7px 7px 0 0; transition: height .26s ease-out;
+  border-radius: 7px 7px 0 0;
 }
 .program-table td.song-dock::before { content: none; }
 .program-table tr.sd-instant, .program-table tr.sd-instant td.song-dock { transition: none; }
-.program-table tr.program-hidden td.song-dock { opacity: 1; filter: none; }
+.program-table tr.program-hidden td.song-dock { opacity: 1; }
 @media (prefers-reduced-motion: reduce) {
   .program-table tr.song-docked, .program-table td.song-dock { transition: none; }
 }
@@ -31,7 +30,7 @@
   padding: 8px 10px 8px 8px;
   background: linear-gradient(to top, #0b0e11, #111519);
   border-bottom: 1px solid #000;
-  box-shadow: inset 0 -7px 9px -7px rgba(0,0,0,.9), inset 0 1px 0 rgba(255,255,255,.03);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.03);
 }
 /* The preview: what the screens show, 16:9, as high as the dock allows */
 .song-dock .sd-preview { width: 156px; border-radius: 4px; }
@@ -64,7 +63,7 @@
 .song-dock button.sd-blank { min-width: 96px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; }
 .song-dock button.sd-blank.on {
   color: #fff; border-color: #000; background: linear-gradient(to bottom, #4b5058, #2b2f36);
-  box-shadow: inset 0 2px 4px rgba(0,0,0,.6);
+  box-shadow: inset 0 2px 0 rgba(0,0,0,.42);
 }
 /* Just appeared (or switched between the keys and "Zeigen"): the keys take
    no taps for SONG_DOCK_GUARD_MS (song-dock.js) and fade in meanwhile (over
@@ -141,12 +140,10 @@
   scrollbar-width: none; scroll-snap-type: x proximity;
 }
 .sd-chips::-webkit-scrollbar { display: none; }
-.sd-chips.more-right { -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); }
-.sd-chips.more-left { -webkit-mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent); mask-image: linear-gradient(to left, #000 calc(100% - 36px), transparent); }
-.sd-chips.more-left.more-right {
-  -webkit-mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent);
-  mask-image: linear-gradient(to right, transparent, #000 36px, #000 calc(100% - 36px), transparent);
-}
+/* More chips behind the edge: a light line on that side (a gradient mask would need an extra surface per repaint) */
+.sd-chips.more-right { box-shadow: inset -3px 0 0 rgba(255,255,255,.22); }
+.sd-chips.more-left { box-shadow: inset 3px 0 0 rgba(255,255,255,.22); }
+.sd-chips.more-left.more-right { box-shadow: inset 3px 0 0 rgba(255,255,255,.22), inset -3px 0 0 rgba(255,255,255,.22); }
 .song-dock button.sd-chip {
   flex: 0 0 auto; min-width: 44px; min-height: 44px; height: 44px; padding: 0 8px; scroll-snap-align: center;
   font: 800 15px/1 var(--mono); color: var(--lcd-dim); background: var(--lcd-bg); border: 1px solid #000;
@@ -154,7 +151,7 @@
 }
 .song-dock button.sd-chip.current {
   color: #0b1a10; border-color: #3ee07f; background: radial-gradient(ellipse at 50% 30%, #7ff0a8, #3ee07f 60%, #22a356);
-  box-shadow: 0 0 0 1px #3ee07f, 0 0 10px rgba(62,224,127,.45);
+  box-shadow: 0 0 0 1px #3ee07f;
 }
 .sd-line {
   min-width: 0; font-size: 14px; font-weight: 600; color: #b9c1cc; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -164,7 +161,7 @@
 /* A screen missed the last step: amber key, a tap names it and why */
 .song-dock button.sd-warn {
   min-width: 52px; padding: 0 10px; font-size: 18px; color: #ffbf4d; border-color: #4a3410;
-  box-shadow: 0 0 10px rgba(255,191,77,.25), inset 0 1px 0 rgba(255,255,255,.1);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.1);
 }
 
 .song-dock-off { display: flex; align-items: center; gap: 10px; }
@@ -191,9 +188,9 @@
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 .song-screen::before { content: ""; flex-shrink: 0; width: 7px; height: 7px; border-radius: 50%; background: #59616d; }
-.song-screen.ok::before { background: #3ee07f; box-shadow: 0 0 6px rgba(62,224,127,.6); }
+.song-screen.ok::before { background: #3ee07f; box-shadow: none; }
 .song-screen.failed { color: #ffbf4d; border-color: #4a3410; white-space: normal; }
-.song-screen.failed::before { background: #ffbf4d; box-shadow: 0 0 6px rgba(255,191,77,.6); }
+.song-screen.failed::before { background: #ffbf4d; box-shadow: none; }
 
 /* Settings: one row per PC -- a toggle (checkbox look, the whole name is the
    key) and that PC's monitor keys, usable once the PC is switched on. */
@@ -230,6 +227,10 @@ button.song-target-toggle[aria-pressed="true"] .song-target-box::after {
   color: #ffd9d4; border-color: var(--stop-calm-border); background: var(--stop-calm-bg);
 }
 .song-dock button.sd-hide::before { content: ""; flex: none; width: 10px; height: 10px; border-radius: 2.5px; background: var(--stop-glyph); }
-.song-dock button.sd-hide:hover:not(:disabled), .song-dock button.sd-hide:active:not(:disabled) {
-  color: #fff; filter: none; border-color: var(--stop-live-border); background: var(--stop-live-bg);
+.song-dock button.sd-hide:active:not(:disabled) {
+  color: #fff; border-color: var(--stop-live-border); background: var(--stop-live-bg);
 }
+@media (hover: hover) { .song-dock button.sd-hide:hover:not(:disabled) {
+  color: #fff; border-color: var(--stop-live-border); background: var(--stop-live-bg);
+} }
+

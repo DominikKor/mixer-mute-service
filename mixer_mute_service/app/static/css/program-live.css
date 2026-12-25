@@ -8,7 +8,7 @@
 .program-leftover-line {
   display: flex; align-items: center; gap: 10px; min-width: 0; min-height: 52px; padding: 4px 4px 4px 12px;
   border-radius: 7px; border: 1px solid #4a3410; background: linear-gradient(to bottom, #2a2112, #1d170d);
-  box-shadow: 0 0 10px rgba(255,191,77,.12), inset 0 1px 0 rgba(255,255,255,.04);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.04);
 }
 .program-leftover-text { display: flex; align-items: baseline; gap: 10px; flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; }
 .program-leftover-text b {
@@ -25,12 +25,12 @@ button.program-leftover-key {
 /* ---- Bible dock: the running row's last line (like the media dock) ---- */
 .program-table td.bible-dock { grid-column: 1 / -1; order: 3; padding: 0; min-width: 0; }
 .program-table td.bible-dock::before { content: none; }
-.program-table tr.program-hidden td.bible-dock { opacity: 1; filter: none; }
+.program-table tr.program-hidden td.bible-dock { opacity: 1; }
 .bible-dock-line {
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-width: 0; min-height: 60px;
   padding: 6px 6px 6px 12px; border-radius: 7px;
   background: linear-gradient(to top, #0b0e11, #111519); border: 1px solid #000;
-  box-shadow: inset 0 -7px 9px -7px rgba(0,0,0,.9), inset 0 1px 0 rgba(255,255,255,.03);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.03);
 }
 .bible-dock.live .bible-dock-line { border-color: #5a120c; box-shadow: 0 0 0 1px rgba(231,76,60,.35), inset 0 1px 0 rgba(255,255,255,.03); }
 .bible-dock-head { display: flex; flex-direction: column; gap: 4px; min-width: 0; }
