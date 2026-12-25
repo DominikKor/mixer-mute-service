@@ -58,8 +58,9 @@ function songSlideFont(px, settings, bold = false) {
 // slide: {text, title, copyright, subtitle, align, blank, draw, screen, pad} from songSlide();
 // draw: {px, lines, overflow, preview, top} as laid out for a screen [W, H]. Without
 // it (not laid out yet) the text is shown plainly at the set size.
-function renderSlide(box, slide, settings) {
-  const W = box.clientWidth, H = box.clientHeight;
+// size: the box's {w, h} if known (slideBoxSize).
+function renderSlide(box, slide, settings, size = null) {
+  const W = size ? size.w : box.clientWidth, H = size ? size.h : box.clientHeight;
   box.replaceChildren();
   box.style.background = settings.background_color;
   box.style.color = settings.text_color;
@@ -123,6 +124,46 @@ function renderSlide(box, slide, settings) {
     const copyTop = SH - padY - copy.lines.length * copy.px * SLIDE.line;
     copy.lines.forEach((text, i) => place(line(text, "slide-line slide-copyline"), copyTop + i * copy.px * SLIDE.line, copy.px));
   } else if (slide.copyright) place(line(slide.copyright, "slide-copy"), SH - padY - copyH / 2, 0.026 * SH);
+}
+
+// ---- drawn again only when it changed -------------------------------------------
+// A press must show its slide at once, also on a PC whose CPU is busy with OBS.
+// So the live previews are drawn only when their slide, look or size is another
+// one, and the box's size is remembered: asking for it (clientWidth) after
+// anything was written makes the browser lay out the whole page first.
+
+// Write only what is different: an equal text written again is laid out again.
+function putNew(el, prop, value) {
+  if (el[prop] !== value) el[prop] = value;
+}
+
+const SLIDE_SIZES = new WeakMap();   // box -> {w, h}
+// Made here, before any script watches a box itself: these sizes are the first to be told.
+const SLIDE_SIZE_WATCH = typeof ResizeObserver === "undefined" ? null
+  : new ResizeObserver(entries => entries.forEach(entry => SLIDE_SIZES.set(entry.target, slideSizeNow(entry.target))));
+
+function slideSizeNow(box) { return { w: box.clientWidth, h: box.clientHeight }; }
+
+function slideBoxSize(box) {
+  let size = SLIDE_SIZES.get(box);
+  if (!size) {
+    size = slideSizeNow(box);
+    if (SLIDE_SIZE_WATCH) {
+      SLIDE_SIZES.set(box, size);
+      SLIDE_SIZE_WATCH.observe(box);
+    }
+  }
+  return size;
+}
+
+// renderSlide() for a box that shows one slide after the other; false if it showed this one already.
+function renderLiveSlide(box, slide, settings) {
+  const size = slideBoxSize(box);
+  const sig = JSON.stringify([size.w, size.h, slide, settings]);
+  if (box.slideSig === sig) return false;
+  box.slideSig = sig;
+  renderSlide(box, slide, settings, size);
+  return true;
 }
 
 // The slides as shown: from the service ("shown": with "Titelfolie" a title
