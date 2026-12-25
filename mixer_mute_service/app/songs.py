@@ -1096,6 +1096,7 @@ async def _step(request: Request, plan):
     always agree, and the presses that reached no screen are dropped."""
     service: SongService = request.app.state.songs
     cfg = request.app.state.cfg.desktop_display
+    began = time.monotonic()
     async with service.lock:
         planned = plan(service)
         if asyncio.iscoroutine(planned):
@@ -1112,6 +1113,7 @@ async def _step(request: Request, plan):
         bodies = screen_bodies(service.settings, payload)
         futures = {target.ip: senders[target.ip].submit(seq, cfg, bodies[target.ip]) for target in targets}
         service.live, service.live_seq = live, seq
+    queued = time.monotonic()
     waited = [futures[ip] for ip in (up or futures)]
     await _first_taken(waited)
     screens, failure = [], None
@@ -1143,7 +1145,9 @@ async def _step(request: Request, plan):
     if not reached:
         result, status = failure
         return reply({**result, "screens": screens}, status)
-    log.info(note)
+    # Where a slow step lost its time: before it was sent, or at the screens.
+    log.info("%s (sent after %.0f ms, answered after %.0f ms)", note, (queued - began) * 1000,
+             (time.monotonic() - began) * 1000)
     failed = [entry for entry in screens if entry["ok"] is False]
     pending = [entry["ip"] for entry in screens if entry["ok"] is None]
     return {"ok": True, **_live_view(service), **({"failed": failed} if failed else {}),

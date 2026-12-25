@@ -5307,7 +5307,7 @@ class DisplayHandler(BaseHTTPRequestHandler):
                 else:
                     self.send_error(400)
                 return
-            requests.put({"kind": "song", "id": "song", **body})
+            requests.put({"kind": "song", "id": "song", **body, "received": time.perf_counter()})
             answer = {"ok": True, "action": body["action"], "started_at": STARTED_AT}
             if body["action"] != "hide":
                 try:
@@ -5868,13 +5868,26 @@ def drain_requests(root: tk.Tk, image_label: tk.Label, canvas: tk.Canvas) -> Non
     root.after(DRAIN_MS if _wake_works else DRAIN_MS_WITHOUT_WAKE, drain_requests, root, image_label, canvas)
 
 
+def _log_song_time(root, received: float, started: float) -> None:
+    """In the log: how long a slide took here, from its arrival to the
+    screen (what Tk paints, it paints before it is idle): where a slow Weiter
+    loses its time shows on the PC itself."""
+    def painted() -> None:
+        now = time.perf_counter()
+        logger.info("Song slide on screen %.0f ms after it arrived (waited %.0f ms, drawn in %.0f ms)",
+                    (now - received) * 1000, (started - received) * 1000, (now - started) * 1000)
+    root.after_idle(painted)
+
+
 def handle_request(root, image_label, canvas, profile: dict) -> None:
     """One request on the tk thread: a song slide, an image, a close (POST
     /close) or a program / file started in the background."""
     global _shown_image, _shown_image_stamp, _shown_image_title
     if profile["kind"] == "song":
         _shown_image = None  # the window shows the song now
+        started = time.perf_counter()
         _show_song(root, canvas, profile)
+        _log_song_time(root, profile.get("received", started), started)
     elif profile["kind"] == "bible":
         _show_bible(root, profile)
     elif profile["kind"] == "measure":

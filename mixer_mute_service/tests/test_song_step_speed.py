@@ -328,6 +328,19 @@ class AgentTest(unittest.TestCase):
         self.assertTrue(agent._wake_works)
         self.assertLess(sorted(waits)[10], 0.05, waits)   # the old timer: up to 0.1
 
+    def test_says_how_long_a_slide_took(self):
+        class Root:
+            def after_idle(self, function):
+                self.idle = function
+
+        root = Root()
+        with patch.object(agent, "_show_song") as show, self.assertLogs(agent.logger, "INFO") as logs:
+            agent.handle_request(root, None, None, {"kind": "song", "id": "song", "action": "blank",
+                                                    "received": time.perf_counter() - 0.2})
+            self.assertEqual(show.call_count, 1)
+            root.idle()   # painted
+        self.assertRegex(logs.output[-1], r"on screen 2\d\d ms after it arrived \(waited 2\d\d ms, drawn in \d+ ms\)")
+
     def test_slide_fonts_are_made_once(self):
         class Canvas:
             pass

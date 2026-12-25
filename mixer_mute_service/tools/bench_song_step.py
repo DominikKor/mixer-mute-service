@@ -79,6 +79,9 @@ class HeadlessRoot:
             self.timers.append((time.perf_counter() + ms / 1000, len(self.timers), function, args))
             self.wake.notify()
 
+    def after_idle(self, function, *args):
+        self.after(0, function, *args)
+
     def bind(self, sequence, function, add=None):
         self.bound[sequence] = function
 
