@@ -7,6 +7,7 @@ import asyncio
 import logging
 
 from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
 
 from ..actions import press_native
 from ..camera_preset_usage import camera_preset_usage
@@ -32,12 +33,12 @@ async def _relay_status(request: Request) -> dict:
 @router.get("/camera-streams")
 async def camera_streams(request: Request):
     relay = request.app.state.camera_relay
-    return {
+    return JSONResponse({
         "ok": True,
         "relay_ready": relay.ready,
         "reason": relay.reason,
         "cameras": await request.app.state.camera_streams.public_snapshot(),
-    }
+    })
 
 
 @router.post("/camera-streams")

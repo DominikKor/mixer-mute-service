@@ -15,9 +15,10 @@ import logging
 from typing import Optional
 
 from fastapi import APIRouter, Body, Request
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
 
+from .. import pools
 from ..camera_program import CAMERAS, DEFAULT_WAIT_SECONDS, obs_scene_names
 from ..bible.errors import BibleError
 from ..actions import (
@@ -90,7 +91,7 @@ async def _validate(body, request: Request):
 
 @router.get("/program/items")
 async def list_program_items(request: Request):
-    return await request.app.state.program_items.list()
+    return JSONResponse(await request.app.state.program_items.list())
 
 
 @router.get("/program/export")
@@ -322,7 +323,7 @@ async def play_shortcut(shortcut_id: str, request: Request):
 async def program_obs_scenes():
     """The scenes OBS has, in the order of its scene list."""
     try:
-        scenes = await asyncio.to_thread(obs_scene_names)
+        scenes = await pools.run("obs", obs_scene_names)
     except NativeControlError as exc:
         return fail(f"OBS not reachable: {exc}", 503)
     return {"ok": True, "scenes": scenes}
@@ -370,14 +371,14 @@ async def program_status(request: Request):
     camera_program = getattr(request.app.state, "camera_program", None)
     shown = getattr(request.app.state, "shown_profiles", None)
     current = await request.app.state.program_items.get(status["current_id"]) if status["current_id"] else None
-    return {**status, "camera": camera_program.status if camera_program is not None else None,
+    return JSONResponse({**status, "camera": camera_program.status if camera_program is not None else None,
             # What program rows started and may still show or play ("Stopp").
             "started": len(shown.shown()) if shown is not None else 0,
             # The running row's steps among them (a stop key on their chips).
             "running": running_steps(request.app.state, current),
             # What Weiter / Zurück do next: a slide or black in the running row's song, or a row.
             "weiter": _weiter_view(request, status, current),
-            "zurueck": _zurueck_view(request, status, current)}
+            "zurueck": _zurueck_view(request, status, current)})
 
 
 @router.post("/program/stop")

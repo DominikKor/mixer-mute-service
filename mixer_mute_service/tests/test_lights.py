@@ -65,6 +65,7 @@ class LightsApiTests(unittest.TestCase):
             mock.patch.object(native_mod, "_send_artnet_frame", self.devices.artnet),
             mock.patch.object(native_mod, "_shelly_rpc", self.devices.rpc),
             mock.patch("app.lights.CIRCUIT_CACHE_SECONDS", 0),
+            mock.patch("app.lights.CIRCUIT_WAIT_SECONDS", 0.4),
         ]
         for p in patches:
             p.start()

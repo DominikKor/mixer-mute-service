@@ -469,7 +469,7 @@ class FakeCircuits:
     def __init__(self, values):
         self.values = values
 
-    async def get(self, native):
+    async def get(self, native, wait=None):
         return self.values
 
     def snapshot(self):

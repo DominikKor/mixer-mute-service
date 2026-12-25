@@ -10,6 +10,7 @@ from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 
+from app.jsonstore import flush_writes
 from app import native_controls
 from app.companion_buttons import (
     BUTTON_ALIASES, COMPANION_BUTTONS, COMPANION_BUTTONS_BY_ID, DEFAULT_CATEGORIES, CompanionButtonStore,
@@ -138,6 +139,7 @@ class TransitionTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
+        self.addCleanup(flush_writes)   # some of it is written in the background
         self.controls = NativeControlService(Path(folder.name) / "state.json")
 
     async def _adjust(self, delta, transition):

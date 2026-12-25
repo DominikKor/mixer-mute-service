@@ -43,8 +43,12 @@ MAX_SCENES = 40
 # Several pages poll /lights; the Shellys are asked at most this often.
 CIRCUIT_CACHE_SECONDS = 2.0
 # How long GET /lights waits for the Shellys' answers; a later answer is
-# shown by the next poll.
-CIRCUIT_WAIT_SECONDS = 0.4
+# shown by the next poll. Short: a browser has six connections, and a page
+# that waits here has one less for a key press.
+CIRCUIT_WAIT_SECONDS = 0.012
+# The very first answers (a circuit nothing is known of yet) are waited for
+# this long, so the page does not start with "unreachable".
+CIRCUIT_FIRST_WAIT_SECONDS = 1.0
 # A Shelly on Wi-Fi misses a question now and then. A circuit with a known
 # state counts as unreachable only after this many failed questions in a
 # row (with the 2 s cache: several seconds); until then it keeps its last
@@ -306,19 +310,23 @@ class CircuitCache:
                 log.info("Room light %s: no answer %d times in a row, unreachable", target, failures)
             self._states[target] = None
 
-    async def get(self, native, fresh: bool = False) -> dict:
+    async def get(self, native, fresh: bool = False, wait: Optional[float] = None) -> dict:
         """The states; ``fresh``: ask every Shelly now and wait for all
-        answers (saving a scene)."""
+        answers (saving a scene). ``wait``: seconds instead of
+        CIRCUIT_WAIT_SECONDS, for a caller that is no polled page."""
+        wait = CIRCUIT_WAIT_SECONDS if wait is None else wait
         now = time.monotonic()
         asked = {target: self._ask(native, target) for target in SHELLY_HOSTS
                  if fresh or target not in self._states
                  or now - self._asked_at.get(target, 0.0) > CIRCUIT_CACHE_SECONDS}
-        # The first answer of a circuit (and a fresh one) is waited for in
-        # full; a circuit that did not answer last time is not waited for.
-        full = fresh or any(target not in self._states for target in SHELLY_HOSTS)
-        tasks = [task for target, task in asked.items() if full or self._states.get(target) is not None]
+        # A fresh answer is waited for in full, the first one of a circuit
+        # for a while; a circuit that did not answer last time is not waited for.
+        first = any(target not in self._states for target in SHELLY_HOSTS)
+        tasks = [task for target, task in asked.items() if fresh or first or self._states.get(target) is not None]
         if tasks:
-            await asyncio.wait(tasks, timeout=None if full else CIRCUIT_WAIT_SECONDS)
+            if first:
+                wait = max(wait, CIRCUIT_FIRST_WAIT_SECONDS)
+            await asyncio.wait(tasks, timeout=None if fresh else wait)
         states = self.snapshot()
         if fresh:
             # Saving needs the light as it is now: a circuit that did not

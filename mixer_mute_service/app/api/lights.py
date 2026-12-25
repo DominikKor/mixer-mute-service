@@ -25,11 +25,12 @@ GET    /lights/artnet                    ask the stage node (ArtPoll): name and
 
 from __future__ import annotations
 
-import asyncio
 import logging
 
 from fastapi import APIRouter, Body, Request
+from fastapi.responses import JSONResponse
 
+from .. import pools
 from ..lights import SceneError, apply_scene, scene_is_active
 from ..native_controls import (
     ARTNET_HOST, ARTNET_ZONE_LABELS, ARTNET_ZONES, SHELLY_HOSTS, SHELLY_LABELS, InvalidLightValue, NativeControlError,
@@ -81,7 +82,7 @@ async def _view(request: Request, fresh: bool = False) -> dict:
 async def lights(request: Request):
     if _native(request) is None:
         return _unavailable()
-    return await _view(request)
+    return JSONResponse(await _view(request))
 
 
 @router.post("/lights/stage")
@@ -114,7 +115,7 @@ async def lights_artnet(request: Request):
     # Whether this service holds the stage (resends its frame every second).
     sending = native.keepalive_status()
     try:
-        node = await asyncio.to_thread(artnet_status)
+        node = await pools.run("artnet-poll", artnet_status)
     except (NativeControlError, OSError) as exc:
         return fail(f"Art-Net node not asked: {exc}", 502, host=ARTNET_HOST, sending=sending)
     if node is None:

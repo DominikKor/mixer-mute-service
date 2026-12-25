@@ -19,7 +19,7 @@ import logging
 from pathlib import Path
 from typing import List, Optional
 
-from ..jsonstore import read_json, write_json_atomic
+from ..jsonstore import read_json, write_json_atomic, write_json_behind
 from . import online, outputs as bible_outputs
 from .books import BOOKS, GENRES, genre_of, grid_label, testament_of
 from .errors import BibleError
@@ -99,11 +99,8 @@ class BibleService:
         """agent_shown into bible_screens.json, when it changed (best effort)."""
         if self.agent_shown == self._screens_saved:
             return
-        try:
-            write_json_atomic(self._screens_path, self.agent_shown)
-            self._screens_saved = dict(self.agent_shown)
-        except OSError as exc:
-            log.error("Bible screens not saved: %s", exc)
+        write_json_behind(self._screens_path, self.agent_shown, "the Bible screens")
+        self._screens_saved = dict(self.agent_shown)
 
     # -- settings ----------------------------------------------------------------
 

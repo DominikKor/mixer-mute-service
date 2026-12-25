@@ -22,6 +22,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 
+from . import pools
 from .bible.service import BibleService, install as install_bible
 from .buses import BusRegistry
 from .channel_settings import ChannelSettingsCache, ChannelSettingsStore
@@ -37,14 +38,15 @@ from .channel_views import ChannelViewStore
 from .group_presets import GroupPresetStore
 from .groups import GroupStore
 from .mixer_client import MixerClient
+from .jsonstore import flush_writes
 from .lights import CircuitCache, LightSceneStore
 from .names import NameStore
 from .native_controls import NativeControlService, close_obs_clients
+from .performance import Performance
 from .power_control import PowerControlStore
 from .target_pcs import TargetPcStore
 from .mission_spotlight import SpotlightSettings
 from .proxy import ProxyServer
-from .request_guard import refusal
 from .program_items import ProgramItemStore
 from .program_pdf import ProgramPdfStore
 from .shortcuts import ShortcutStore
@@ -54,9 +56,10 @@ from .row_files import migrate_stores, remove_overall_references
 from .api.bible import hide_left_over, migrate_bible_keys, obs_went_down, refresh_overlay
 from .program_templates import ProgramTemplateStore
 from .api import router
-from .song_remote import RemoteToken, token_scope_refusal
+from .song_remote import RemoteToken
 from .songs import SongService
 from .state import StateStore
+from .web_layer import WebLayer
 
 if getattr(sys, "frozen", False):
     # Running as a PyInstaller bundle: prefer app/static/ next to the .exe
@@ -111,6 +114,9 @@ def _optional(app: FastAPI, name: str, factory):
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.feature_errors = {}
+    pools.install_shared(asyncio.get_running_loop())
+    app.state.performance = Performance()
+    app.state.performance.start()
     cfg = load_config()
     data_dir = default_config_path().parent
 
@@ -146,6 +152,8 @@ async def lifespan(app: FastAPI):
     app.state.controller = controller
     app.state.settings_cache = settings_cache
     app.state.build_id = _build_id()
+    # Files next to the .exe may be changed by hand without a new build id.
+    app.state.static_is_release = not (getattr(sys, "frozen", False) and STATIC_DIR == _override)
     client.start()
 
     # -- optional features: each one may fail on its own -------------------
@@ -303,6 +311,8 @@ async def lifespan(app: FastAPI):
         if app.state.native_controls is not None:
             await app.state.native_controls.stop_keepalive()
         await asyncio.to_thread(close_obs_clients)
+        await asyncio.to_thread(flush_writes)   # app/jsonstore.py write_json_behind
+        app.state.performance.stop()
         try:
             await client.stop()
         finally:
@@ -331,31 +341,13 @@ async def _invalid_request(request, exc: RequestValidationError):
     return JSONResponse({"ok": False, "reason": reason, "detail": jsonable_encoder(errors)}, status_code=422)
 
 
-@app.middleware("http")
-async def _guard(request, call_next):
-    """No requests from other web sites (app/request_guard.py), and the
-    phone remote's token nowhere but on its own paths."""
-    cfg = getattr(request.app.state, "cfg", None)
-    extra = cfg.server.allowed_hosts if cfg is not None else ()
-    reason = refusal(request.method, request.headers, extra)
-    # The phone remote's token opens its own paths only (app/song_remote.py).
-    reason = reason or token_scope_refusal(request.url.path, request.headers)
-    if reason is not None:
-        log.warning("Refused %s %s: %s", request.method, request.url.path, reason)
-        return JSONResponse({"ok": False, "reason": reason}, status_code=403)
-    return await call_next(request)
+# Request guard, Cache-Control, timings and the request log (app/web_layer.py).
+app.add_middleware(WebLayer)
 
-
-@app.middleware("http")
-async def _revalidate_ui(request, call_next):
-    """Browsers (iPad Safari in particular) may otherwise keep showing an old
-    UI after an update; make them check the page and its scripts and styles
-    on every load (an unchanged file is answered with 304, no download)."""
-    response = await call_next(request)
-    path = request.url.path
-    if path == "/" or path.endswith((".html", ".js", ".css")):
-        response.headers["Cache-Control"] = "no-cache"
-    return response
+# For uvicorn (also tools/bench_service.py). No access log: WebLayer logs what
+# matters. A browser's connection stays open between two polls; at uvicorn's
+# 5 s the slower polls had to connect again nearly every time.
+SERVER_OPTIONS = {"log_level": "info", "access_log": False, "timeout_keep_alive": 75}
 
 
 def main() -> None:
@@ -366,7 +358,7 @@ def main() -> None:
         "app.main:app",
         host=cfg.server.host,
         port=cfg.server.port,
-        log_level="info",
+        **SERVER_OPTIONS,
     )
 
 

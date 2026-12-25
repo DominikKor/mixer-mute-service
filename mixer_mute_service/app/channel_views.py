@@ -235,7 +235,7 @@ async def list_channel_views(request: Request):
     store = _store(request)
     if store is None:
         return _unavailable()
-    return {"revision": store.revision, "views": await store.listing(request.app.state.cfg.valid_channels())}
+    return JSONResponse({"revision": store.revision, "views": await store.listing(request.app.state.cfg.valid_channels())})
 
 
 @router.post("/channel-views")
