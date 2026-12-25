@@ -279,6 +279,55 @@ class WriteTests(unittest.IsolatedAsyncioTestCase):
         self.assertFalse([f for f in jsonstore._behind.values() if not f.done()])
 
 
+class SaveTests(unittest.IsolatedAsyncioTestCase):
+    async def test_no_store_holds_up_the_event_loop_while_it_saves(self):
+        from app.camera_streams import CameraStreamStore
+        from app.channel_views import ChannelViewStore
+        from app.companion_buttons import COMPANION_BUTTONS, CompanionButtonStore
+        from app.group_presets import GroupPresetStore
+        from app.lights import LightSceneStore
+        from app.names import NameStore
+        from app.power_control import PowerControlStore
+        from app.program_items import ProgramItemStore
+        from app.program_pdf import ProgramPdfStore
+        from app.shortcuts import ShortcutStore
+        from app.target_pcs import DEFAULT_PCS, TargetPcStore
+        with tempfile.TemporaryDirectory() as name:
+            folder = Path(name)
+            stage = {"zones": {"left": 90}, "warm": 1, "cold": 2}
+            saves = {
+                "cameras": CameraStreamStore(folder / "cameras.json").add("Cam", "rtsp://10.255.0.1/x"),
+                "views": ChannelViewStore(folder / "views.json").create("A", [1], {1, 2}),
+                "buttons": CompanionButtonStore(folder / "buttons.json", COMPANION_BUTTONS).create_category("Neu"),
+                "presets": GroupPresetStore(folder / "presets.json").set("Band", 1, description="x"),
+                "scenes": LightSceneStore(folder / "scenes.json").save({"name": "A", "stage": stage}),
+                "names": NameStore(folder / "names.json").set("power-target", "beamer", "Leinwand"),
+                "power": PowerControlStore(folder / "power.json").set([], True, set()),
+                "program": ProgramItemStore(folder / "program.json").create({"title": "A", "time": "10:00"}),
+                "pdf": ProgramPdfStore(folder / "pdf.json").save({"points": [1]}),
+                "shortcuts": ShortcutStore(folder / "shortcuts.json").create({"title": "A"}),
+                "pcs": TargetPcStore(folder / "pcs.json").set([dict(pc) for pc in DEFAULT_PCS]),
+            }
+            for store, save in saves.items():
+                gaps, running = [], True
+
+                async def beat():
+                    last = time.monotonic()
+                    while running:
+                        await asyncio.sleep(0.005)
+                        now = time.monotonic()
+                        gaps.append(now - last)
+                        last = now
+                with self.subTest(store=store), patch.object(jsonstore.os, "fsync", lambda _fd: time.sleep(0.3)):
+                    task = asyncio.create_task(beat())
+                    await asyncio.sleep(0)
+                    await save
+                    running = False
+                    await task
+                    self.assertLess(max(gaps), 0.2)
+                    self.assertTrue((folder / f"{store}.json").exists(), "saved when the call returns")
+
+
 class PoolTests(unittest.IsolatedAsyncioTestCase):
     async def test_a_kind_of_device_that_hangs_delays_no_other(self):
         release = threading.Event()

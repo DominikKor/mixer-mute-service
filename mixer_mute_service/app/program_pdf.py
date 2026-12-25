@@ -33,7 +33,7 @@ from urllib.request import HTTPCookieProcessor, HTTPRedirectHandler, ProxyHandle
 
 from fastapi import APIRouter, Request
 
-from .jsonstore import read_json, write_json_atomic
+from .jsonstore import read_json, write_json_async
 from .responses import fail
 
 router = APIRouter()
@@ -426,7 +426,7 @@ class ProgramPdfStore:
     async def save(self, ablauf: dict) -> None:
         async with self._lock:
             self._last = dict(ablauf)
-            write_json_atomic(self._path, self._last, ensure_ascii=False)
+            await write_json_async(self._path, self._last, ensure_ascii=False)
 
 
 # ---- HTTP ------------------------------------------------------------------------

@@ -13,7 +13,7 @@ import logging
 from pathlib import Path
 from typing import Dict
 
-from .jsonstore import read_json, write_json_atomic
+from .jsonstore import read_json, write_json_async
 from .native_controls import ARTNET_ZONES, SHELLY_HOSTS
 
 log = logging.getLogger("mixer.names")
@@ -78,5 +78,5 @@ class NameStore:
                 names[item_id] = name
             else:
                 names.pop(item_id, None)
-            write_json_atomic(self._path, self._names, ensure_ascii=False)
+            await write_json_async(self._path, self._names, ensure_ascii=False)
             return name

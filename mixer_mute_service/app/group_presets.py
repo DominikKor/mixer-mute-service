@@ -20,7 +20,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import Dict, Iterable, Optional
 
-from .jsonstore import read_json, write_json_atomic
+from .jsonstore import read_json, write_json_async
 from .protocol import fader_hex_to_value
 
 MAX_DESCRIPTION = 200
@@ -60,9 +60,9 @@ class GroupPresetStore:
             if cleaned:
                 self._presets[group] = cleaned
 
-    def _commit(self, presets: Dict[str, Dict[str, dict]]) -> None:
+    async def _commit(self, presets: Dict[str, Dict[str, dict]]) -> None:
         """Write first, then switch: a failed write leaves memory unchanged."""
-        write_json_atomic(self._path, presets, ensure_ascii=False)
+        await write_json_async(self._path, presets, ensure_ascii=False)
         self._presets = presets
 
     async def view(self, groups: Dict[str, Iterable[int]]) -> Dict[str, Dict[str, dict]]:
@@ -94,7 +94,7 @@ class GroupPresetStore:
                 entry["set_at"] = int(time.time() * 1000)
             if description is not ...:
                 entry["description"] = description
-            self._commit(presets)
+            await self._commit(presets)
             return dict(entry)
 
     async def set_faders(self, group: str, fader_hex: Dict[str, str]) -> None:
@@ -108,18 +108,18 @@ class GroupPresetStore:
                     continue
                 entry = entries.setdefault(str(channel), {"fader_hex": None, "description": "", "set_at": None})
                 entry.update({"fader_hex": value, "set_at": now})
-            self._commit(presets)
+            await self._commit(presets)
 
     async def rename_group(self, old: str, new: str) -> bool:
         async with self._lock:
             if old not in self._presets:
                 return False
-            self._commit({(new if k == old else k): v for k, v in self._presets.items()})
+            await self._commit({(new if k == old else k): v for k, v in self._presets.items()})
             return True
 
     async def delete_group(self, group: str) -> bool:
         async with self._lock:
             if group not in self._presets:
                 return False
-            self._commit({k: v for k, v in self._presets.items() if k != group})
+            await self._commit({k: v for k, v in self._presets.items() if k != group})
             return True

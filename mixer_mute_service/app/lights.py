@@ -29,7 +29,7 @@ from typing import List, Optional, Tuple
 
 from fastapi import Request
 
-from .jsonstore import read_json, write_json_atomic
+from .jsonstore import read_json, write_json_atomic, write_json_async
 from .native_controls import (
     ARTNET_ZONES,
     FIXTURE_KEYS,
@@ -175,6 +175,10 @@ class LightSceneStore:
     def _persist(self) -> None:
         write_json_atomic(self._path, self._scenes, ensure_ascii=False)
 
+    async def _save(self) -> None:
+        """_persist, off the event loop (the caller holds the lock)."""
+        await write_json_async(self._path, self._scenes, ensure_ascii=False)
+
     def _duplicate_names(self) -> List[Tuple[str, int]]:
         """[(name, how many scenes have it)]: names are unique when saved, but an older file may not be."""
         counts: dict = {}
@@ -212,7 +216,7 @@ class LightSceneStore:
                 scene["id"] = scene_id
                 target.clear()
                 target.update(scene)
-                self._persist()
+                await self._save()
                 return deepcopy(scene)
             existing = next((s for s in self._scenes if _name_key(s["name"]) == _name_key(scene["name"])), None)
             if existing and not replace:
@@ -224,7 +228,7 @@ class LightSceneStore:
                 if len(self._scenes) >= MAX_SCENES:
                     raise SceneError(f"at most {MAX_SCENES} scenes")
                 self._scenes.append(scene)
-            self._persist()
+            await self._save()
             return deepcopy(scene)
 
     async def rename(self, scene_id: str, name) -> dict:
@@ -237,7 +241,7 @@ class LightSceneStore:
             if any(s is not scene and _name_key(s["name"]) == _name_key(new) for s in self._scenes):
                 raise FileExistsError(new)
             scene["name"] = new
-            self._persist()
+            await self._save()
             return deepcopy(scene)
 
     async def reorder(self, ids) -> List[dict]:
@@ -247,7 +251,7 @@ class LightSceneStore:
             if not isinstance(ids, list) or sorted(map(str, ids)) != sorted(by_id) or len(set(ids)) != len(ids):
                 raise ValueError("order must name every light scene once")
             self._scenes = [by_id[i] for i in ids]
-            self._persist()
+            await self._save()
             return deepcopy(self._scenes)
 
     async def delete(self, scene_id: str) -> bool:
@@ -256,7 +260,7 @@ class LightSceneStore:
             self._scenes = [s for s in self._scenes if s["id"] != scene_id]
             if len(self._scenes) == before:
                 return False
-            self._persist()
+            await self._save()
             return True
 
 

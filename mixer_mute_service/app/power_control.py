@@ -6,7 +6,7 @@ import asyncio
 import ipaddress
 from pathlib import Path
 
-from .jsonstore import read_json, write_json_atomic
+from .jsonstore import read_json, write_json_async
 
 
 class PowerControlStore:
@@ -35,7 +35,7 @@ class PowerControlStore:
             if moved == self._targets:
                 return False
             self._targets = moved
-            write_json_atomic(self._path, {"targets": sorted(self._targets), "beamer": self._beamer})
+            await write_json_async(self._path, {"targets": sorted(self._targets), "beamer": self._beamer})
             return True
 
     async def get(self, available_targets: set[str]) -> dict:
@@ -53,5 +53,5 @@ class PowerControlStore:
         async with self._lock:
             self._targets = set(targets)
             self._beamer = beamer
-            write_json_atomic(self._path, {"targets": sorted(self._targets), "beamer": self._beamer})
+            await write_json_async(self._path, {"targets": sorted(self._targets), "beamer": self._beamer})
             return {"targets": sorted(self._targets), "beamer": self._beamer}
