@@ -12,7 +12,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import List, Optional
 
-from .jsonstore import CorruptJSONError, read_json, write_json_atomic
+from .jsonstore import CorruptJSONError, read_json, write_json_atomic, write_json_async
 from .program_items import _ACTION_FIELDS, ProgramItemError, retired_group_faders, validated_actions
 from .target_pcs import retarget_file_action, retarget_steps
 
@@ -70,6 +70,10 @@ class ShortcutStore:
     def _persist(self) -> None:
         write_json_atomic(self._path, self._items, ensure_ascii=False)
 
+    async def _save(self) -> None:
+        """_persist, off the event loop (the caller holds the lock)."""
+        await write_json_async(self._path, self._items, ensure_ascii=False)
+
     def _index(self, shortcut_id: str) -> Optional[int]:
         return next((i for i, entry in enumerate(self._items) if entry["id"] == shortcut_id), None)
 
@@ -90,7 +94,7 @@ class ShortcutStore:
             item = {"id": uuid.uuid4().hex, **fields}
             index = self._index(after) if after else None
             self._items.insert(len(self._items) if index is None else index + 1, item)
-            self._persist()
+            await self._save()
             return deepcopy(item)
 
     async def update(self, shortcut_id: str, data: dict) -> Optional[dict]:
@@ -100,7 +104,7 @@ class ShortcutStore:
             if index is None:
                 return None
             self._items[index] = {"id": shortcut_id, **fields}
-            self._persist()
+            await self._save()
             return deepcopy(self._items[index])
 
     async def duplicate(self, shortcut_id: str) -> Optional[dict]:
@@ -117,7 +121,7 @@ class ShortcutStore:
             if index is None:
                 return False
             del self._items[index]
-            self._persist()
+            await self._save()
             return True
 
     async def rename_group(self, old: str, new: str) -> int:
@@ -128,7 +132,7 @@ class ShortcutStore:
                     item["group"] = new
                     changed += 1
             if changed:
-                self._persist()
+                await self._save()
             return changed
 
     async def map_rows(self, change) -> int:
@@ -136,7 +140,7 @@ class ShortcutStore:
         async with self._lock:
             changed = sum(1 for item in self._items if change(item, f"shortcut {item.get('title')!r}"))
             if changed:
-                self._persist()
+                await self._save()
             return changed
 
     async def retarget_files(self, moves: dict) -> int:
@@ -150,5 +154,5 @@ class ShortcutStore:
                         changed += 1
                 changed += retarget_steps(item, moves)
             if changed:
-                self._persist()
+                await self._save()
             return changed

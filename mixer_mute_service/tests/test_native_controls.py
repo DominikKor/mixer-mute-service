@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
+from app.jsonstore import flush_writes
 from app.native_controls import NativeControlError, NativeControlService
 
 
@@ -12,6 +13,7 @@ class NativeControlTests(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp_dir.cleanup)
+        self.addCleanup(flush_writes)   # the state is written in the background
         self.state_path = Path(self.temp_dir.name) / "native-state.json"
         self.controls = NativeControlService(self.state_path)
 
@@ -266,6 +268,7 @@ class NativeControlTests(unittest.IsolatedAsyncioTestCase):
         await self.controls.press({"type": "artnet-start-adjust", "delta": 50})
         await self.controls.press({"type": "artnet-setting-adjust", "setting": "fade_ms", "delta": -5000})
 
+        flush_writes()
         stored = json.loads(self.state_path.read_text(encoding="utf-8"))
         self.assertEqual(stored["levels"]["start"], 255)
         self.assertEqual(stored["levels"]["fade_ms"], 0)

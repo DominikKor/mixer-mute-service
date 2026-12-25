@@ -1419,7 +1419,7 @@ function updateProgramCue() {
   put($("program-go-sub"), "textContent", said.sub);
   put($("program-go-sub"), "hidden", !said.sub);
   putAttr(go, "aria-label", said.sub ? `Weiter: ${said.title}` : "Weiter");
-  put(go, "disabled", weiter.step === "end" || PROGRAM_BUSY.size > 0);
+  put(go, "disabled", weiter.step === "end" || (PROGRAM_BUSY.size > 0 && !programSongStep(weiter)));
   const back = programZurueck();
   const backSaid = programZurueckText(back, PROGRAM_ITEMS.find(item => item.id === back.back_id));
   const backKey = $("program-back-btn");
@@ -1428,7 +1428,7 @@ function updateProgramCue() {
   put($("program-back-sub"), "hidden", !backSaid.sub);
   put(backKey, "title", backSaid.title);
   putAttr(backKey, "aria-label", backSaid.sub ? `Zurück: ${backSaid.title}` : "Zurück");
-  put(backKey, "disabled", back.step === "none" || PROGRAM_BUSY.size > 0);
+  put(backKey, "disabled", back.step === "none" || (PROGRAM_BUSY.size > 0 && !programSongStep(back)));
   if (["slide", "blank", "page", "hide"].includes(weiter.step)) {
     put($("program-cue-label"), "textContent", said.label);
     put($("program-cue-title"), "textContent", said.text);
@@ -1758,6 +1758,15 @@ function programPlayToast(result) {
   }
 }
 
+const PROGRAM_STARTING_POLL_MS = 700;
+async function programStartingState() {
+  const [status] = await Promise.all([api("GET", "/program/status"), refreshSongLive()]);
+  if (!status.ok || !status.data || !PROGRAM_BUSY.size || status.data.current_id === PROGRAM_STATUS.current_id) return;
+  setProgramStatus(status.data);   // the camera's outcome is in the start's own answer
+  renderProgramItems();
+  renderSongLive();
+}
+
 async function startProgram(key, path, button) {
   if (PROGRAM_BUSY.has(key)) return;
   PROGRAM_BUSY.add(key);
@@ -1768,7 +1777,9 @@ async function startProgram(key, path, button) {
     renderSongDock();   // its Weiter and back key are these keys
     SONG_LIVE_STEPS++;   // a song poll sent before this press is old
   }
-  let quiet = false;   // a song step or Zurück's choice: no row started
+  // A row that takes long to start: what already runs (its song) is shown meanwhile.
+  const watch = setInterval(programStartingState, PROGRAM_STARTING_POLL_MS);
+  let quiet = false;   // a Bible step or Zurück's choice: no row started
   try {
     // Weiter / Zurück name what they mean (the row, or the song's slide): if
     // another device (or a double tap) already did it, the service refuses
@@ -1777,7 +1788,7 @@ async function startProgram(key, path, button) {
       ? { expected_step: programWeiter().key, ...(PROGRAM_STATUS.next_id ? { expected_next_id: PROGRAM_STATUS.next_id } : {}) }
       : key === "back" ? { expected_step: programZurueck().key } : undefined;
     const result = await api("POST", path, body, { timeout: 30000 });
-    quiet = step && programWeiterSongAnswer(result);
+    quiet = step && programBibleAnswer(result);
     if (!quiet && key === "back") {
       programBackAnswer(result);
       quiet = true;
@@ -1789,6 +1800,7 @@ async function startProgram(key, path, button) {
       await refreshSongLive();
     }
   } finally {
+    clearInterval(watch);
     PROGRAM_BUSY.delete(key);
     button.disabled = false;
     updateProgramCue();
@@ -1871,7 +1883,23 @@ function programWeiterText(weiter, slides, nextItem) {
   return { label: "Programm", text: "Ende – alle Punkte gestartet", sub: "", title: "Kein weiterer Programmpunkt" };
 }
 
+// A step in the running row's song: shown at once and sent by songAction,
+// also while a row is still starting.
+function programSongStep(state) { return state.key.startsWith("song:"); }
+
+// Quick presses through a song end at its black screen: the next row (mutes,
+// light, cameras) needs a press of its own, not one that was already on its way.
+const PROGRAM_ROW_GUARD_MS = 400;
+function programRowTooSoon() {
+  if (!songStepsPending() && performance.now() - SONG_QUEUE.at >= PROGRAM_ROW_GUARD_MS) return false;
+  toast("Das Lied ist zu Ende – nochmal Weiter startet den nächsten Punkt", "info");
+  return true;
+}
+
 function programWeiterGo() {
+  const weiter = programWeiter();
+  if (programSongStep(weiter)) return songAction("/program/next", { expected_step: weiter.key });
+  if (weiter.step === "row" && programRowTooSoon()) return undefined;
   return startProgram("next", "/program/next", $("program-go-btn"));
 }
 
@@ -1936,6 +1964,8 @@ function programZurueckText(back, backItem) {
 }
 
 function programZurueckGo() {
+  const back = programZurueck();
+  if (programSongStep(back)) return songAction("/program/back", { expected_step: back.key });
   return startProgram("back", "/program/back", $("program-back-btn"));
 }
 
@@ -1953,43 +1983,18 @@ function programBackAnswer(result) {
   }
 }
 
-// A song step's answer (POST /program/next in the song): the song's live
-// state, as songAction takes it; true if it was one (no row started).
-function programWeiterSongAnswer(result) {
+// A Bible step's answer (page, Ausblenden, Zurück on the first page): its live
+// state, as the Bibel section takes it; true if it was one (no row started).
+// Steps in the song go through songAction (js/songs.js).
+function programBibleAnswer(result) {
   const data = result.data || {};
-  // A Bible step (page, Ausblenden, Zurück on its first page): its live
-  // state, as the Bibel section takes it.
-  if (data.bible && (data.weiter_step || data.zurueck_step)) {
-    if (data.bible && typeof applyBibleLive === "function") applyBibleLive(data.bible);
-    const problems = [data.reason, data.warning, ...(data.screen_failures || [])].filter(Boolean);
-    if (!result.ok || data.ok === false) toast(`Bibeltext: ${problems.join("; ") || "HTTP " + result.status}`, false);
-    else if (problems.length) toast(`Bibeltext: ${problems.join("; ")}`, false);
-    else if (data.hint) toast(data.hint, "info");   // Zurück on its first page: it stays
-    return true;
-  }
-  if (result.ok && (data.weiter_step || (data.zurueck_step && data.zurueck_step !== "row"))) {
-    SONG_LIVE = data;
-    SONG_LIVE_STEPS++;
-    noteSongScreensFailed(data);
-    if (data.hint) toast(data.hint, "info");   // Zurück on the first slide: it stays
-    renderSongLive();
-    return true;
-  }
-  if (!result.ok && Array.isArray(data.screens) && !data.program_item_id) {
-    // No screen took the slide: said like the song keys say it. When none
-    // answers, the reason says the next Weiter starts the next row.
-    const screens = songScreensFailedText(data.screens);
-    toast(`Lied: ${data.reason || "HTTP " + result.status}${screens && screens !== data.reason ? " (" + screens + ")" : ""}`, false);
-    if ((data.weiter_step || data.zurueck_step) && "song_id" in data) {
-      SONG_LIVE = { ...data, song: data.song || SONG_LIVE.song };
-      SONG_LIVE_STEPS++;
-      renderSongLive();
-    } else {
-      refreshSongLive();
-    }
-    return true;
-  }
-  return false;
+  if (!data.bible || !(data.weiter_step || data.zurueck_step)) return false;
+  if (typeof applyBibleLive === "function") applyBibleLive(data.bible);
+  const problems = [data.reason, data.warning, ...(data.screen_failures || [])].filter(Boolean);
+  if (!result.ok || data.ok === false) toast(`Bibeltext: ${problems.join("; ") || "HTTP " + result.status}`, false);
+  else if (problems.length) toast(`Bibeltext: ${problems.join("; ")}`, false);
+  else if (data.hint) toast(data.hint, "info");   // Zurück on its first page: it stays
+  return true;
 }
 
 function playProgramItem(itemId, button) {

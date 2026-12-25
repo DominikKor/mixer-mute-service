@@ -15,7 +15,7 @@ from .bible import BibleError, parse as parse_references
 from .camera_program import CAMERAS, DEFAULT_WAIT_SECONDS, MAX_WAIT_SECONDS, MIN_WAIT_SECONDS
 from .file_actions import file_action_error, is_file_action
 from .row_files import MAX_STEPS, STEP_SONG, is_via, step_error, via_error
-from .jsonstore import read_json, write_json_atomic
+from .jsonstore import read_json, write_json_async, write_json_atomic, write_json_behind
 from .target_pcs import retarget_file_action, retarget_steps
 
 log = logging.getLogger("mixer.program")
@@ -354,6 +354,10 @@ class ProgramItemStore:
     def _persist(self) -> None:
         write_json_atomic(self._path, self._items, ensure_ascii=False)
 
+    async def _save(self) -> None:
+        """_persist while the event loop goes on; the caller holds the lock."""
+        await write_json_async(self._path, self._items, ensure_ascii=False)
+
     @staticmethod
     def _validated_fields(data: dict) -> dict:
         scheduled_time = str(data.get("time", "")).strip()
@@ -372,9 +376,11 @@ class ProgramItemStore:
         # (a duplicate sits right after its original).
         return sorted(self._items, key=lambda item: item["time"])
 
+    # Reading takes no lock: a change is complete in memory before it waits
+    # for the disk, and a page must not wait for that.
+
     async def list(self) -> List[dict]:
-        async with self._lock:
-            return deepcopy(self._ordered())
+        return deepcopy(self._ordered())
 
     async def status(self, now: Optional[datetime] = None) -> dict:
         """Which row ran last today ("current") and which comes next.
@@ -384,41 +390,40 @@ class ProgramItemStore:
         skipped: "next" is the first visible row after the current one.
         """
         today = (now or datetime.now().astimezone()).date().isoformat()
-        async with self._lock:
-            ordered = self._ordered()
-            played = [
-                (item["last_played_at"], self._play_seq.get(item["id"], 0), index) for index, item in enumerate(ordered)
-                if isinstance(item.get("last_played_at"), str) and item["last_played_at"].startswith(today)
-            ]
-            current = max(played)[2] if played else None
-            following = 0 if current is None else current + 1
-            upcoming = (item for item in ordered[following:] if not item.get("hidden"))
-            next_item = next(upcoming, None)
-            chosen = self._chosen_index(ordered)
-            if chosen is not None:
-                next_item = ordered[chosen]
-            # What Zurück would choose: the visible row before the chosen one
-            # (before the current one while nothing is chosen).
-            base = chosen if chosen is not None else current
-            back_item = (next((item for item in reversed(ordered[:base]) if not item.get("hidden")), None)
-                         if base is not None else None)
-            current_item = ordered[current] if current is not None else None
-            live_seconds = None
-            if current_item is not None:
-                try:
-                    current_time = now or datetime.now().astimezone()
-                    played_at = datetime.fromisoformat(current_item["last_played_at"])
-                    live_seconds = max(0, int((current_time - played_at).total_seconds()))
-                except (KeyError, TypeError, ValueError):
-                    live_seconds = None
-            return {
-                "current_id": None if current is None else ordered[current]["id"],
-                "next_id": None if next_item is None else next_item["id"],
-                # Zurück chose "next" (it is not simply the row after the current one).
-                "next_chosen": chosen is not None,
-                "back_id": None if back_item is None else back_item["id"],
-                "live_seconds": live_seconds,
-            }
+        ordered = self._ordered()
+        played = [
+            (item["last_played_at"], self._play_seq.get(item["id"], 0), index) for index, item in enumerate(ordered)
+            if isinstance(item.get("last_played_at"), str) and item["last_played_at"].startswith(today)
+        ]
+        current = max(played)[2] if played else None
+        following = 0 if current is None else current + 1
+        upcoming = (item for item in ordered[following:] if not item.get("hidden"))
+        next_item = next(upcoming, None)
+        chosen = self._chosen_index(ordered)
+        if chosen is not None:
+            next_item = ordered[chosen]
+        # What Zurück would choose: the visible row before the chosen one
+        # (before the current one while nothing is chosen).
+        base = chosen if chosen is not None else current
+        back_item = (next((item for item in reversed(ordered[:base]) if not item.get("hidden")), None)
+                     if base is not None else None)
+        current_item = ordered[current] if current is not None else None
+        live_seconds = None
+        if current_item is not None:
+            try:
+                current_time = now or datetime.now().astimezone()
+                played_at = datetime.fromisoformat(current_item["last_played_at"])
+                live_seconds = max(0, int((current_time - played_at).total_seconds()))
+            except (KeyError, TypeError, ValueError):
+                live_seconds = None
+        return {
+            "current_id": None if current is None else ordered[current]["id"],
+            "next_id": None if next_item is None else next_item["id"],
+            # Zurück chose "next" (it is not simply the row after the current one).
+            "next_chosen": chosen is not None,
+            "back_id": None if back_item is None else back_item["id"],
+            "live_seconds": live_seconds,
+        }
 
     def _chosen_index(self, ordered: List[dict]) -> Optional[int]:
         """The index of the row Zurück chose, while it is there and visible."""
@@ -433,9 +438,7 @@ class ProgramItemStore:
             self._chosen_next = item_id
 
     async def get(self, item_id: str) -> Optional[dict]:
-        async with self._lock:
-            item = next((entry for entry in self._items if entry["id"] == item_id), None)
-            return deepcopy(item)
+        return deepcopy(next((entry for entry in self._items if entry["id"] == item_id), None))
 
     async def create(self, data: dict) -> dict:
         fields = self._validated_fields(data)
@@ -448,7 +451,7 @@ class ProgramItemStore:
                 "hidden": False,
             }
             self._items.append(item)
-            self._persist()
+            await self._save()
             return deepcopy(item)
 
     async def update(self, item_id: str, data: dict) -> Optional[dict]:
@@ -458,7 +461,7 @@ class ProgramItemStore:
             if item is None:
                 return None
             item.update(fields)
-            self._persist()
+            await self._save()
             return deepcopy(item)
 
     async def duplicate(self, item_id: str) -> Optional[dict]:
@@ -474,7 +477,7 @@ class ProgramItemStore:
                 "last_played_at": None,
             }
             self._items.insert(index + 1, item)
-            self._persist()
+            await self._save()
             return deepcopy(item)
 
     async def replace_all(self, rows: List[dict], preserve_hidden: bool = False) -> List[dict]:
@@ -491,7 +494,7 @@ class ProgramItemStore:
                 }
                 for source, validated in zip(rows, fields)
             ]
-            self._persist()
+            await self._save()
             return deepcopy(self._ordered())
 
     async def update_from_order(self, rows: List[dict]) -> List[dict]:
@@ -534,7 +537,7 @@ class ProgramItemStore:
                     previous = item["id"]
                 else:
                     previous = row["id"]
-            self._persist()
+            await self._save()
             return deepcopy(self._ordered())
 
     async def set_hidden(self, item_id: str, hidden: bool) -> Optional[dict]:
@@ -545,7 +548,7 @@ class ProgramItemStore:
                 return None
             if item.get("hidden") is not hidden:
                 item["hidden"] = hidden
-                self._persist()
+                await self._save()
             return deepcopy(item)
 
     async def reset_played(self) -> int:
@@ -560,7 +563,7 @@ class ProgramItemStore:
                     item["last_delay_seconds"] = None
                     count += 1
             if count:
-                self._persist()
+                await self._save()
             return count
 
     async def rename_group(self, old: str, new: str) -> int:
@@ -571,7 +574,7 @@ class ProgramItemStore:
                     item["group"] = new
                     changed += 1
             if changed:
-                self._persist()
+                await self._save()
             return changed
 
     async def map_rows(self, change) -> int:
@@ -581,7 +584,7 @@ class ProgramItemStore:
         async with self._lock:
             changed = sum(1 for item in self._items if change(item, f"row {item['time']} {item['title']!r}"))
             if changed:
-                self._persist()
+                await self._save()
             return changed
 
     async def retarget_files(self, moves: dict) -> int:
@@ -596,7 +599,7 @@ class ProgramItemStore:
                         changed += 1
                 changed += retarget_steps(item, moves)
             if changed:
-                self._persist()
+                await self._save()
             return changed
 
     async def delete(self, item_id: str) -> bool:
@@ -605,7 +608,7 @@ class ProgramItemStore:
             self._items = [entry for entry in self._items if entry["id"] != item_id]
             if len(self._items) == original:
                 return False
-            self._persist()
+            await self._save()
             return True
 
     def _run_anchor(self, now: datetime, skip_id: str) -> Optional[datetime]:
@@ -636,5 +639,6 @@ class ProgramItemStore:
             item["last_played_at"] = now.isoformat(timespec="seconds")
             self._play_seq[item_id] = max(self._play_seq.values(), default=0) + 1
             self._chosen_next = None   # a start ends what Zurück chose
-            self._persist()
+            # Not waited for: the row's steps must not wait for the disk.
+            write_json_behind(self._path, self._items, "the row's start time", ensure_ascii=False)
             return deepcopy(item)

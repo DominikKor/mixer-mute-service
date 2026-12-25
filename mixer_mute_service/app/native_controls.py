@@ -11,7 +11,6 @@ import socket
 import struct
 import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from pathlib import Path
 from typing import Callable, Optional
@@ -19,8 +18,9 @@ from urllib.error import URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+from . import pools
 from .bible import service as bible_service
-from .jsonstore import read_json, write_json_atomic
+from .jsonstore import read_json, write_json_behind
 from .obs_client import ObsClient, ObsError
 
 log = logging.getLogger("mixer.native_controls")
@@ -160,7 +160,7 @@ def _shelly_connect(host: str, attempts: int) -> http.client.HTTPConnection:
 # delays a room light question or switch. Room for one question and one
 # switch per circuit at the same time; the CircuitCache keeps questions to
 # one per Shelly.
-_SHELLY_POOL = ThreadPoolExecutor(max_workers=2 * len(SHELLY_HOSTS), thread_name_prefix="shelly")
+_SHELLY_POOL = pools.pool("shelly", 2 * len(SHELLY_HOSTS))
 
 
 async def _shelly_call(host: str, method: str, params: dict) -> dict:
@@ -572,18 +572,22 @@ class NativeControlService:
         return fixtures
 
     def _persist_state(self) -> None:
-        # A hardware command may already have run; a full disk must not turn
-        # a successful press into an error.
-        try:
-            write_json_atomic(self._state_path, {
-                "dmx": self._dmx,
-                "stage_active": self._stage_active,
-                "fixtures": self._fixtures,
-                "levels": self._levels,
-                "beamer_hidden": self._beamer_hidden,
-            })
-        except OSError as exc:
-            log.warning("Could not save light state to %s: %s", self._state_path, exc)
+        # In the background: a slider saves many times a second, and the disk
+        # must not hold up a light. A full disk is only logged; it must not
+        # turn a successful press into an error.
+        write_json_behind(self._state_path, {
+            "dmx": self._dmx,
+            "stage_active": self._stage_active,
+            "fixtures": self._fixtures,
+            "levels": self._levels,
+            "beamer_hidden": self._beamer_hidden,
+        }, "light state")
+
+    def beamer_view(self) -> tuple:
+        """(hidden, frozen) as known now, for the pages: not waiting for a
+        command under way (the beamer may take seconds to answer). Whoever
+        decides something by it asks the two getters below, which do."""
+        return self._beamer_hidden, self._beamer_frozen
 
     async def get_beamer_state(self) -> Optional[bool]:
         async with self._beamer_lock:
@@ -598,7 +602,7 @@ class NativeControlService:
             return {"ok": True, "hidden": hidden}
 
     async def _toggle_beamer(self) -> None:
-        await asyncio.to_thread(_post_beamer_form, *BEAMER_COMMAND_FORMS["avmute"])
+        await pools.run("beamer", _post_beamer_form, *BEAMER_COMMAND_FORMS["avmute"])
 
     async def _beamer_command(self, command: str) -> dict:
         form = BEAMER_COMMAND_FORMS.get(command)
@@ -608,7 +612,7 @@ class NativeControlService:
             # A raw toggle: keep the known hide state in step with it.
             async with self._beamer_lock:
                 if self._beamer_hidden is None:
-                    await asyncio.to_thread(_post_beamer_form, *form)
+                    await pools.run("beamer", _post_beamer_form, *form)
                 else:
                     await self._set_beamer_mode_locked(not self._beamer_hidden)
             return {"ok": True, "command": command}
@@ -624,20 +628,20 @@ class NativeControlService:
             # meanwhile runs before or after, never in between. A failed
             # command leaves the state as it was.
             async with self._beamer_lock:
-                await asyncio.to_thread(_post_beamer_form, *form)
+                await pools.run("beamer", _post_beamer_form, *form)
                 self._beamer_frozen = False
                 if self._beamer_hidden is not False:
                     self._beamer_hidden = False
                     self._persist_state()
             return {"ok": True, "command": command, "hidden": False}
-        await asyncio.to_thread(_post_beamer_form, *form)
+        await pools.run("beamer", _post_beamer_form, *form)
         return {"ok": True, "command": command}
 
     async def _send_freeze_locked(self) -> None:
         """Send Freeze (a toggle) and flip the known state. The caller holds
         ``self._beamer_lock``."""
         try:
-            await asyncio.to_thread(_post_beamer_form, *BEAMER_COMMAND_FORMS["freeze"])
+            await pools.run("beamer", _post_beamer_form, *BEAMER_COMMAND_FORMS["freeze"])
         except NativeControlError as exc:
             if exc.maybe_sent:
                 self._beamer_frozen = None
@@ -754,7 +758,7 @@ class NativeControlService:
         turns, so frames leave in the order they were made."""
         async with self._send_lock:
             try:
-                await asyncio.to_thread(_send_artnet_frame, ARTNET_HOST, ARTNET_UNIVERSE, frame)
+                await pools.run("stage", _send_artnet_frame, ARTNET_HOST, ARTNET_UNIVERSE, frame)
             finally:
                 # Also after a failure: the keepalive retries a second later,
                 # not in a tight loop.
@@ -943,7 +947,7 @@ class NativeControlService:
         """The camera stores its current position as this preset number
         (overwriting what was there). Raises NativeControlError."""
         target, payload = _visca_preset(camera, preset, VISCA_PRESET_SET)
-        await asyncio.to_thread(_visca_tcp, *target, payload)  # raises NativeControlError
+        await pools.run("cameras", _visca_tcp, *target, payload)  # raises NativeControlError
         return {"ok": True}
 
     async def press(self, action: dict) -> dict:
@@ -1046,7 +1050,7 @@ class NativeControlService:
 
         if action_type == "visca-preset":
             target, payload = _visca_preset(action.get("camera"), action.get("preset"), VISCA_PRESET_RECALL)
-            await asyncio.to_thread(_visca_tcp, *target, payload)
+            await pools.run("cameras", _visca_tcp, *target, payload)
             return {"ok": True}
 
         if action_type == "visca-zoom":
@@ -1054,7 +1058,7 @@ class NativeControlService:
             zoom = {"in": 0x20, "out": 0x30, "stop": 0x00}.get(action.get("direction"))
             if target is None or zoom is None:
                 raise NativeControlError("invalid VISCA zoom action")
-            await asyncio.to_thread(_visca_tcp, *target, bytes((0x81, 0x01, 0x04, 0x07, zoom, 0xFF)))
+            await pools.run("cameras", _visca_tcp, *target, bytes((0x81, 0x01, 0x04, 0x07, zoom, 0xFF)))
             return {"ok": True}
 
         if action_type in {"obs-scene", "obs-live", "obs-source-toggle"}:
@@ -1062,21 +1066,21 @@ class NativeControlService:
             if not isinstance(scene, str) or not scene:
                 raise NativeControlError("invalid OBS scene")
             if scene == "Current Scene":
-                scene = (await asyncio.to_thread(_obs_request, OBS_HOST, OBS_PORT, "GetCurrentProgramScene"))
+                scene = (await pools.run("obs", _obs_request, OBS_HOST, OBS_PORT, "GetCurrentProgramScene"))
                 scene = scene.get("currentProgramSceneName")
             source_scene = action.get("source_scene", scene) if action_type == "obs-live" else scene
             if source_scene == "Current Scene":
-                current = await asyncio.to_thread(_obs_request, OBS_HOST, OBS_PORT, "GetCurrentProgramScene")
+                current = await pools.run("obs", _obs_request, OBS_HOST, OBS_PORT, "GetCurrentProgramScene")
                 source_scene = current.get("currentProgramSceneName")
             if not isinstance(source_scene, str) or not source_scene:
                 raise NativeControlError("invalid OBS source scene")
             source = action.get("source")
             if action_type == "obs-scene":
-                await asyncio.to_thread(_obs_request, OBS_HOST, OBS_PORT, "SetCurrentProgramScene", {"sceneName": scene})
+                await pools.run("obs", _obs_request, OBS_HOST, OBS_PORT, "SetCurrentProgramScene", {"sceneName": scene})
                 return {"ok": True}
             if not isinstance(source, str):
                 raise NativeControlError("invalid OBS source action")
-            data = await asyncio.to_thread(_obs_request, OBS_HOST, OBS_PORT, "GetSceneItemList", {"sceneName": source_scene})
+            data = await pools.run("obs", _obs_request, OBS_HOST, OBS_PORT, "GetSceneItemList", {"sceneName": source_scene})
             items = data.get("sceneItems", [])
             item = next((entry for entry in items if entry.get("sourceName") == source), None)
             if item is None and action_type == "obs-live":
@@ -1086,7 +1090,7 @@ class NativeControlService:
                 # without a "CamN" source, e.g. PC2 or a title).
                 # Visible, though: a renamed source would go unnoticed otherwise.
                 log.warning("OBS: source %s not in scene %s; switched to %s anyway", source, source_scene, scene)
-                await asyncio.to_thread(_obs_request, OBS_HOST, OBS_PORT, "SetCurrentProgramScene", {"sceneName": scene})
+                await pools.run("obs", _obs_request, OBS_HOST, OBS_PORT, "SetCurrentProgramScene", {"sceneName": scene})
                 return {"ok": True, "source_missing": True,
                         "warning": f"OBS-Quelle „{source}“ fehlt in Szene „{source_scene}“ (umbenannt?)"}
             if item is None:
@@ -1095,14 +1099,14 @@ class NativeControlService:
             for hidden_source in action.get("hide_sources", []):
                 other = next((entry for entry in items if entry.get("sourceName") == hidden_source), None)
                 if other:
-                    await asyncio.to_thread(_obs_request, OBS_HOST, OBS_PORT, "SetSceneItemEnabled", {
+                    await pools.run("obs", _obs_request, OBS_HOST, OBS_PORT, "SetSceneItemEnabled", {
                         "sceneName": source_scene, "sceneItemId": other["sceneItemId"], "sceneItemEnabled": False,
                     })
-            await asyncio.to_thread(_obs_request, OBS_HOST, OBS_PORT, "SetSceneItemEnabled", {
+            await pools.run("obs", _obs_request, OBS_HOST, OBS_PORT, "SetSceneItemEnabled", {
                 "sceneName": source_scene, "sceneItemId": item["sceneItemId"], "sceneItemEnabled": visible,
             })
             if action_type == "obs-live":
-                await asyncio.to_thread(_obs_request, OBS_HOST, OBS_PORT, "SetCurrentProgramScene", {"sceneName": scene})
+                await pools.run("obs", _obs_request, OBS_HOST, OBS_PORT, "SetCurrentProgramScene", {"sceneName": scene})
             return {"ok": True}
 
         if action_type == "obs-overlay-toggle":
@@ -1112,13 +1116,13 @@ class NativeControlService:
             # Companion's "Übergang Langsam/Schneller": the transition OBS uses
             # for every switch, a step longer or shorter.
             delta = int(action.get("delta", 0))
-            current = await asyncio.to_thread(_obs_request, OBS_HOST, OBS_PORT, "GetCurrentSceneTransition")
+            current = await pools.run("obs", _obs_request, OBS_HOST, OBS_PORT, "GetCurrentSceneTransition")
             duration = current.get("transitionDuration")
             if current.get("transitionFixed") or not isinstance(duration, (int, float)):
                 raise NativeControlError(f"OBS transition has no duration ({current.get('transitionName')})")
             low, high = OBS_TRANSITION_MS
             duration = max(low, min(high, int(duration) + delta))
-            await asyncio.to_thread(_obs_request, OBS_HOST, OBS_PORT, "SetCurrentSceneTransitionDuration",
+            await pools.run("obs", _obs_request, OBS_HOST, OBS_PORT, "SetCurrentSceneTransitionDuration",
                                     {"transitionDuration": duration})
             return {"ok": True, "duration_ms": duration}
 
@@ -1157,7 +1161,7 @@ class NativeControlService:
         # "@bibel": our Bible overlay, or BibleShow before a translation is
         # installed / when chosen in the Bibel panel (app/bible/service.py).
         source = bible_service.resolve_source(source)
-        program, items = await asyncio.to_thread(overlay_items, source)
+        program, items = await pools.run("obs", overlay_items, source)
         live = items.get(program)
         # "set": show / hide (a program step); without it the key toggles:
         # hidden when it shows on air, or anywhere while the scene on air has none.
@@ -1176,7 +1180,7 @@ class NativeControlService:
         # The scene on air first, so the text is there at once.
         changes = sorted((scene for scene, item in items.items() if bool(item.get("sceneItemEnabled")) != shown),
                          key=lambda scene: scene != program)
-        answers = await asyncio.to_thread(_obs_batch, OBS_HOST, OBS_PORT, [
+        answers = await pools.run("obs", _obs_batch, OBS_HOST, OBS_PORT, [
             ("SetSceneItemEnabled", {"sceneName": scene, "sceneItemId": items[scene]["sceneItemId"],
                                      "sceneItemEnabled": shown}) for scene in changes])
         refused = [scene for scene, answer in zip(changes, answers) if answer is None]

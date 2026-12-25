@@ -15,6 +15,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from app.jsonstore import flush_writes
 from app.program_items import ProgramItemStore, scheduled_occurrence
 
 try:
@@ -85,6 +86,7 @@ class MarkPlayedTest(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.dir.cleanup)
+        self.addCleanup(flush_writes)   # some of it is written in the background
         self.store = ProgramItemStore(Path(self.dir.name) / "program.json")
 
     async def row(self, time_text: str, title: str = "x") -> dict:

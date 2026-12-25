@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from app import native_controls as nc
+from app.jsonstore import flush_writes
 from app.native_controls import NativeControlService
 
 
@@ -41,6 +42,7 @@ class _KeepaliveCase(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp_dir.cleanup)
+        self.addCleanup(flush_writes)   # the state is written in the background
         self.state_path = Path(self.temp_dir.name) / "native-state.json"
         self.sent = Recorder()
         for target, value in (("_send_artnet_frame", self.sent),
@@ -81,6 +83,7 @@ class KeepaliveTests(_KeepaliveCase):
         controls = NativeControlService(self.state_path)
         await controls.set_light_settings({"fade_ms": 0})
         await controls.set_stage({"right": 120})
+        flush_writes()
         self.assertTrue(json.loads(self.state_path.read_text())["stage_active"])
         self.sent.frames.clear()
         patcher = patch.object(nc, "ARTNET_KEEPALIVE_SECONDS", 10.0)  # only "at once" can pass

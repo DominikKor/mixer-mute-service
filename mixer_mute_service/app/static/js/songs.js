@@ -13,7 +13,7 @@ let SONG_SETTINGS = null;
 let SONG_LIBRARY = { loaded_at: null, errors: [] };
 let SONG_LIVE = { song_id: null, slide: 0, blank: false, song: null };
 let SONG_LIVE_FULL = true;   // next poll fetches the song itself (library reloaded)
-let SONG_BUSY = false;
+let SONG_BUSY = false;   // a press whose result only the answer tells is on its way
 // Counts the live states a press brought (songAction, Weiter): a poll sent
 // before one is dropped, or it would put the old slide back for a moment
 // (and Weiter's "expected_step" with it).
@@ -100,7 +100,17 @@ function songBooks(song) {
   return songBookList(song).filter(book => book !== main).map(bookText).filter(Boolean).join(" · ");
 }
 
+// The preview of what the screens show; only drawn when it is another slide.
+function renderSongPreview() {
+  const song = SONG_LIVE.song, preview = $("song-preview");
+  if (!song || !SONG_SETTINGS) return;
+  preview.classList.toggle("blank", !!SONG_LIVE.blank);
+  renderLiveSlide(preview, SONG_LIVE.blank ? { blank: true } : songSlide(song, SONG_LIVE.slide, SONG_SETTINGS), SONG_SETTINGS);
+}
+
+// Runs at every press and again at its answer: writes only what is different.
 function renderSongLive() {
+  renderSongPreview();
   renderSongDock();   // js/song-dock.js: the same keys at the running program row
   updateProgramCue();   // program.js: in the running row's song, Weiter says "Nächste Folie" / "Schwarz"
   renderSongScreens();   // js/song-screens.js: where the lyrics go, which screen failed
@@ -109,16 +119,14 @@ function renderSongLive() {
   const wrap = $("song-live");
   const song = SONG_LIVE.song;
   wrap.classList.toggle("idle", !song);
-  $("song-live-title").textContent = song ? songLabel(song)
-    : SONG_LIVE.blank ? "Bildschirm schwarz" : "Kein Lied auf dem Bildschirm";
-  $("song-live-pos").textContent = song
-    ? (SONG_LIVE.blank ? "Schwarz" : `${SONG_LIVE.slide + 1} / ${songDisplaySlides(song, SONG_SETTINGS || {}).length}`) : "";
+  putNew($("song-live-title"), "textContent", song ? songLabel(song)
+    : SONG_LIVE.blank ? "Bildschirm schwarz" : "Kein Lied auf dem Bildschirm");
+  putNew($("song-live-pos"), "textContent", song
+    ? (SONG_LIVE.blank ? "Schwarz" : `${SONG_LIVE.slide + 1} / ${songDisplaySlides(song, SONG_SETTINGS || {}).length}`)
+      + (SONG_QUEUE.late ? " …" : "") : "");
   for (const id of ["song-prev-btn", "song-next-btn", "song-blank-btn", "song-hide-btn"]) $(id).disabled = !song || SONG_BUSY;
   $("song-blank-btn").classList.toggle("on", !!SONG_LIVE.blank);
   if (!song || !SONG_SETTINGS) return;
-  const preview = $("song-preview");
-  preview.classList.toggle("blank", !!SONG_LIVE.blank);
-  renderSlide(preview, SONG_LIVE.blank ? { blank: true } : songSlide(song, SONG_LIVE.slide, SONG_SETTINGS), SONG_SETTINGS);
   const strip = $("song-slides");
   const slides = songDisplaySlides(song, SONG_SETTINGS);
   const sig = JSON.stringify([song.id, song.layout_rev || 0, slides.length, SONG_SETTINGS]);
@@ -159,7 +167,7 @@ async function refreshSongLive() {
     ? `?have=${encodeURIComponent(SONG_LIVE.song_id)}&rev=${SONG_LIVE.song.layout_rev || 0}` : "";
   const steps = SONG_LIVE_STEPS;
   const result = await api("GET", "/songs/live" + have);
-  if (result.ok && result.data && !SONG_BUSY && steps === SONG_LIVE_STEPS) {
+  if (result.ok && result.data && !songStepsPending() && steps === SONG_LIVE_STEPS) {
     const data = result.data;
     if (data.song_unchanged && data.song_id === SONG_LIVE.song_id) data.song = SONG_LIVE.song;
     if (data.song_unchanged && !data.song) return;   // changed meanwhile: next poll fetches it
@@ -169,33 +177,113 @@ async function refreshSongLive() {
   }
 }
 
-async function songAction(path, body) {
+// ---- Presses on their way -----------------------------------------------------
+// A press shows at once what it brings (SONG_LIVE, so the preview, the keys
+// and the next press's "expected_step" go on from there) and is sent
+// meanwhile; the service's answer then confirms or corrects it. Quick presses
+// are sent one after the other, each with the state it was pressed from, so
+// none is lost and none skips a slide. If one is refused or no screen took it,
+// the ones after it are dropped and the page shows what the service says is
+// on screen. A press whose result the page cannot know (another song, "Aus")
+// waits for the answer: SONG_BUSY.
+const SONG_QUEUE = { waiting: [], sent: null, base: null, at: -Infinity, late: false, lateTimer: 0 };
+const SONG_QUEUE_MAX = 4;          // more are not taken: a service that hangs must not page on by itself later
+const SONG_STEP_TIMEOUT_MS = 8000;
+const SONG_LATE_MS = 400;          // no answer yet: the position gets a "…"
+
+function songStepsPending() { return !!SONG_QUEUE.sent || SONG_QUEUE.waiting.length > 0; }
+
+// What a press makes of the live song ({slide, blank}), as the service steps
+// (_plan_next, _plan_prev in app/songs.py); null: only the answer can tell.
+function songAhead(path, body, live, count) {
+  if (!live.song || count < 1) return null;
+  const last = count - 1, slide = live.slide, blank = !!live.blank;
+  if (path.endsWith("/next")) {
+    return slide >= last ? { slide, blank: true } : { slide: slide + (blank ? 0 : 1), blank: false };
+  }
+  if (path.endsWith("/prev") || path.endsWith("/back")) {
+    return { slide: blank ? Math.min(slide, last) : Math.max(0, slide - 1), blank: false };
+  }
+  if (path === "/songs/blank") return { slide, blank: true };
+  if (path === "/songs/show" && body.song_id === live.song_id && body.slide >= 0 && body.slide <= last) {
+    return { slide: body.slide, blank: false };
+  }
+  return null;
+}
+
+function songAction(path, body) {
   if (SONG_BUSY) return;
-  SONG_BUSY = true;
+  if (SONG_QUEUE.waiting.length + (SONG_QUEUE.sent ? 1 : 0) >= SONG_QUEUE_MAX) {
+    toast("Die Liedanzeige antwortet noch nicht – einen Moment", "info");
+    return;
+  }
+  const ahead = songAhead(path, body, SONG_LIVE, SONG_LIVE.song ? songDisplaySlides(SONG_LIVE.song, SONG_SETTINGS || {}).length : 0);
+  if (!songStepsPending()) {
+    SONG_QUEUE.base = SONG_LIVE;
+    SONG_QUEUE.lateTimer = setTimeout(() => { SONG_QUEUE.late = true; renderSongLive(); }, SONG_LATE_MS);
+  }
+  if (ahead) SONG_LIVE = { ...SONG_LIVE, ...ahead };
+  else SONG_BUSY = true;
+  SONG_QUEUE.waiting.push({ path, body, key: ahead ? songStepKey() : null });
+  SONG_QUEUE.at = performance.now();
+  SONG_LIVE_STEPS++;
+  sendSongPresses();   // on its way before anything is drawn
   renderSongLive();
-  try {
-    const result = await api("POST", path, body);
-    if (result.status === 409 && result.data && result.data.code === "stale") {
-      // Another device (the phone remote) stepped first: show where the song is now, no second step.
-      SONG_LIVE = { ...result.data, remote_connected: SONG_LIVE.remote_connected };
-      SONG_LIVE_STEPS++;
-    } else if (!result.ok || result.data.ok === false) {
-      const screens = songScreensFailedText(result.data.screens);
-      toast(`Lied: ${screens || result.data.reason || "HTTP " + result.status}`, false);
-    } else {
-      SONG_LIVE = result.data;
-      SONG_LIVE_STEPS++;
-      noteSongScreensFailed(result.data);   // shown on the others, not on these
+}
+
+async function sendSongPresses() {
+  if (SONG_QUEUE.sent) return;
+  let unknown = false;
+  while (SONG_QUEUE.waiting.length) {
+    const press = SONG_QUEUE.sent = SONG_QUEUE.waiting.shift();
+    const result = await api("POST", press.path, press.body, { timeout: SONG_STEP_TIMEOUT_MS });
+    SONG_QUEUE.sent = null;
+    unknown = !takeSongAnswer(press, result);
+    if (!songStepsPending()) {
+      clearTimeout(SONG_QUEUE.lateTimer);
+      SONG_QUEUE.late = SONG_BUSY = false;
     }
-  } finally {
-    SONG_BUSY = false;
+    songAnswerToast(result);
     renderSongLive();
+  }
+  // Refused without saying where the song is now, or no answer at all: ask.
+  if (unknown) await Promise.all([refreshSongLive(), refreshProgramState()]);
+}
+
+// The answer to one press; false if it does not say what is on screen.
+function takeSongAnswer(press, result) {
+  const data = result.data || {}, known = "song_id" in data;
+  const taken = result.ok && data.ok !== false;
+  if (known) SONG_QUEUE.base = { ...data, remote_connected: SONG_LIVE.remote_connected };
+  // Not where the later presses went on from: they are void.
+  if (!taken || !known || (press.key && press.key !== songStepKey(SONG_QUEUE.base))) SONG_QUEUE.waiting = [];
+  const ahead = SONG_QUEUE.waiting.length ? { slide: SONG_LIVE.slide, blank: SONG_LIVE.blank } : {};
+  SONG_LIVE = { ...SONG_QUEUE.base, ...ahead };
+  SONG_LIVE_STEPS++;
+  SONG_QUEUE.at = performance.now();
+  return known;
+}
+
+function songAnswerToast(result) {
+  const data = result.data || {};
+  if (result.ok && data.ok !== false) {
+    noteSongScreensFailed(data);   // shown on the others, not on these
+    if (data.hint) toast(data.hint, "info");   // Zurück on the first slide: it stays
+  } else if (data.code === "stale") {
+    // Another device (the phone remote) stepped first: the page shows where the song is now.
+  } else if (data.reason === "program moved on") {
+    toast("Schon weiter: gerade geändert (anderes Gerät oder doppelt getippt)", "info");
+  } else {
+    const screens = songScreensFailedText(data.screens);
+    const reason = data.reason || "HTTP " + result.status;
+    // When none answers, the reason says that the next Weiter starts the next row.
+    toast(`Lied: ${data.weiter_step || data.zurueck_step ? reason + (screens && screens !== reason ? ` (${screens})` : "") : screens || reason}`, false);
   }
 }
 
 // The state the press saw (the service's live_step_key): a step from any other
 // state (the phone remote was quicker) is refused instead of skipping a slide.
-function songStepKey() { return `song:${SONG_LIVE.song_id}:${SONG_LIVE.slide}:${SONG_LIVE.blank ? 1 : 0}`; }
+function songStepKey(live = SONG_LIVE) { return `song:${live.song_id}:${live.slide}:${live.blank ? 1 : 0}`; }
 function songNext() { if (SONG_LIVE.song) songAction("/songs/next", { expected_step: songStepKey() }); }
 function songPrev() { if (SONG_LIVE.song) songAction("/songs/prev", { expected_step: songStepKey() }); }
 function songBlankToggle() {
@@ -219,7 +307,7 @@ $("song-slides").addEventListener("click", event => {
 $("song-choose-btn").addEventListener("click", event => openSongSearch(event.currentTarget, song => {
   if (song) songAction("/songs/show", { song_id: song.id, slide: 0 });
 }, false, { allowCreate: false }));  // a new song is not put on the screen straight away
-new ResizeObserver(() => { if (SONG_LIVE.song && SONG_SETTINGS) renderSongLive(); }).observe($("song-preview"));
+new ResizeObserver(renderSongPreview).observe($("song-preview"));
 
 // ---- Presenter keys (whenever the page is open) ----------------------------
 // Clickers send Page Down / Page Up, many also "b" or "." for a black screen.

@@ -23,7 +23,8 @@ input[type="checkbox"]:focus-visible, input[type="radio"]:focus-visible { outlin
 
 /* The "M" of the header is the Hilfe key */
 button.brand-m { padding: 0; cursor: pointer; }
-button.brand-m:hover { filter: brightness(1.15); }
+@media (hover: hover) { button.brand-m:hover { box-shadow: inset 0 0 0 60px rgba(255,255,255,.08), inset 0 1px 0 rgba(255,255,255,.12), inset 0 -2px 0 rgba(0,0,0,.35), 0 2px 0 rgba(0,0,0,.5); } }
+
 button.brand-m:active { transform: translateY(1px); }
 
 /* Connection notice: a full-width strip under the header, only while something
@@ -32,15 +33,15 @@ button.brand-m:active { transform: translateY(1px); }
   flex: 0 0 auto; display: flex; align-items: center; gap: 12px; min-height: 44px;
   margin: 8px var(--page-pad) 0; padding: 6px 8px 6px 14px; border-radius: var(--r-card);
   font-size: 13px; font-weight: 700; line-height: 1.35;
-  border: 1px solid #000; box-shadow: inset 0 1px 0 rgba(255,255,255,.06), 0 2px 8px rgba(0,0,0,.45);
+  border: 1px solid #000; box-shadow: inset 0 1px 0 rgba(255,255,255,.06), 0 2px 0 rgba(0,0,0,.41);
 }
 .conn-banner::before { content: ""; flex: none; width: 10px; height: 10px; border-radius: 50%; }
 .conn-banner .conn-text { flex: 1 1 auto; min-width: 0; }
 .conn-banner button { flex: none; min-height: 44px; min-width: 44px; }
-.conn-banner.bad { color: #ffd2cc; background: linear-gradient(to bottom, #4a1812, #36110d); box-shadow: 0 0 0 1px rgba(255,75,58,.65), 0 2px 8px rgba(0,0,0,.45); }
-.conn-banner.bad::before { background: var(--c-bad); box-shadow: 0 0 8px rgba(255,75,58,.9); }
-.conn-banner.warn { color: #ffe6b8; background: linear-gradient(to bottom, #43330f, #302509); box-shadow: 0 0 0 1px rgba(255,191,77,.6), 0 2px 8px rgba(0,0,0,.45); }
-.conn-banner.warn::before { background: var(--c-warn); box-shadow: 0 0 8px rgba(255,191,77,.9); }
+.conn-banner.bad { color: #ffd2cc; background: linear-gradient(to bottom, #4a1812, #36110d); box-shadow: 0 0 0 1px rgba(255,75,58,.65), 0 2px 0 rgba(0,0,0,.41); }
+.conn-banner.bad::before { background: var(--c-bad); box-shadow: none; }
+.conn-banner.warn { color: #ffe6b8; background: linear-gradient(to bottom, #43330f, #302509); box-shadow: 0 0 0 1px rgba(255,191,77,.6), 0 2px 0 rgba(0,0,0,.41); }
+.conn-banner.warn::before { background: var(--c-warn); box-shadow: none; }
 .conn-banner[hidden] { display: none; }
 body.stage-on .conn-banner { margin-bottom: 8px; }
 /* The strips over the program list take as little height as they can: a notice
@@ -71,8 +72,8 @@ body:not(.stage-on) .program-leftover-line { min-height: 44px; padding-top: 0; p
 .toast.info::before { background: #9fb4c2; box-shadow: 0 0 0 2px rgba(159,180,194,.25); }
 .toast.info .toast-count { color: #0b1a10; background: #c3d1da; }
 .toast.err .toast-count { color: #2a0a06; background: #ffc6bf; }
-body:has(.reload-banner:not([hidden])) .toast-wrap { bottom: 84px; }
-body:has(.held-open-banner:not([hidden])) .toast-wrap { bottom: 120px; }
+body:has(> .reload-banner:not([hidden])) .toast-wrap { bottom: 84px; }
+body:has(> .held-open-banner:not([hidden])) .toast-wrap { bottom: 120px; }
 @keyframes toast-in { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 
 /* Hilfe */
@@ -90,7 +91,7 @@ dialog.help-dialog { width: min(640px, calc(100vw - 32px)); max-height: calc(100
 .help-colors { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 8px; }
 .help-colors li { display: flex; align-items: center; gap: 10px; font-size: 13px; color: #c9ced6; }
 .help-colors b { color: var(--text); }
-.help-swatch { flex: none; width: 14px; height: 14px; border-radius: 50%; box-shadow: 0 0 8px currentColor, inset 0 1px 1px rgba(0,0,0,.4); }
+.help-swatch { flex: none; width: 14px; height: 14px; border-radius: 50%; box-shadow: 0 0 8px currentColor, inset 0 1px 0 rgba(0,0,0,.28); }
 .help-dim { display: flex; gap: 8px; flex-wrap: wrap; }
 .help-dim button { min-height: 44px; min-width: 110px; }
 .help-dim button.chosen { color: #fff; border-color: var(--sel-border); background: var(--sel-bg); box-shadow: var(--sel-glow), inset 0 1px 0 rgba(255,255,255,.3); }
@@ -105,4 +106,12 @@ html[data-dim="2"] dialog[open] { filter: brightness(.5); }
 
 @media (prefers-reduced-motion: reduce) {
   .toast { animation: none; }
+}
+
+/* ---- Calm and cheap (performance) ------------------------------------------
+   Nothing endless repaints the page: the only animations left are short
+   (opacity / transform, up to .6 s) or while something is pending. Hover and
+   press are immediate (no transition). People who ask for less motion get none. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; scroll-behavior: auto !important; }
 }

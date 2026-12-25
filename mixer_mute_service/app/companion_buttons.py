@@ -11,7 +11,7 @@ from copy import deepcopy
 from pathlib import Path
 from typing import List, Optional
 
-from .jsonstore import backup_corrupt, read_json, write_json_atomic
+from .jsonstore import backup_corrupt, read_json, write_json_atomic, write_json_async
 
 log = logging.getLogger("mixer.companion_buttons")
 
@@ -589,6 +589,16 @@ class CompanionButtonStore:
             "saved_camera_presets": self._saved_presets,
         })
 
+    async def _save(self) -> None:
+        """_persist, off the event loop (the caller holds the lock)."""
+        await write_json_async(self._path, {
+            "categories": self._categories,
+            "buttons": self._buttons,
+            "native_catalog_version": self._catalog_version,
+            "camera_labels": self._camera_labels,
+            "saved_camera_presets": self._saved_presets,
+        })
+
     async def snapshot(self) -> dict:
         async with self._lock:
             return {"categories": deepcopy(self._categories), "buttons": deepcopy(self._buttons)}
@@ -639,7 +649,7 @@ class CompanionButtonStore:
             else:
                 button_id = saved_preset_id(camera, preset)
                 self._saved_presets[button_id] = label
-            self._persist()
+            await self._save()
             return next(b for b in self._camera_buttons() if b["id"] == button_id)
 
     async def set_camera_label(self, button_id: str, label) -> dict:
@@ -663,7 +673,7 @@ class CompanionButtonStore:
                 self._camera_labels[button_id] = label
             else:
                 self._camera_labels.pop(button_id, None)
-            self._persist()
+            await self._save()
             return next(b for b in self._camera_buttons() if b["id"] == button_id)
 
     async def get_button(self, button_id: str):
@@ -680,7 +690,7 @@ class CompanionButtonStore:
                 raise ValueError("category already exists")
             category = {"id": f"category-{uuid.uuid4().hex[:10]}", "name": name, "visible": True}
             self._categories.append(category)
-            self._persist()
+            await self._save()
             return deepcopy(category)
 
     async def set_category_visible(self, category_id: str, visible: bool) -> dict:
@@ -689,7 +699,7 @@ class CompanionButtonStore:
             if category is None:
                 raise KeyError(category_id)
             category["visible"] = visible
-            self._persist()
+            await self._save()
             return deepcopy(category)
 
     async def rename_category(self, category_id: str, name) -> dict:
@@ -703,7 +713,7 @@ class CompanionButtonStore:
             if any(item is not category and item["name"].casefold() == name.casefold() for item in self._categories):
                 raise ValueError("category already exists")
             category["name"] = name
-            self._persist()
+            await self._save()
             return deepcopy(category)
 
     async def create_button(self, label: str, category_id: str, action: dict) -> dict:
@@ -716,7 +726,7 @@ class CompanionButtonStore:
             self._check_unique(label)
             button = {"id": f"user-{uuid.uuid4().hex[:12]}", "label": label, "category_id": category_id, **action}
             self._buttons.append(button)
-            self._persist()
+            await self._save()
             return deepcopy(button)
 
     async def update_button(self, button_id: str, label: str, category_id: str) -> dict:
@@ -732,7 +742,7 @@ class CompanionButtonStore:
             self._check_unique(label, button_id)
             button["label"] = label
             button["category_id"] = category_id
-            self._persist()
+            await self._save()
             return deepcopy(button)
 
     async def rename_group(self, old: str, new: str) -> int:
@@ -744,7 +754,7 @@ class CompanionButtonStore:
                     button["group"] = new
                     changed += 1
             if changed:
-                self._persist()
+                await self._save()
             return changed
 
     async def delete_button(self, button_id: str) -> None:
@@ -753,7 +763,7 @@ class CompanionButtonStore:
             self._buttons = [item for item in self._buttons if item["id"] != button_id]
             if len(self._buttons) == before:
                 raise KeyError(button_id)
-            self._persist()
+            await self._save()
 
 
 # The overlay sources the Bibel key switches, for its live state in GET

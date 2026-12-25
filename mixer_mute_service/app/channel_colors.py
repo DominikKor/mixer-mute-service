@@ -17,7 +17,7 @@ from fastapi import APIRouter, Body, Request
 from fastapi.responses import JSONResponse
 
 from .config import default_config_path
-from .jsonstore import read_json, write_json_atomic
+from .jsonstore import read_json, write_json_async
 
 router = APIRouter()
 
@@ -31,18 +31,33 @@ def _path() -> Path:
     return default_config_path().parent / "channel_colors.json"
 
 
+# Every page asks every few seconds: the file is only read again once it changed.
+_known: tuple = (None, {})
+
+
 def _load() -> dict:
-    raw = read_json(_path(), dict, default={})
-    return {str(k): v for k, v in raw.items() if v in PALETTE and str(k).isdigit()}
+    global _known
+    path = _path()
+    try:
+        stat = path.stat()
+        stamp = (path, stat.st_mtime_ns, stat.st_size)
+    except OSError:
+        stamp = (path, None, None)
+    if stamp != _known[0]:
+        raw = read_json(path, dict, default={})
+        _known = (stamp, {str(k): v for k, v in raw.items() if v in PALETTE and str(k).isdigit()})
+    return dict(_known[1])
 
 
-def _save(colors: dict) -> None:
-    write_json_atomic(_path(), colors, sort_keys=True)
+async def _save(colors: dict) -> None:
+    global _known
+    await write_json_async(_path(), colors, sort_keys=True)
+    _known = (None, {})
 
 
 @router.get("/channel-colors")
 async def get_channel_colors():
-    return {"colors": _load(), "palette": list(PALETTE)}
+    return JSONResponse({"colors": _load(), "palette": list(PALETTE)})
 
 
 @router.post("/channels/{channel}/color")
@@ -58,5 +73,5 @@ async def set_channel_color(channel: int, request: Request, body: dict = Body(..
             colors.pop(str(channel), None)
         else:
             colors[str(channel)] = color
-        _save(colors)
+        await _save(colors)
     return {"ok": True, "channel": channel, "color": color}

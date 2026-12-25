@@ -38,7 +38,7 @@ from typing import Iterable, List, Optional
 from fastapi import APIRouter, Body, Request
 from fastapi.responses import JSONResponse
 
-from .jsonstore import read_json, write_json_atomic
+from .jsonstore import read_json, write_json_async
 
 ALL_ID = "all"
 ALL_NAME = "Alle"
@@ -108,11 +108,11 @@ class ChannelViewStore:
                 names.add(view["name"].casefold())
                 self._views.append(view)
 
-    def _commit(self, views: List[dict]) -> None:
+    async def _commit(self, views: List[dict]) -> None:
         """Write first, then switch: a failed write leaves memory unchanged."""
         revision = self.revision + 1
-        write_json_atomic(self._path, {"version": FORMAT_VERSION, "revision": revision, "views": views},
-                          ensure_ascii=False)
+        await write_json_async(self._path, {"version": FORMAT_VERSION, "revision": revision, "views": views},
+                               ensure_ascii=False)
         self._views = views
         self.revision = revision
 
@@ -167,7 +167,7 @@ class ChannelViewStore:
                 view_id = "v" + secrets.token_hex(4)
             view = {"id": view_id, "name": name, "channels": channels}
             views.append(view)
-            self._commit(views)
+            await self._commit(views)
             return dict(view)
 
     async def update(self, view_id: str, valid: Iterable[int], name=..., channels=..., revision=None) -> dict:
@@ -192,7 +192,7 @@ class ChannelViewStore:
             if channels is not ...:
                 # Channels the configuration does not have now stay in the file.
                 view["channels"] = channels + [ch for ch in view["channels"] if ch not in valid]
-            self._commit(views)
+            await self._commit(views)
             return dict(view)
 
     async def delete(self, view_id: str, revision=None) -> None:
@@ -202,7 +202,7 @@ class ChannelViewStore:
             self._check_revision(revision)
             if not any(v["id"] == view_id for v in self._views):
                 raise ViewError("no such view", 404)
-            self._commit([v for v in self._views if v["id"] != view_id])
+            await self._commit([v for v in self._views if v["id"] != view_id])
 
     async def reorder(self, ids, revision=None) -> None:
         if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
@@ -213,7 +213,7 @@ class ChannelViewStore:
             by_id = {v["id"]: v for v in self._views}
             if sorted(ids) != sorted(by_id) or len(set(ids)) != len(ids):
                 raise ViewError("ids must name every saved view once")
-            self._commit([deepcopy(by_id[i]) for i in ids])
+            await self._commit([deepcopy(by_id[i]) for i in ids])
 
 
 # ---- Routes ------------------------------------------------------------------
@@ -235,7 +235,7 @@ async def list_channel_views(request: Request):
     store = _store(request)
     if store is None:
         return _unavailable()
-    return {"revision": store.revision, "views": await store.listing(request.app.state.cfg.valid_channels())}
+    return JSONResponse({"revision": store.revision, "views": await store.listing(request.app.state.cfg.valid_channels())})
 
 
 @router.post("/channel-views")

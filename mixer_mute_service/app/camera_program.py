@@ -37,6 +37,7 @@ import re
 import time
 from typing import Awaitable, Callable, Dict, List, Optional, Set
 
+from . import pools
 from .native_controls import (
     OBS_HOST,
     OBS_PORT,
@@ -314,7 +315,7 @@ def device_camera_program(native_controls) -> CameraProgram:
     from .companion_buttons import COMPANION_BUTTONS_BY_ID
 
     async def read_live() -> Set[str]:
-        return await asyncio.to_thread(_live_cameras_blocking)
+        return await pools.run("obs", _live_cameras_blocking)
 
     async def recall(cam: str, preset: int) -> None:
         if cam not in VISCA_CAMERAS:
@@ -325,7 +326,7 @@ def device_camera_program(native_controls) -> CameraProgram:
         await native_controls.press(COMPANION_BUTTONS_BY_ID[LIVE_BUTTON_IDS[cam]]["native_action"])
 
     async def transition_seconds() -> float:
-        return await asyncio.to_thread(_transition_seconds_blocking)
+        return await pools.run("obs", _transition_seconds_blocking)
 
     async def switch_scene(scene: str) -> None:
         await native_controls.press({"type": "obs-scene", "scene": scene})

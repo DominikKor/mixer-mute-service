@@ -6,6 +6,7 @@ from __future__ import annotations
 from copy import deepcopy
 
 from fastapi import APIRouter, Request
+from fastapi.responses import JSONResponse
 
 from ..actions import press_button
 from ..companion_buttons import (
@@ -37,7 +38,7 @@ async def companion_buttons(request: Request):
     data["catalog_buttons"] = deepcopy(CATALOG_ONLY_BUTTONS)
     # Old duplicate key IDs that program rows may still name (catalog v10).
     data["button_aliases"] = dict(BUTTON_ALIASES)
-    return data
+    return JSONResponse(data)
 
 
 @router.post("/companion/categories")
@@ -121,7 +122,7 @@ async def obs_status(request: Request):
     if bible is not None and bible.overlay_mode() == "mixer":
         status = {**status, "bible": {"on_air": bible.on_air,
                                       "obs": any(o["kind"] == "obs" for o in bible.outputs())}}
-    return status
+    return JSONResponse(status)
 
 
 @router.post("/companion/buttons/{button_id}/press")
@@ -132,14 +133,14 @@ async def companion_button_press(button_id: str, request: Request):
 @router.get("/beamer/state")
 async def beamer_state(request: Request):
     native = request.app.state.native_controls
-    hidden = await native.get_beamer_state()
-    return {
+    hidden, frozen = native.beamer_view()   # not waiting for a command under way
+    return JSONResponse({
         "ok": True,
         "hidden": hidden,
         "mode": None if hidden is None else ("hide" if hidden else "unhide"),
         # Freeze (a toggle): None while the service does not know it.
-        "frozen": await native.get_beamer_frozen(),
-    }
+        "frozen": frozen,
+    })
 
 
 @router.post("/beamer/state")

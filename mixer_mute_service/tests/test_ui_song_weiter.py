@@ -52,7 +52,8 @@ class WiringTest(unittest.TestCase):
         start = function_body(PROGRAM_JS, "startProgram")
         self.assertIn("expected_step: programWeiter().key", start)
         self.assertIn("expected_next_id: PROGRAM_STATUS.next_id", start)
-        self.assertIn("programWeiterSongAnswer(result)", start)
+        self.assertIn("programBibleAnswer(result)", start)
+        self.assertIn('songAction("/program/next", { expected_step: weiter.key })', function_body(PROGRAM_JS, "programWeiterGo"))
 
     def test_key_has_a_second_line(self):
         html = (STATIC / "index.html").read_text(encoding="utf-8")
@@ -67,7 +68,7 @@ class WiringTest(unittest.TestCase):
         poll = function_body(SONGS_JS, "refreshSongLive")
         self.assertIn("steps === SONG_LIVE_STEPS", poll)
         self.assertIn("SONG_LIVE_STEPS++;", function_body(PROGRAM_JS, "startProgram"))
-        self.assertIn("SONG_LIVE_STEPS++;", function_body(PROGRAM_JS, "programWeiterSongAnswer"))
+        self.assertIn("SONG_LIVE_STEPS++;", function_body(SONGS_JS, "takeSongAnswer"))
         self.assertIn("SONG_LIVE_STEPS++;", function_body(SONGS_JS, "songAction"))
 
 

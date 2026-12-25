@@ -14,7 +14,7 @@ from ipaddress import IPv4Address
 from pathlib import Path
 from typing import Dict, List
 
-from .jsonstore import read_json, write_json_atomic
+from .jsonstore import read_json, write_json_async
 
 DEFAULT_PCS = [
     {"id": "streaming", "name": "Streaming PC", "ip": "192.168.188.20"},
@@ -69,7 +69,7 @@ class TargetPcStore:
         new = _validated(pcs)
         async with self._lock:
             old = {pc["id"]: pc["ip"] for pc in self._pcs}
-            write_json_atomic(self._path, new, ensure_ascii=False)
+            await write_json_async(self._path, new, ensure_ascii=False)
             self._pcs = new
             return {old[pc["id"]]: pc["ip"] for pc in new if old[pc["id"]] != pc["ip"]}
 

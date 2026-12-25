@@ -29,7 +29,7 @@ from typing import List, Optional, Tuple
 
 from fastapi import Request
 
-from .jsonstore import read_json, write_json_atomic
+from .jsonstore import read_json, write_json_atomic, write_json_async
 from .native_controls import (
     ARTNET_ZONES,
     FIXTURE_KEYS,
@@ -43,8 +43,12 @@ MAX_SCENES = 40
 # Several pages poll /lights; the Shellys are asked at most this often.
 CIRCUIT_CACHE_SECONDS = 2.0
 # How long GET /lights waits for the Shellys' answers; a later answer is
-# shown by the next poll.
-CIRCUIT_WAIT_SECONDS = 0.4
+# shown by the next poll. Short: a browser has six connections, and a page
+# that waits here has one less for a key press.
+CIRCUIT_WAIT_SECONDS = 0.012
+# The very first answers (a circuit nothing is known of yet) are waited for
+# this long, so the page does not start with "unreachable".
+CIRCUIT_FIRST_WAIT_SECONDS = 1.0
 # A Shelly on Wi-Fi misses a question now and then. A circuit with a known
 # state counts as unreachable only after this many failed questions in a
 # row (with the 2 s cache: several seconds); until then it keeps its last
@@ -171,6 +175,10 @@ class LightSceneStore:
     def _persist(self) -> None:
         write_json_atomic(self._path, self._scenes, ensure_ascii=False)
 
+    async def _save(self) -> None:
+        """_persist, off the event loop (the caller holds the lock)."""
+        await write_json_async(self._path, self._scenes, ensure_ascii=False)
+
     def _duplicate_names(self) -> List[Tuple[str, int]]:
         """[(name, how many scenes have it)]: names are unique when saved, but an older file may not be."""
         counts: dict = {}
@@ -208,7 +216,7 @@ class LightSceneStore:
                 scene["id"] = scene_id
                 target.clear()
                 target.update(scene)
-                self._persist()
+                await self._save()
                 return deepcopy(scene)
             existing = next((s for s in self._scenes if _name_key(s["name"]) == _name_key(scene["name"])), None)
             if existing and not replace:
@@ -220,7 +228,7 @@ class LightSceneStore:
                 if len(self._scenes) >= MAX_SCENES:
                     raise SceneError(f"at most {MAX_SCENES} scenes")
                 self._scenes.append(scene)
-            self._persist()
+            await self._save()
             return deepcopy(scene)
 
     async def rename(self, scene_id: str, name) -> dict:
@@ -233,7 +241,7 @@ class LightSceneStore:
             if any(s is not scene and _name_key(s["name"]) == _name_key(new) for s in self._scenes):
                 raise FileExistsError(new)
             scene["name"] = new
-            self._persist()
+            await self._save()
             return deepcopy(scene)
 
     async def reorder(self, ids) -> List[dict]:
@@ -243,7 +251,7 @@ class LightSceneStore:
             if not isinstance(ids, list) or sorted(map(str, ids)) != sorted(by_id) or len(set(ids)) != len(ids):
                 raise ValueError("order must name every light scene once")
             self._scenes = [by_id[i] for i in ids]
-            self._persist()
+            await self._save()
             return deepcopy(self._scenes)
 
     async def delete(self, scene_id: str) -> bool:
@@ -252,7 +260,7 @@ class LightSceneStore:
             self._scenes = [s for s in self._scenes if s["id"] != scene_id]
             if len(self._scenes) == before:
                 return False
-            self._persist()
+            await self._save()
             return True
 
 
@@ -306,19 +314,23 @@ class CircuitCache:
                 log.info("Room light %s: no answer %d times in a row, unreachable", target, failures)
             self._states[target] = None
 
-    async def get(self, native, fresh: bool = False) -> dict:
+    async def get(self, native, fresh: bool = False, wait: Optional[float] = None) -> dict:
         """The states; ``fresh``: ask every Shelly now and wait for all
-        answers (saving a scene)."""
+        answers (saving a scene). ``wait``: seconds instead of
+        CIRCUIT_WAIT_SECONDS, for a caller that is no polled page."""
+        wait = CIRCUIT_WAIT_SECONDS if wait is None else wait
         now = time.monotonic()
         asked = {target: self._ask(native, target) for target in SHELLY_HOSTS
                  if fresh or target not in self._states
                  or now - self._asked_at.get(target, 0.0) > CIRCUIT_CACHE_SECONDS}
-        # The first answer of a circuit (and a fresh one) is waited for in
-        # full; a circuit that did not answer last time is not waited for.
-        full = fresh or any(target not in self._states for target in SHELLY_HOSTS)
-        tasks = [task for target, task in asked.items() if full or self._states.get(target) is not None]
+        # A fresh answer is waited for in full, the first one of a circuit
+        # for a while; a circuit that did not answer last time is not waited for.
+        first = any(target not in self._states for target in SHELLY_HOSTS)
+        tasks = [task for target, task in asked.items() if fresh or first or self._states.get(target) is not None]
         if tasks:
-            await asyncio.wait(tasks, timeout=None if full else CIRCUIT_WAIT_SECONDS)
+            if first:
+                wait = max(wait, CIRCUIT_FIRST_WAIT_SECONDS)
+            await asyncio.wait(tasks, timeout=None if fresh else wait)
         states = self.snapshot()
         if fresh:
             # Saving needs the light as it is now: a circuit that did not

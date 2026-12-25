@@ -15,6 +15,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from app import native_controls as nc
+from app.jsonstore import flush_writes
 
 AVMUTE = nc.BEAMER_COMMAND_FORMS["avmute"]
 POWER_ON = nc.BEAMER_COMMAND_FORMS["power-on"]
@@ -54,6 +55,7 @@ class BeamerStateRouteTests(unittest.TestCase):
         self.state_path.write_text(json.dumps({"beamer_hidden": hidden}), encoding="utf-8")
 
     def persisted(self):
+        flush_writes()   # written in the background
         return json.loads(self.state_path.read_text(encoding="utf-8"))["beamer_hidden"]
 
     def client(self):

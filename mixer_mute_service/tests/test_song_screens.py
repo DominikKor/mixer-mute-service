@@ -216,9 +216,13 @@ class ScreensTest(unittest.TestCase):
         self.agents.calls.clear()
         started = time.monotonic()
         r = self.client.post("/songs/show", json={"song_id": "Testlied.foil", "slide": 1})
-        self.assertLess(time.monotonic() - started, 1.25)   # once at most the timeout
+        self.assertLess(time.monotonic() - started, 0.4)   # the other screen has it: no wait for this one
         self.assertEqual(r.status_code, 200, r.text)
-        self.assertEqual([f["ip"] for f in r.json()["failed"]], [STREAMING])
+        self.assertEqual((r.json()["pending"], "failed" in r.json()), ([STREAMING], False))   # not known yet
+        deadline = time.monotonic() + 3   # its timeout over: the page's poll learns it
+        while self.client.get("/songs/live").json()["screens"][1]["ok"] and time.monotonic() < deadline:
+            time.sleep(0.02)
+        self.assertEqual([s["ok"] for s in self.client.get("/songs/live").json()["screens"]], [True, False])
         timings, slides = [], [0, 1, 0]
         for slide in slides:   # three quick taps
             started = time.monotonic()

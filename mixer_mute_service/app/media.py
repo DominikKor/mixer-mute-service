@@ -25,8 +25,12 @@ did not answer; "off": desktop display is not set up.
 The pages ask about once a second while something runs. One answer per PC
 serves every page for FRESH_SECONDS; a PC with nothing on is asked again
 after IDLE_SECONDS, an old one after OLD_SECONDS, one that is off after
-DOWN_SECONDS (asked quietly: an agent that is off fills no log). A start through the service (app/actions.py) makes its PC's
-next answer fresh. Never more than one question per PC at a time.
+DOWN_SECONDS (asked quietly: an agent that is off fills no log). One question
+per PC at a time, and no page waits for a slow PC: after GRACE_SECONDS it gets
+the last answer (a playing position moved on by its age), and the new one with
+its next poll. After a start, a key or a stop through the service, what was
+known of that PC does not count any more: the next poll waits for an answer
+asked for after it, and one asked for before is dropped.
 
 Stop goes the ways the keys already go (app/profile_stops.py): a start the
 program noted stops like its chip's stop key; otherwise music fades out
@@ -64,6 +68,15 @@ IDLE_SECONDS = 5.0
 OLD_SECONDS = 60.0
 OLD_DOCUMENT_SECONDS = 2.0  # an old agent's document page (GET /documents/current), asked this often
 DOWN_SECONDS = 30.0
+# A page waits this long for a newer answer, then takes the last one.
+GRACE_SECONDS = 0.012
+# Without a usable last answer (the first one, right after a key, or nobody
+# asked for LAST_SECONDS) it waits for the PC's: a little longer than the
+# question itself takes at most.
+WAIT_SECONDS = LIST_TIMEOUT_SECONDS + 0.1
+LAST_SECONDS = 10.0
+# A playing position younger than this is given as the PC told it.
+MOVE_ON_SECONDS = 0.25
 OLD_AGENT_REASON = "Display Service zu alt"
 _ID_RE = re.compile(r"^[A-Za-z0-9_-]{1,120}$")
 _DOC_ID_RE = re.compile(r"^doc-(\d{1,3})-(\d{1,3})-(\d{1,3})-(\d{1,3})$")
@@ -73,10 +86,14 @@ class MediaPcs:
     """The last answer of each PC (in memory only)."""
 
     def __init__(self) -> None:
-        # ip -> {"at": time.monotonic(), "state": ok/old/down/off, "media": [entries]}
+        # ip -> {"at": time.monotonic(), "state": ok/old/down/off, "media": [entries],
+        #        "stale": something was done there since}
         self._answers: dict[str, dict] = {}
         self._noted: set[str] = set()
-        self._locks: dict[str, asyncio.Lock] = {}
+        # ip -> how often something was done there: an answer asked for
+        # before the last time is not kept.
+        self._changes: dict[str, int] = {}
+        self._questions: dict[str, tuple] = {}   # ip -> (change, task) of the newest one
         self._tasks: set = set()
 
     def note(self, ip: str) -> None:
@@ -84,10 +101,16 @@ class MediaPcs:
         self._noted.add(ip)
         self.stale(ip)
 
+    def changed(self, ip: str) -> None:
+        """Something was done there: a question already out may be answered
+        with the state from before."""
+        self._changes[ip] = self._changes.get(ip, 0) + 1
+
     def stale(self, ip: str) -> None:
+        self.changed(ip)
         answer = self._answers.get(ip)
         if answer is not None:
-            answer["at"] = 0.0
+            answer["stale"] = True
 
     def noted(self) -> set:
         return set(self._noted)
@@ -97,7 +120,7 @@ class MediaPcs:
 
     def fresh(self, ip: str) -> Optional[dict]:
         answer = self._answers.get(ip)
-        if answer is None:
+        if answer is None or answer.get("stale"):
             return None
         age = time.monotonic() - answer["at"]
         limit = {"ok": FRESH_SECONDS if answer["media"] else IDLE_SECONDS,
@@ -110,21 +133,28 @@ class MediaPcs:
         self._answers[ip] = answer
         return answer
 
-    def refresh(self, ip: str, ask) -> None:
-        """Ask that PC again in the background (no page waits for it); not
-        while a question to it is still out."""
-        if self.lock(ip).locked():
-            return
+    def question(self, ip: str, ask) -> asyncio.Task:
+        """The question to that PC under way; a new one if there is none, or
+        if something was done there since that one was asked. ``ask`` gives
+        the answer as store()'s arguments."""
+        change = self._changes.get(ip, 0)
+        asked, task = self._questions.get(ip, (None, None))
+        if task is not None and not task.done() and asked == change:
+            return task
 
         async def run():
-            async with self.lock(ip):
-                await ask()
+            try:
+                state, media, extra = await ask()
+            except Exception:  # noqa: BLE001 - nobody else would see it
+                log.exception("Media: asking %s failed", ip)
+                state, media, extra = "down", [], {}
+            if change == self._changes.get(ip, 0):
+                self.store(ip, state, media, **extra)
         task = asyncio.create_task(run())
+        self._questions[ip] = (change, task)
         self._tasks.add(task)
         task.add_done_callback(self._tasks.discard)
-
-    def lock(self, ip: str) -> asyncio.Lock:
-        return self._locks.setdefault(ip, asyncio.Lock())
+        return task
 
     def find(self, media_id: str) -> Optional[tuple]:
         """(ip, entry) of the newest answer naming that id."""
@@ -223,14 +253,15 @@ async def _old_document(state, ip: str) -> list:
     return [entry]
 
 
-async def _ask(state, ip: str) -> dict:
+async def _ask(state, ip: str) -> tuple:
+    """(state, media, more) of that PC, for MediaPcs.store."""
     cfg = state.cfg.desktop_display
     last = tracker(state).answer(ip) or {}
     before = last.get("state")
     if before == "old" and time.monotonic() - last.get("checked", 0.0) < OLD_SECONDS:
         # Still old (asked less than OLD_SECONDS ago): only its document's page.
         media = await _old_document(state, ip)
-        return tracker(state).store(ip, "old", media, checked=last["checked"], document=bool(media))
+        return "old", media, {"checked": last["checked"], "document": bool(media)}
     try:
         answer = await display_agent.call(cfg, ip, "/media", {"action": "list"}, timeout=LIST_TIMEOUT_SECONDS,
                                           quiet=True)
@@ -240,17 +271,17 @@ async def _ask(state, ip: str) -> dict:
             if before != "old":
                 log.info("Media: the agent on %s is older than /media (update the desktop agent)", ip)
             media = await _old_document(state, ip)
-            return tracker(state).store(ip, "old", media, checked=time.monotonic(), document=bool(media))
+            return "old", media, {"checked": time.monotonic(), "document": bool(media)}
         if exc.status == 503:
-            return tracker(state).store(ip, "off", [])
+            return "off", [], {}
         if before != "down":
             log.info("Media: the agent on %s does not answer (%s); asked again every %.0f s", ip, exc.reason,
                      DOWN_SECONDS)
-        return tracker(state).store(ip, "down", [])
+        return "down", [], {}
     raw = answer.get("media")
     media = [clean for clean in (clean_entry(entry, ip) for entry in (raw if isinstance(raw, list) else []))
              if clean is not None]
-    return tracker(state).store(ip, "ok", media)
+    return "ok", media, {}
 
 
 async def _answer_of(state, ip: str) -> dict:
@@ -258,15 +289,34 @@ async def _answer_of(state, ip: str) -> dict:
     fresh = pcs.fresh(ip)
     if fresh is not None:
         return fresh
+    question = pcs.question(ip, lambda: _ask(state, ip))
     last = pcs.answer(ip)
-    if last is not None and last["state"] == "down":
-        # It did not answer last time: no page waits for it again; asked in
-        # the background, its answer comes with the next poll.
-        pcs.refresh(ip, lambda: _ask(state, ip))
-        return last
-    async with pcs.lock(ip):
-        # Another page may have asked meanwhile.
-        return pcs.fresh(ip) or await _ask(state, ip)
+    if last is None or last["state"] == "down":
+        # One that did not answer last time is not waited for again.
+        wait = WAIT_SECONDS if last is None else 0.0
+    elif last.get("stale") or (last["media"] and time.monotonic() - last["at"] >= LAST_SECONDS):
+        wait = WAIT_SECONDS
+    else:
+        wait = GRACE_SECONDS
+    if wait:
+        await asyncio.wait({question}, timeout=wait)
+    answer = pcs.answer(ip)
+    if answer is None or (answer.get("stale") and answer["state"] != "down"):
+        return {"at": time.monotonic(), "state": "down", "media": []}   # not within the wait: not known
+    return answer
+
+
+def _moved_on(entry: dict, age: float) -> dict:
+    """What plays now, by an answer that old."""
+    if entry["state"] != "playing" or age < MOVE_ON_SECONDS or entry["position"] is None:
+        return entry
+    position = entry["position"] + age
+    if entry["duration"] is not None:
+        position = max(entry["position"], min(position, entry["duration"]))
+    moved = {**entry, "position": round(position, 3)}
+    if entry["remaining"] is not None:
+        moved["remaining"] = round(max(0.0, entry["remaining"] - age), 3)
+    return moved
 
 
 async def list_media(state) -> dict:
@@ -274,7 +324,9 @@ async def list_media(state) -> dict:
         return {"ok": True, "media": [], "pcs": {}}
     pcs = await media_pcs(state)
     answers = await asyncio.gather(*(_answer_of(state, ip) for ip in pcs))
-    media = [entry for answer in answers for entry in answer["media"]]
+    now = time.monotonic()
+    media = [_moved_on(entry, now - answer.get("read", {}).get(entry["id"], answer["at"]))
+             for answer in answers for entry in answer["media"]]
     return {"ok": True, "media": media, "pcs": {ip: answer["state"] for ip, answer in zip(pcs, answers)},
             "old_reason": OLD_AGENT_REASON}
 
@@ -341,7 +393,7 @@ async def stop_media(state, media_id: str, ip: str) -> tuple:
 
 @router.get("/media")
 async def get_media(request: Request):
-    return await list_media(request.app.state)
+    return JSONResponse(await list_media(request.app.state))
 
 
 @router.post("/media/{media_id}/{action}")
@@ -390,9 +442,11 @@ async def media_action(media_id: str, action: str, request: Request, body: Optio
         return JSONResponse({"ok": False, "id": media_id, "pc": ip, "reason": exc.reason}, exc.status)
     entry = clean_entry(answer.get("media"), ip)
     if entry is not None:
-        # The new state at once for every page (the next poll asks again).
+        # The new state at once for every page (a later poll asks again).
+        pcs.changed(ip)
         cached = pcs.answer(ip)
         if cached is not None:
+            cached.setdefault("read", {})[media_id] = time.monotonic()
             cached["media"] = [entry if old["id"] == media_id else old for old in cached["media"]]
     if action != "status":
         log.info("Media dock: %s %s on %s -> %s", action, media_id, ip, entry and entry["state"])

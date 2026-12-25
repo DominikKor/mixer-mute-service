@@ -15,9 +15,10 @@ import logging
 from typing import Optional
 
 from fastapi import APIRouter, Body, Request
-from fastapi.responses import Response
+from fastapi.responses import JSONResponse, Response
 from pydantic import ValidationError
 
+from .. import pools
 from ..camera_program import CAMERAS, DEFAULT_WAIT_SECONDS, obs_scene_names
 from ..bible.errors import BibleError
 from ..actions import (
@@ -90,7 +91,7 @@ async def _validate(body, request: Request):
 
 @router.get("/program/items")
 async def list_program_items(request: Request):
-    return await request.app.state.program_items.list()
+    return JSONResponse(await request.app.state.program_items.list())
 
 
 @router.get("/program/export")
@@ -322,7 +323,7 @@ async def play_shortcut(shortcut_id: str, request: Request):
 async def program_obs_scenes():
     """The scenes OBS has, in the order of its scene list."""
     try:
-        scenes = await asyncio.to_thread(obs_scene_names)
+        scenes = await pools.run("obs", obs_scene_names)
     except NativeControlError as exc:
         return fail(f"OBS not reachable: {exc}", 503)
     return {"ok": True, "scenes": scenes}
@@ -370,14 +371,14 @@ async def program_status(request: Request):
     camera_program = getattr(request.app.state, "camera_program", None)
     shown = getattr(request.app.state, "shown_profiles", None)
     current = await request.app.state.program_items.get(status["current_id"]) if status["current_id"] else None
-    return {**status, "camera": camera_program.status if camera_program is not None else None,
+    return JSONResponse({**status, "camera": camera_program.status if camera_program is not None else None,
             # What program rows started and may still show or play ("Stopp").
             "started": len(shown.shown()) if shown is not None else 0,
             # The running row's steps among them (a stop key on their chips).
             "running": running_steps(request.app.state, current),
             # What Weiter / Zurück do next: a slide or black in the running row's song, or a row.
             "weiter": _weiter_view(request, status, current),
-            "zurueck": _zurueck_view(request, status, current)}
+            "zurueck": _zurueck_view(request, status, current)})
 
 
 @router.post("/program/stop")
@@ -428,6 +429,21 @@ async def _running(store) -> tuple:
     return status, current
 
 
+def _names_song(expected_step: Optional[str]) -> bool:
+    """The key of a state in a song (app/songs.py live_step_key)."""
+    return expected_step is not None and expected_step.startswith("song:")
+
+
+async def _song_only(request: Request, direction: str, expected_step: str):
+    """Weiter / Zurück pressed in a song: a step in it, or refused; never a
+    row. So it does not wait for the program lock, which a row holds until
+    all it starts is done (seconds, with a slow PC): the row's own song can
+    be stepped meanwhile. The song decides under its own lock."""
+    status, current = await _running(request.app.state.program_items)
+    answer = await row_step(request, current, direction, expected_step)
+    return answer if answer is not None else fail("program moved on", 409, next_id=status["next_id"])
+
+
 @router.post("/program/next")
 async def play_next_program_item(request: Request, body: Optional[dict] = Body(None)):
     """Weiter. First what steps inside the running row (app/program_steps.py:
@@ -441,6 +457,8 @@ async def play_next_program_item(request: Request, body: Optional[dict] = Body(N
     expected_step, error = _expected_step(body)
     if error is not None:
         return error
+    if _names_song(expected_step):
+        return await _song_only(request, "next", expected_step)
     async with _program_lock:
         status, current = await _running(request.app.state.program_items)
         answer = await row_step(request, current, "next", expected_step)
@@ -467,6 +485,8 @@ async def program_back(request: Request, body: Optional[dict] = Body(None)):
     expected_step, error = _expected_step(body)
     if error is not None:
         return error
+    if _names_song(expected_step):
+        return await _song_only(request, "back", expected_step)
     async with _program_lock:
         store = request.app.state.program_items
         status, current = await _running(store)

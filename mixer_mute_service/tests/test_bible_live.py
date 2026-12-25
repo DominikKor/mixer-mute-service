@@ -34,6 +34,7 @@ from tests.test_bible_overlay import FakeObs
 from tests.test_bible_rows import BEAMER_PC, BIBLE_KEY, PROFILES, STREAMING_PC, Fixture
 
 from app.bible.service import LEGACY_SOURCE, MIXER_SOURCE
+from app.jsonstore import flush_writes
 
 tkinter = require_tk()
 if tkinter is not None:
@@ -374,6 +375,7 @@ class RobustOutputsTests(unittest.TestCase):
         with Live(self) as f:
             f.outputs(self.SCREEN)
             f.post("/bible/show", {"ref": "Joh 3,16"})
+            flush_writes()   # written in the background
             screens = json.loads((f.folder / "bible_screens.json").read_text(encoding="utf-8"))
             self.assertEqual(screens, {BEAMER_PC: "bible"})
             # A service started on this data folder knows them

@@ -50,7 +50,7 @@ from fastapi import APIRouter, Body, Request
 
 
 from .actions import program_reference_error
-from .jsonstore import read_json, write_json_atomic
+from .jsonstore import read_json, write_json_atomic, write_json_async
 from .responses import fail
 from .program_items import (
     _ACTION_FIELDS, ProgramItemError, ProgramItemStore, keep_references, log_unlink_migration, unlink_shortcut,
@@ -165,6 +165,10 @@ class ProgramTemplateStore:
     def _persist(self) -> None:
         write_json_atomic(self._path, self._templates, ensure_ascii=False)
 
+    async def _save(self) -> None:
+        """_persist, off the event loop (the caller holds the lock)."""
+        await write_json_async(self._path, self._templates, ensure_ascii=False)
+
     @staticmethod
     def _view(template: dict) -> dict:
         return {**deepcopy(template), "slot_count": sum(row["song_slot"] for row in template["rows"])}
@@ -214,7 +218,7 @@ class ProgramTemplateStore:
                 template = {"id": uuid.uuid4().hex, "name": name, "rows": rows, "slot_names": "place",
                             "row_ids": row_ids}
                 self._templates.append(template)
-            self._persist()
+            await self._save()
             return self._view(template)
 
     async def map_rows(self, change) -> int:
@@ -225,7 +229,7 @@ class ProgramTemplateStore:
                           if change(row, f"template {template['name']!r} row {row.get('title')!r}",
                                     song_slot=bool(row.get("song_slot"))))
             if changed:
-                self._persist()
+                await self._save()
             return changed
 
     async def retarget_files(self, moves: dict) -> int:
@@ -241,7 +245,7 @@ class ProgramTemplateStore:
                             changed += 1
                     changed += retarget_steps(row, moves)
             if changed:
-                self._persist()
+                await self._save()
             return changed
 
     async def rename(self, template_id: str, name) -> dict:
@@ -254,7 +258,7 @@ class ProgramTemplateStore:
             if any(t is not template and t["name"].casefold() == name.casefold() for t in self._templates):
                 raise FileExistsError(name)
             template["name"] = name
-            self._persist()
+            await self._save()
             return self._view(template)
 
     async def set_person_mapping(self, template_id: str, row_key: str, point: Optional[str]) -> dict:
@@ -267,7 +271,7 @@ class ProgramTemplateStore:
                 mapping.pop(row_key, None)
             else:
                 mapping[row_key] = point
-            self._persist()
+            await self._save()
             return self._view(template)
 
     async def clear_person_mapping(self, template_id: str) -> None:
@@ -276,7 +280,7 @@ class ProgramTemplateStore:
             if template is None:
                 raise KeyError(template_id)
             template.pop("person_mapping", None)
-            self._persist()
+            await self._save()
 
     async def delete(self, template_id: str) -> bool:
         async with self._lock:
@@ -284,7 +288,7 @@ class ProgramTemplateStore:
             self._templates = [t for t in self._templates if t["id"] != template_id]
             if len(self._templates) == before:
                 return False
-            self._persist()
+            await self._save()
             return True
 
 

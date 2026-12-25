@@ -107,7 +107,7 @@ class SongDockWiringTest(unittest.TestCase):
 
     def test_preview_reuses_the_slide_drawing(self):
         # The same drawing as the Liedanzeige (songs.js), no layout code of its own.
-        self.assertIn("renderSlide(box,", DOCK_JS)
+        self.assertIn("renderLiveSlide(box,", DOCK_JS)
         self.assertIn("songSlide(song,", DOCK_JS)
         for own in ("fitSlideText", "wrapSlideLines", "measureText", "getContext"):
             self.assertNotIn(own, DOCK_JS)
