@@ -33,7 +33,6 @@ async def companion_buttons(request: Request):
         button for button in COMPANION_BUTTONS
         if button["kind"] != "channel" and button["id"] in present
     ]
-    data["camera_buttons"] = await store.camera_buttons()
     # Light and mixer keys left Steuerung (v8); program rows may still use them.
     data["catalog_buttons"] = deepcopy(CATALOG_ONLY_BUTTONS)
     # Old duplicate key IDs that program rows may still name (catalog v10).

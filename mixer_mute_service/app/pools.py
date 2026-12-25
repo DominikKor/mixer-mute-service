@@ -24,8 +24,9 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Callable, Dict
 
 SHARED_THREADS = 32
-# Kind -> threads. "stage" has one: Art-Net frames leave in order.
-SIZES = {"obs": 6, "cameras": 4, "beamer": 2, "stage": 1, "artnet-poll": 1, "disk": 1}
+# Kind -> threads. "stage" has one: Art-Net frames leave in order. The cameras
+# have theirs one by one (native_controls.visca_run).
+SIZES = {"obs": 6, "beamer": 2, "stage": 1, "artnet-poll": 1, "disk": 1}
 
 
 class Pool(ThreadPoolExecutor):

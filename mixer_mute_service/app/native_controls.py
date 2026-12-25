@@ -338,12 +338,11 @@ VISCA_PRESET_RECALL = 0x02
 VISCA_PRESET_MIN, VISCA_PRESET_MAX = 1, 16
 
 
-def _visca_preset(camera: object, preset: object, operation: int) -> tuple:
-    """(host, port), payload of a preset command. Raises NativeControlError."""
-    target = VISCA_CAMERAS.get(camera) if isinstance(camera, str) else None
-    if target is None or type(preset) is not int or not VISCA_PRESET_MIN <= preset <= VISCA_PRESET_MAX:
+def _visca_preset(camera: object, preset: object, operation: int) -> bytes:
+    """The payload of a preset command. Raises NativeControlError."""
+    if not isinstance(camera, str) or camera not in VISCA_CAMERAS or type(preset) is not int or not VISCA_PRESET_MIN <= preset <= VISCA_PRESET_MAX:
         raise NativeControlError("invalid VISCA preset")
-    return target, bytes((0x81, 0x01, 0x04, 0x3F, operation, preset, 0xFF))
+    return bytes((0x81, 0x01, 0x04, 0x3F, operation, preset, 0xFF))
 
 
 def _visca_tcp(host: str, port: int, payload: bytes) -> None:
@@ -357,6 +356,25 @@ def _visca_tcp(host: str, port: int, payload: bytes) -> None:
                 pass
     except OSError as exc:
         raise NativeControlError(f"VISCA camera {host} unreachable") from exc
+
+
+# Kind of command -> threads, for each camera on its own. A camera that does not
+# answer holds a thread for 2.5 s per command: its presets must hold up neither
+# the other camera nor its own pan/tilt and zoom, whose "stop" ends a movement.
+# One thread each for those two: a stop never overtakes its start.
+_VISCA_THREADS = {"ptz": 1, "zoom": 1, "preset": 2, "check": 1}
+
+
+async def visca_run(camera: str, kind: str, fn: Callable, *args):
+    """``fn`` in that camera's threads for that kind of command."""
+    name = f"{camera}-{kind}"
+    pools.pool(name, _VISCA_THREADS[kind])
+    return await pools.run(name, fn, *args)
+
+
+async def visca_send(camera: str, kind: str, payload: bytes) -> None:
+    """One command to a camera. Raises NativeControlError."""
+    await visca_run(camera, kind, _visca_tcp, *VISCA_CAMERAS[camera], payload)
 
 
 def visca_reachable(host: str, port: int, timeout: float = 1.5) -> bool:
@@ -518,6 +536,9 @@ class NativeControlService:
         self._stage_active = False
         self._keepalive_task: Optional[asyncio.Task] = None
         self._keepalive_error: Optional[str] = None
+        # Told every switched room light circuit: {target: on, or None when
+        # its Shelly did not confirm it} (app/lights.py CircuitCache.switched).
+        self.on_circuits: Callable[[dict], None] = lambda states: None
         self._load_state()
 
     def _load_state(self) -> None:
@@ -935,7 +956,7 @@ class NativeControlService:
 
         async def one(target: str, on: bool):
             try:
-                await _shelly_call(SHELLY_HOSTS[target], "Switch.Set", {"id": 0, "on": on})
+                await self._switch_circuit(target, on)
                 return None
             except NativeControlError as exc:
                 return str(exc)
@@ -943,11 +964,25 @@ class NativeControlService:
         errors = await asyncio.gather(*(one(target, on) for target, on in states.items()))
         return {target: error for target, error in zip(states, errors) if error}
 
+    async def _switch_circuit(self, target: str, on: Optional[bool]) -> None:
+        """One circuit on or off, or toggled (None); on_circuits learns what
+        it is now, also when it is not known any more."""
+        now_on = None
+        try:
+            if on is None:
+                was_on = (await _shelly_call(SHELLY_HOSTS[target], "Switch.Toggle", {"id": 0})).get("was_on")
+                now_on = not was_on if isinstance(was_on, bool) else None
+            else:
+                await _shelly_call(SHELLY_HOSTS[target], "Switch.Set", {"id": 0, "on": on})
+                now_on = on
+        finally:
+            self.on_circuits({target: now_on})
+
     async def store_visca_preset(self, camera: str, preset: int) -> dict:
         """The camera stores its current position as this preset number
         (overwriting what was there). Raises NativeControlError."""
-        target, payload = _visca_preset(camera, preset, VISCA_PRESET_SET)
-        await pools.run("cameras", _visca_tcp, *target, payload)  # raises NativeControlError
+        payload = _visca_preset(camera, preset, VISCA_PRESET_SET)
+        await visca_send(camera, "preset", payload)  # raises NativeControlError
         return {"ok": True}
 
     async def press(self, action: dict) -> dict:
@@ -963,13 +998,10 @@ class NativeControlService:
     async def _press(self, action: dict) -> dict:
         action_type = action.get("type")
         if action_type in {"shelly-toggle", "shelly-set"}:
-            host = SHELLY_HOSTS.get(action.get("target"))
-            if host is None:
+            target = action.get("target")
+            if target not in SHELLY_HOSTS:
                 raise NativeControlError("unknown Shelly target")
-            if action_type == "shelly-toggle":
-                await _shelly_call(host, "Switch.Toggle", {"id": 0})
-            else:
-                await _shelly_call(host, "Switch.Set", {"id": 0, "on": bool(action.get("on"))})
+            await self._switch_circuit(target, None if action_type == "shelly-toggle" else bool(action.get("on")))
             return {"ok": True}
 
         if action_type in {"shelly-set-all", "shelly-set-group"}:
@@ -1049,16 +1081,16 @@ class NativeControlService:
             return {"ok": True, "value": value}
 
         if action_type == "visca-preset":
-            target, payload = _visca_preset(action.get("camera"), action.get("preset"), VISCA_PRESET_RECALL)
-            await pools.run("cameras", _visca_tcp, *target, payload)
+            payload = _visca_preset(action.get("camera"), action.get("preset"), VISCA_PRESET_RECALL)
+            await visca_send(action["camera"], "preset", payload)
             return {"ok": True}
 
         if action_type == "visca-zoom":
-            target = VISCA_CAMERAS.get(action.get("camera"))
+            camera = action.get("camera")
             zoom = {"in": 0x20, "out": 0x30, "stop": 0x00}.get(action.get("direction"))
-            if target is None or zoom is None:
+            if camera not in VISCA_CAMERAS or zoom is None:
                 raise NativeControlError("invalid VISCA zoom action")
-            await pools.run("cameras", _visca_tcp, *target, bytes((0x81, 0x01, 0x04, 0x07, zoom, 0xFF)))
+            await visca_send(camera, "zoom", bytes((0x81, 0x01, 0x04, 0x07, zoom, 0xFF)))
             return {"ok": True}
 
         if action_type in {"obs-scene", "obs-live", "obs-source-toggle"}:

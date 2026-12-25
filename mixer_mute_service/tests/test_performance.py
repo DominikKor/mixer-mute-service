@@ -19,6 +19,7 @@ import threading
 import time
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from app import jsonstore, native_controls, pools
@@ -326,6 +327,225 @@ class SaveTests(unittest.IsolatedAsyncioTestCase):
                     await task
                     self.assertLess(max(gaps), 0.2)
                     self.assertTrue((folder / f"{store}.json").exists(), "saved when the call returns")
+
+
+class Shellys:
+    """Every room light circuit answers what it is, after ``delay`` seconds."""
+
+    def __init__(self):
+        self.delay, self.on, self.fail_set = 0.0, True, False
+
+    def rpc(self, _host, method, params):
+        if method == "Switch.GetStatus":
+            answer = {"output": self.on}   # as it is when asked
+            time.sleep(self.delay)
+            return answer
+        was = self.on
+        self.on = params["on"] if method == "Switch.Set" else not self.on
+        if self.fail_set:   # switched, but its answer got lost
+            raise native_controls.NativeControlError("Shelly unreachable")
+        return {"was_on": was}
+
+
+class RoomLightAgeTests(unittest.TestCase):
+    """An old answer is never shown as the light's state now: a tap would
+    send the opposite of what is meant."""
+
+    def setUp(self):
+        self.shellys = Shellys()
+        patcher = patch.object(native_controls, "_shelly_rpc", self.shellys.rpc)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        context = app_client()
+        self.client, _folder = context.__enter__()
+        self.addCleanup(context.__exit__, None, None, None)
+
+    def states(self):
+        return {c["on"] for c in self.client.get("/lights").json()["circuits"]}
+
+    def later(self, seconds):
+        """That much time passes without a page asking."""
+        patcher = patch("app.lights.time", SimpleNamespace(monotonic=lambda: time.monotonic() + seconds))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_an_old_answer_is_asked_again_and_waited_for(self):
+        self.assertEqual(self.states(), {True})
+        self.shellys.on, self.shellys.delay = False, 0.05
+        self.later(7 * 86400)
+        self.assertEqual(self.states(), {False}, "the first poll after a week shows the light as it is")
+
+    def test_without_an_answer_an_old_state_is_unknown(self):
+        self.assertEqual(self.states(), {True})
+        self.shellys.on, self.shellys.delay = False, 1.0
+        self.later(60)
+        seconds, states = took(self.states)
+        self.assertEqual(states, {None})
+        self.assertLess(seconds, 0.8, "waited 0.4 s, not for the whole answer")
+        time.sleep(0.9)
+        self.assertEqual(self.states(), {False}, "known again once it answered")
+
+    def test_a_recent_answer_is_still_given_at_once(self):
+        self.states()
+        self.shellys.delay = 0.5
+        self.later(4)
+        seconds, states = took(self.states)
+        self.assertLess(seconds, QUICK)
+        self.assertEqual(states, {True})
+
+    def press(self, action):
+        async def run():
+            return await self.client.app.state.native_controls.press(action)
+        return self.client.portal.call(run)
+
+    def test_the_light_keys_update_the_state(self):
+        self.assertEqual(self.states(), {True})
+        self.shellys.delay = 0.5   # no new answer in time: only what the key itself knows
+        self.press({"type": "shelly-set-all", "on": False})
+        self.assertEqual(self.states(), {False})
+        target = next(iter(native_controls.SHELLY_HOSTS))
+        cache = self.client.app.state.light_circuits
+        self.press({"type": "shelly-set", "target": target, "on": True})
+        self.assertIs(cache.snapshot()[target], True)
+        self.press({"type": "shelly-toggle", "target": target})
+        self.assertIs(cache.snapshot()[target], False)
+        self.press({"type": "shelly-set-group", "targets": [target], "on": True})
+        self.assertIs(cache.snapshot()[target], True)
+
+    def test_a_key_that_failed_leaves_no_old_state(self):
+        self.assertEqual(self.states(), {True})
+        target = next(iter(native_controls.SHELLY_HOSTS))
+        self.shellys.delay = 0.1
+        self.later(3)
+        self.states()   # a question is out that will say "on"
+        self.shellys.fail_set = True
+        with self.assertRaises(native_controls.NativeControlError):
+            self.press({"type": "shelly-toggle", "target": target})
+        answer = {c["id"]: c["on"] for c in self.client.get("/lights").json()["circuits"]}
+        self.assertIs(answer[target], False, "asked again after the key, the older answer dropped")
+
+
+class TornReadTests(unittest.IsolatedAsyncioTestCase):
+    """A list and what goes with it are read at one moment, also while a save
+    waits for the disk."""
+
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name)
+
+    async def during_a_save(self, save, read):
+        """What ``read`` gives when asked while ``save`` is at the disk."""
+        at_disk, go_on = threading.Event(), threading.Event()
+
+        def fsync(_fd):
+            at_disk.set()
+            go_on.wait(5)
+        with patch.object(jsonstore.os, "fsync", fsync):
+            saving = asyncio.create_task(save)
+            while not at_disk.is_set():
+                await asyncio.sleep(0.005)
+            reading = asyncio.create_task(read())
+            await asyncio.sleep(0.05)
+            go_on.set()
+            await saving
+            return await reading
+
+    def request(self, **state):
+        cfg = SimpleNamespace(valid_channels=lambda: {1, 2})
+        return SimpleNamespace(app=SimpleNamespace(state=SimpleNamespace(cfg=cfg, **state)))
+
+    async def test_channel_views_and_their_revision(self):
+        from app.channel_views import ChannelViewStore, list_channel_views
+        store = ChannelViewStore(self.folder / "views.json")
+        answer = await self.during_a_save(store.create("Band", [1], {1, 2}),
+                                          lambda: list_channel_views(self.request(channel_views=store)))
+        answer = json.loads(answer.body)
+        names = [view["name"] for view in answer["views"]]
+        self.assertIn((answer["revision"], names), [(0, ["Alle"]), (1, ["Alle", "Band"])])
+
+    async def test_control_keys_and_camera_keys(self):
+        from app.api.controls import companion_buttons
+        from app.companion_buttons import COMPANION_BUTTONS, CompanionButtonStore
+        store = CompanionButtonStore(self.folder / "buttons.json", COMPANION_BUTTONS)
+        locks, lock = [], store._lock
+
+        class Counted:
+            async def __aenter__(self):
+                locks.append(1)
+                await lock.acquire()
+
+            async def __aexit__(self, *_exc):
+                lock.release()
+        store._lock = Counted()
+        answer = json.loads((await companion_buttons(self.request(companion_button_store=store))).body)
+        self.assertTrue(answer["buttons"] and answer["camera_buttons"])
+        self.assertEqual(len(locks), 1, "one moment, not two")
+
+
+class BibleScreensTests(unittest.TestCase):
+    def test_a_failed_save_is_tried_again(self):
+        from app.bible.service import BibleService
+        with tempfile.TemporaryDirectory() as name:
+            service, path = BibleService(Path(name)), Path(name) / "bible_screens.json"
+            service.agent_shown = {PC: "bible"}
+            with patch.object(jsonstore.os, "replace", side_effect=OSError("disk full")), \
+                    self.assertLogs("mixer.jsonstore", "WARNING"):
+                service.note_agents()
+                flush_writes()
+            self.assertFalse(path.exists())
+            service.note_agents()   # nothing new, but not saved yet
+            flush_writes()
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {PC: "bible"})
+            written = path.stat().st_mtime_ns
+            service.note_agents()
+            flush_writes()
+            self.assertEqual(path.stat().st_mtime_ns, written, "saved: not written again")
+
+    def test_back_and_forth_while_the_disk_is_slow(self):
+        from app.bible.service import BibleService
+        with tempfile.TemporaryDirectory() as name:
+            service, path = BibleService(Path(name)), Path(name) / "bible_screens.json"
+            with patch.object(jsonstore.os, "fsync", lambda _fd: time.sleep(0.1)):
+                for shown in ({PC: "bible"}, {}, {PC: "song"}, {}):
+                    service.agent_shown = dict(shown)
+                    service.note_agents()
+                flush_writes()
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {}, "the last one, not one before it")
+
+
+class DeadCameraTests(unittest.IsolatedAsyncioTestCase):
+    async def test_presets_on_a_dead_camera_hold_up_no_stop(self):
+        from app.camera_ptz import PanTiltControl
+        release, sent = threading.Event(), []
+        self.addCleanup(release.set)
+        dead = native_controls.VISCA_CAMERAS["cam1"][0]
+
+        def visca(host, _port, payload):
+            if payload[2:4] == b"\x04\x3f" and host == dead:
+                release.wait(5)   # a preset for the camera that does not answer
+            sent.append((host, payload))
+        with tempfile.TemporaryDirectory() as name, patch.object(native_controls, "_visca_tcp", visca):
+            controls = native_controls.NativeControlService(Path(name) / "state.json")
+            ptz = PanTiltControl()
+            presets = [asyncio.create_task(controls.press({"type": "visca-preset", "camera": "cam1", "preset": n % 4 + 1}))
+                       for n in range(8)]
+            await asyncio.sleep(0.05)
+            begun = time.monotonic()
+
+            async def everything_else():
+                for camera in ("cam2", "cam1"):
+                    await ptz.drive(camera, "stop")
+                    await controls.press({"type": "visca-zoom", "camera": camera, "direction": "stop"})
+                await controls.press({"type": "visca-preset", "camera": "cam2", "preset": 1})
+            try:
+                await asyncio.wait_for(everything_else(), 1.0)
+            except asyncio.TimeoutError:
+                self.fail(f"held up by the presets of cam1; sent so far: {len(sent)}")
+            finally:
+                release.set()
+                await asyncio.gather(*presets)
+            self.assertLess(time.monotonic() - begun, 1.0)
 
 
 class PoolTests(unittest.IsolatedAsyncioTestCase):

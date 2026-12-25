@@ -49,6 +49,11 @@ CIRCUIT_WAIT_SECONDS = 0.012
 # The very first answers (a circuit nothing is known of yet) are waited for
 # this long, so the page does not start with "unreachable".
 CIRCUIT_FIRST_WAIT_SECONDS = 1.0
+# An answer older than this (no page was open for a while) may be long wrong,
+# and a tap would then switch the wrong way. The new answer is waited for this
+# long; without one the circuit is unknown.
+CIRCUIT_KNOWN_SECONDS = 10.0
+CIRCUIT_OLD_WAIT_SECONDS = 0.4
 # A Shelly on Wi-Fi misses a question now and then. A circuit with a known
 # state counts as unreachable only after this many failed questions in a
 # row (with the 2 s cache: several seconds); until then it keeps its last
@@ -270,9 +275,13 @@ class CircuitCache:
     Every circuit is asked on its own: a page waits at most
     CIRCUIT_WAIT_SECONDS for the answers; a Shelly that is slower (or dead,
     up to its timeout) updates its state when it is done, so one dead
-    circuit never holds up the page or the others. At most one question
-    per Shelly is open at a time. An answer to a question asked before the
-    circuit was last switched is dropped: it may show the old state.
+    circuit never holds up the page or the others. An answer to a question
+    asked before the circuit was last switched is dropped: it may show the
+    old state.
+
+    A state counts for CIRCUIT_KNOWN_SECONDS after it was read or switched.
+    After that the page waits a little longer for the new answer, and without
+    one the circuit is unknown, never what it was some time ago.
 
     All pages share it: however many poll GET /lights, each Shelly gets at
     most one question per CIRCUIT_CACHE_SECONDS. A failed question does not
@@ -281,35 +290,45 @@ class CircuitCache:
 
     def __init__(self) -> None:
         self._states: dict = {}      # target -> True / False / None (no answer)
+        self._read_at: dict = {}     # target -> monotonic time that state is from
         self._asked_at: dict = {}    # target -> monotonic start of the last question
-        self._set_at: dict = {}      # target -> monotonic time of the last switch
+        self._switches: dict = {}    # target -> how often it was switched
         self._pending: dict = {}     # target -> task asking it now
+        self._pending_for: dict = {}  # target -> _switches when that task was started
         self._failures: dict = {}    # target -> failed questions in a row
 
+    def _known(self, target: str) -> Optional[bool]:
+        """The state, unless it is too old to go by."""
+        if time.monotonic() - self._read_at.get(target, float("-inf")) >= CIRCUIT_KNOWN_SECONDS:
+            return None
+        return self._states.get(target)
+
     def _ask(self, native, target: str) -> asyncio.Task:
-        task = self._pending.get(target)
-        if task is None or task.done():
-            started = time.monotonic()
-            self._asked_at[target] = started
-            task = asyncio.ensure_future(self._query(native, target, started))
-            self._pending[target] = task
+        """The question under way; a new one if there is none, or if the
+        circuit was switched since that one was asked."""
+        task, switches = self._pending.get(target), self._switches.get(target, 0)
+        if task is None or task.done() or self._pending_for[target] != switches:
+            self._asked_at[target] = time.monotonic()
+            task = asyncio.ensure_future(self._query(native, target, switches))
+            self._pending[target], self._pending_for[target] = task, switches
         return task
 
-    async def _query(self, native, target: str, started: float) -> None:
+    async def _query(self, native, target: str, switches: int) -> None:
         try:
             on = await native.circuit_state(target)
         except Exception:  # noqa: BLE001 - a background question must not die silently
             log.exception("Room light %s: state question failed", target)
             on = None
-        if self._set_at.get(target, float("-inf")) >= started:
+        if self._switches.get(target, 0) != switches:
             return  # switched meanwhile: that state is newer
         if on is not None:
             self._failures[target] = 0
             self._states[target] = on
+            self._read_at[target] = time.monotonic()
             return
         failures = self._failures.get(target, 0) + 1
         self._failures[target] = failures
-        if failures >= CIRCUIT_FAILURES_UNREACHABLE or self._states.get(target) is None:
+        if failures >= CIRCUIT_FAILURES_UNREACHABLE or self._known(target) is None:
             if self._states.get(target) is not None:
                 log.info("Room light %s: no answer %d times in a row, unreachable", target, failures)
             self._states[target] = None
@@ -319,18 +338,27 @@ class CircuitCache:
         answers (saving a scene). ``wait``: seconds instead of
         CIRCUIT_WAIT_SECONDS, for a caller that is no polled page."""
         wait = CIRCUIT_WAIT_SECONDS if wait is None else wait
-        now = time.monotonic()
-        asked = {target: self._ask(native, target) for target in SHELLY_HOSTS
-                 if fresh or target not in self._states
-                 or now - self._asked_at.get(target, 0.0) > CIRCUIT_CACHE_SECONDS}
-        # A fresh answer is waited for in full, the first one of a circuit
-        # for a while; a circuit that did not answer last time is not waited for.
-        first = any(target not in self._states for target in SHELLY_HOSTS)
-        tasks = [task for target, task in asked.items() if fresh or first or self._states.get(target) is not None]
-        if tasks:
-            if first:
-                wait = max(wait, CIRCUIT_FIRST_WAIT_SECONDS)
-            await asyncio.wait(tasks, timeout=None if fresh else wait)
+        begun = time.monotonic()
+        waits: dict = {}   # seconds -> the questions waited for that long
+        for target in SHELLY_HOSTS:
+            old = self._states.get(target) is not None and self._known(target) is None
+            if not (fresh or old or target not in self._states
+                    or begun - self._asked_at.get(target, 0.0) > CIRCUIT_CACHE_SECONDS):
+                continue
+            question = self._ask(native, target)
+            if target not in self._states:
+                waits.setdefault(max(wait, CIRCUIT_FIRST_WAIT_SECONDS), []).append(question)
+            elif old:
+                waits.setdefault(max(wait, CIRCUIT_OLD_WAIT_SECONDS), []).append(question)
+            elif fresh or self._states[target] is not None:
+                # One that did not answer last time is not waited for.
+                waits.setdefault(wait, []).append(question)
+        if fresh and waits:
+            await asyncio.wait([question for questions in waits.values() for question in questions])
+        else:
+            for seconds in sorted(waits):
+                left = seconds - (time.monotonic() - begun)
+                await asyncio.wait(waits[seconds], timeout=max(0.0, left))
         states = self.snapshot()
         if fresh:
             # Saving needs the light as it is now: a circuit that did not
@@ -340,20 +368,25 @@ class CircuitCache:
 
     def snapshot(self) -> dict:
         """The states as known now, without asking any Shelly."""
-        return {target: self._states.get(target) for target in SHELLY_HOSTS}
+        return {target: self._known(target) for target in SHELLY_HOSTS}
 
     def stale(self) -> set:
         """Circuits shown with their last state although the latest
         question(s) got no answer (not yet unreachable)."""
         return {target for target in SHELLY_HOSTS
-                if self._failures.get(target, 0) and self._states.get(target) is not None}
+                if self._failures.get(target, 0) and self._known(target) is not None}
 
-    def update(self, states: dict) -> None:
-        """Circuits just switched (their Shelly confirmed it)."""
+    def switched(self, states: dict) -> None:
+        """Circuits were just switched (native_controls.on_circuits): True or
+        False as their Shelly confirmed it, None if it did not: it may have
+        switched all the same, so it is unknown until it is asked again."""
         now = time.monotonic()
         for target, on in states.items():
-            self._states[target] = on
-            self._set_at[target] = now
+            self._switches[target] = self._switches.get(target, 0) + 1
+            if on is None:
+                self._read_at[target] = float("-inf")
+                continue
+            self._states[target], self._read_at[target] = on, now
             self._failures[target] = 0
 
 
@@ -375,7 +408,6 @@ async def apply_scene(request: Request, scene_id: str) -> Tuple[dict, int]:
     async def room_light() -> None:
         if scene["circuits"]:
             failed = await native.set_circuits(scene["circuits"])
-            state.light_circuits.update({k: v for k, v in scene["circuits"].items() if k not in failed})
             errors.update(failed)
 
     async def stage_light() -> None:

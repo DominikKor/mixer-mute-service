@@ -27,7 +27,7 @@ import shutil
 import threading
 import time
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional
 
 from . import pools
 
@@ -143,10 +143,12 @@ async def write_json_async(path: Path, data: Any, **dumps_kwargs: Any) -> None:
     await pools.run("disk", _write, path, text, _ask(path))
 
 
-def write_json_behind(path: Path, data: Any, what: str = "", **dumps_kwargs: Any) -> None:
+def write_json_behind(path: Path, data: Any, what: str = "", on_error: Optional[Callable[[], None]] = None,
+                      **dumps_kwargs: Any) -> None:
     """Save ``data`` as it is now in the background. Of several versions in
     quick succession (a slider) only the newest needs to reach the disk. An
-    error is logged: nothing waits for this write."""
+    error is logged, and ``on_error`` called (in the writing thread): nothing
+    waits for this write."""
     text, number = _dumps(data, dumps_kwargs), _ask(path)
 
     def write() -> None:
@@ -154,6 +156,8 @@ def write_json_behind(path: Path, data: Any, what: str = "", **dumps_kwargs: Any
             _write(path, text, number, only_newest=True)
         except OSError as exc:
             log.warning("Could not save %s to %s: %s", what or path.name, path, exc)
+            if on_error is not None:
+                on_error()
 
     future = pools.pool("disk").submit(write)
     with _order_lock:

@@ -549,7 +549,7 @@ async def check_cameras(state, rows: List[dict]) -> List[dict]:
 
     async def probe(cam):
         host, port = native_controls.VISCA_CAMERAS[cam]
-        return await pools.run("cameras", native_controls.visca_reachable, host, port)
+        return await native_controls.visca_run(cam, "check", native_controls.visca_reachable, host, port)
 
     reachable = await asyncio.gather(*(probe(cam) for cam in cams))
     store = getattr(state, "companion_button_store", None)

@@ -89,7 +89,7 @@ class BibleService:
                                     if isinstance(ip, str) and how in ("bible", "song")}
         except Exception as exc:  # noqa: BLE001 - only the clean-up after a restart is lost
             log.error("Bible screens of the last run unreadable: %s", exc)
-        self._screens_saved = dict(self.agent_shown)
+        self._screens_saved: Optional[dict] = dict(self.agent_shown)   # None: not saved
         self.source_row: Optional[str] = None
         self._changed = asyncio.Event()
         # One show / hide / page / output change at a time (app/api/bible.py).
@@ -99,8 +99,14 @@ class BibleService:
         """agent_shown into bible_screens.json, when it changed (best effort)."""
         if self.agent_shown == self._screens_saved:
             return
-        write_json_behind(self._screens_path, self.agent_shown, "the Bible screens")
-        self._screens_saved = dict(self.agent_shown)
+        # Noted before it is written, so a change back while the disk is slow is
+        # written too; forgotten when the write failed: the next call tries again.
+        saving = self._screens_saved = dict(self.agent_shown)
+
+        def failed() -> None:
+            if self._screens_saved is saving:
+                self._screens_saved = None
+        write_json_behind(self._screens_path, saving, "the Bible screens", on_error=failed)
 
     # -- settings ----------------------------------------------------------------
 
